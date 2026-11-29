@@ -140,11 +140,20 @@ function expandPool(pool) {
   return out;
 }
 // ---------- équipement de départ (system.startingEquipment) ----------
-const idxCache = new Map();
+// Equipment/feat indexes are specific to a connected Foundry world. A shared
+// process cache could reuse another world's mastery, tool or feat options.
+const idxCache = new WeakMap(); // Foundry session -> Map(pack|fields, index)
 async function packIdx(fs, pack, fields) {
   const k = pack + "|" + fields.join(",");
-  if (!idxCache.has(k)) { let r = []; try { r = await fs.doc("get", "Item", { pack, query: {}, index: true, indexFields: ["_id", "name", ...fields] }); } catch { /* */ } idxCache.set(k, r); }
-  return idxCache.get(k);
+  let sessionCache = idxCache.get(fs);
+  if (!sessionCache) { sessionCache = new Map(); idxCache.set(fs, sessionCache); }
+  if (!sessionCache.has(k)) {
+    let rows = [];
+    try { rows = await fs.doc("get", "Item", { pack, query: {}, index: true, indexFields: ["_id", "name", ...fields] }); }
+    catch { /* An unavailable pack cannot provide choices. */ }
+    sessionCache.set(k, rows);
+  }
+  return sessionCache.get(k);
 }
 
 // Foundry's Trait choices resolve "weapon:*" and "tool:game:*" from the

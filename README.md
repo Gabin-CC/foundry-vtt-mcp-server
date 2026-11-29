@@ -48,6 +48,8 @@ Use `build_actor` for a **new character with no source actor**, and `rebuild_act
 
 **Trait choices (D&D 2024):** weapon mastery (`weapon:*`) and gaming-set proficiency (`tool:game:*`) are expanded using installed `dnd5e.equipment24` base items. The preview shows concrete selections such as `weapon:mar:longsword` or `tool:game:dice`; supply **those keys**, never the wildcard. Weapon mastery is limited to weapon categories the character is proficient with, and is recorded separately from weapon proficiency. Invalid or repeated selections leave `pret: false` and cannot create an actor. If the official equipment compendium is missing, the tool cannot resolve these wildcards and stays in preview mode.
 
+Equipment and feat compendium indexes used to validate these choices are cached **per Foundry session**. Switching worlds cannot reuse an earlier world's weapon, tool, feat or starting-equipment choices; reconnect after updating installed compendiums.
+
 Example preview (the first call will ask for all outstanding selections):
 
 ```json
