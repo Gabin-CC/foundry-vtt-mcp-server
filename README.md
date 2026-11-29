@@ -147,6 +147,8 @@ An explicit feat **level prerequisite at acquisition** is also tested when its t
 
 Two narrowly proven exceptions avoid spurious diagnostics: the official 2024 Paladin has no baseline class cantrip scale (feature-granted cantrips are independent), and a Fighting Style feat's `fighting-style` prerequisite is satisfied when its exact official Fighting Style source and recorded parent `ItemGrant` both prove the owned feature. An unknown cantrip scale for other casters or an unproven/additional feat prerequisite remains `unverified`.
 
+Official `cantrips-known` and `max-prepared` scales must contain a nonnegative integer at the applicable class level before the audit can enforce spell limits. Empty, whitespace-only, negative, fractional or otherwise malformed values remain `unverified` (`cantrip_scale_unavailable` / `prepared_scale_unavailable`); they are never treated as an authoritative zero. An explicit numeric zero remains a valid limit.
+
 Each diagnostic has a stable `code`, `severity` (`error`, `warning`, or `unverified`), a human-readable explanation, and source UUIDs where they were actually verified. The `status` is one of `issues`, `review`, `incomplete`, or `passed_scoped_checks`. In particular, **`passed_scoped_checks` is NOT a declaration of full D&D 2024 legality**. A character with missing compendium provenance or unverifiable third-party material is reported as `incomplete`, not incorrectly rejected. Scores currently below multiclass entry prerequisites are warnings because the *historical* score at entry may differ.
 
 ```json

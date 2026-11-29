@@ -342,6 +342,60 @@ test("validate_actor is registered, read-only and distinguishes scoped success f
   assert.deepEqual(f.writes, []);
 });
 
+test("blank or malformed official cantrip scales stay unverified instead of proving a zero limit", async () => {
+  const f = fixture();
+  let sourceValue = "";
+  const originalDoc = f.fs.doc.bind(f.fs);
+  f.fs.doc = async (action, type, opts = {}) => {
+    const docs = await originalDoc(action, type, opts);
+    if (action === "get" && type === "Item" && opts.pack === "dnd5e.classes24") {
+      const sorcerer = docs.find(d => d._id === id("sorcerer"));
+      const scale = sorcerer?.system?.advancement.find(a => a.configuration?.identifier === "cantrips-known");
+      if (scale) scale.configuration.scale[1].value = sourceValue;
+    }
+    return docs;
+  };
+  for (const malformed of ["", "   ", -1, 1.5]) {
+    sourceValue = malformed;
+    const report = await audit(f.fs);
+    assert.equal(report.status, "incomplete", JSON.stringify(report.diagnostics));
+    assert.ok(report.diagnostics.some(d => d.code === "cantrip_scale_unavailable" &&
+      d.severity === "unverified" && d.subject === f.actor.items[1]._id));
+    assert.ok(!report.diagnostics.some(d => d.code === "too_many_cantrips"),
+      `Malformed scale ${JSON.stringify(malformed)} must not become a proven limit`);
+  }
+  sourceValue = 0;
+  const genuineZero = await audit(f.fs);
+  assert.ok(genuineZero.diagnostics.some(d => d.code === "too_many_cantrips" &&
+    d.severity === "error"), "A real numeric zero can still prove a class limit");
+  assert.deepEqual(f.writes, []);
+});
+
+test("an absent official prepared scale cannot prove excess prepared spells", async () => {
+  const f = fixture();
+  let sourceValue = "";
+  const originalDoc = f.fs.doc.bind(f.fs);
+  f.fs.doc = async (action, type, opts = {}) => {
+    const docs = await originalDoc(action, type, opts);
+    if (action === "get" && type === "Item" && opts.pack === "dnd5e.classes24") {
+      const sorcerer = docs.find(d => d._id === id("sorcerer"));
+      const scale = sorcerer?.system?.advancement.find(a => a.configuration?.identifier === "max-prepared");
+      if (scale) scale.configuration.scale[1].value = sourceValue;
+    }
+    return docs;
+  };
+  const missing = await audit(f.fs);
+  assert.equal(missing.status, "incomplete", JSON.stringify(missing.diagnostics));
+  assert.ok(missing.diagnostics.some(d => d.code === "prepared_scale_unavailable" &&
+    d.severity === "unverified" && d.subject === f.actor.items[1]._id));
+  assert.ok(!missing.diagnostics.some(d => d.code === "too_many_prepared"));
+  sourceValue = 0;
+  const genuineZero = await audit(f.fs);
+  assert.ok(genuineZero.diagnostics.some(d => d.code === "too_many_prepared" &&
+    d.severity === "error"));
+  assert.deepEqual(f.writes, []);
+});
+
 test("official slot baseline is independent of a recorded spell slot override", async () => {
   const f = fixture();
   f.actor.system.spells.spell1 = { value: 6, override: 8 };
