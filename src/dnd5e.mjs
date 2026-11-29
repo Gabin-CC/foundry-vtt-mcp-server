@@ -218,6 +218,13 @@ const SLOTS = [[], [2], [3], [4, 2], [4, 3], [4, 3, 2], [4, 3, 3], [4, 3, 3, 1],
 export function slotMax(actor) {
   const classes = (actor.items || []).filter(i => i.type === "class" || i.type === "subclass");
   const cls = classes.filter(i => i.type === "class");
+  // The 2014 Paladin/Ranger Spellcasting feature only arrives at class level
+  // 2. In 2024 it arrives at level 1. Do not count an unacquired 2014 feature
+  // as a caster class or grant slots through the single-class half table.
+  const inactive2014HalfCaster = (c, progression) => progression === "half" &&
+    c.system?.source?.rules === "2014" &&
+    ["paladin", "ranger"].includes(String(c.system?.identifier || "").toLowerCase()) &&
+    num(c.system?.levels) < 2;
   // The multiclass Spellcasting table applies only when MORE THAN ONE class
   // grants Spellcasting. Pact Magic is separate and must not cause a lone
   // Eldritch Knight/Arcane Trickster or half-caster to round its class
@@ -226,7 +233,7 @@ export function slotMax(actor) {
     const sub = classes.find(s => s.type === "subclass" && s.system?.classIdentifier === c.system?.identifier);
     const progression = c.system?.spellcasting?.progression || "none";
     const effective = progression !== "none" ? progression : sub?.system?.spellcasting?.progression || "none";
-    return effective !== "none" && effective !== "pact";
+    return effective !== "none" && effective !== "pact" && !inactive2014HalfCaster(c, effective);
   }).length === 1;
   let lvl = 0, pactLvl = 0;
   for (const c of cls) {
@@ -237,7 +244,10 @@ export function slotMax(actor) {
     if (prog === "full") lvl += L;
     // PHB 2024: Paladin/Ranger round UP for multiclass spell slots. The 2014
     // multiclass table instead rounds their contribution down.
-    else if (prog === "half") lvl += c.system?.source?.rules === "2024" || singleSpellcaster ? Math.ceil(L / 2) : Math.floor(L / 2);
+    else if (prog === "half") {
+      if (inactive2014HalfCaster(c, prog)) continue;
+      lvl += c.system?.source?.rules === "2024" || singleSpellcaster ? Math.ceil(L / 2) : Math.floor(L / 2);
+    }
     else if (prog === "third") lvl += singleSpellcaster ? Math.ceil(L / 3) : Math.floor(L / 3);
     else if (prog === "artificer") lvl += Math.ceil(L / 2);
     else if (prog === "pact") pactLvl += L;

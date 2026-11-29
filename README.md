@@ -123,6 +123,8 @@ A blank Foundry slot `override: ""` is treated as **unset**, not zero: both the 
 
 Warlock **Pact Magic does not count as a second Spellcasting class** when deciding whether an Eldritch Knight, Arcane Trickster or half-caster follows its single-class slot progression. Only two or more classes actually granting Spellcasting activate multiclass rounding; Pact Magic slots remain separate and can be used across those classes as permitted by the rules.
 
+The shared slot calculator also respects the edition-specific **Spellcasting unlock**: a 2014 Paladin or Ranger at class level 1 has not gained Spellcasting, contributes no slots and is not counted as a second Spellcasting class. Its 2024 counterpart gains Spellcasting at level 1. From level 2 onward, the existing edition-specific half-caster rounding remains unchanged.
+
 Source verification requires the **exact recorded official compendium pack**, not just a matching 16-character item ID: a class, subclass or nested subclass feature/spell resolved through a different pack is `unverified`. Generic compendium lookups may still fall back for other workflows, but the read-only audit never treats those fallbacks as authoritative rules evidence.
 
 For a class or subclass with an exact verified 2024 source, the audit also compares its embedded spellcasting progression to the official one. A contradiction is an `error`, and prepared/cantrip checks plus the reported expected slot table use the verified progression even if the embedded item says `none` or another caster type. Sources that cannot be verified never become authoritative by inference. Configured slot overrides are still not a general rules-legality certification.
