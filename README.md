@@ -38,6 +38,8 @@ Tool **names and discovery descriptions are in English**. Some response keys, le
 
 The character automation milestones (rebuild, new build, progression and D&D 2024 rules certification) are tracked in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+Full-text compendium searches (`search_text`), translation audits and reverse-reference lookups cache the readable compendium corpus for up to 10 minutes **within the authenticated Foundry session and role**. Even when user and pack IDs coincide, another session or world cannot reuse that cached text; reducing a user's role also invalidates the higher-privilege view. The cache survives repeated requests through the same session's permission-filtered proxy.
+
 ### Build a new D&D 2024 character
 
 Use `build_actor` for a **new character with no source actor**, and `rebuild_actor` below to reproduce an existing character. An AI agent can find the required compendium UUIDs with `search_compendium` / `get_compendium_entry`, but should **not guess** an ambiguous class, species, background, subclass or feat.
