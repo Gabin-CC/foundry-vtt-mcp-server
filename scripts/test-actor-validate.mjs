@@ -343,6 +343,71 @@ test("validate_actor is registered, read-only and distinguishes scoped success f
   assert.deepEqual(f.writes, []);
 });
 
+test("validate_actor updates status from scoped pass to warning, unverified and proven error", async () => {
+  const f = fixture();
+  const baseline = await audit(f.fs);
+  assert.equal(baseline.status, "passed_scoped_checks");
+
+  f.actor.system.abilities.cha.value = 11;
+  const warning = await audit(f.fs);
+  assert.equal(warning.status, "review", JSON.stringify(warning.diagnostics));
+  assert.deepEqual(warning.summary, { errors: 0, warnings: 2, unverified: 0 },
+    "both Paladin and Sorcerer multiclass prerequisites require current Charisma 13");
+  assert.ok(warning.diagnostics.some(d => d.code === "multiclass_score_now_below_13" &&
+    d.severity === "warning"), "current score is not proof of an illegal historic choice");
+
+  const source = f.actor.items[1]._stats;
+  delete f.actor.items[1]._stats;
+  const incomplete = await audit(f.fs);
+  assert.equal(incomplete.status, "incomplete");
+  assert.equal(incomplete.summary.errors, 0);
+  assert.ok(incomplete.summary.warnings > 0 && incomplete.summary.unverified > 0);
+  assert.ok(incomplete.diagnostics.some(d => d.code === "class_source_missing" &&
+    d.severity === "unverified"));
+
+  const armor = { _id: id("secondArmor"), name: "Second Plate", type: "equipment",
+    system: { type: { value: "heavy" }, equipped: true } };
+  f.actor.items.push(armor);
+  const issues = await audit(f.fs);
+  assert.equal(issues.status, "issues");
+  assert.ok(issues.summary.errors > 0 && issues.summary.unverified > 0 && issues.summary.warnings > 0);
+  assert.ok(issues.diagnostics.some(d => d.code === "multiple_armors" && d.severity === "error"));
+  for (const report of [baseline, warning, incomplete, issues]) {
+    assert.equal(report.read_only, true);
+    assert.equal(report.diagnostics.length,
+      report.summary.errors + report.summary.warnings + report.summary.unverified);
+  }
+
+  f.actor.items.pop();
+  f.actor.items[1]._stats = source;
+  f.actor.system.abilities.cha.value = 16;
+  const recovered = await audit(f.fs);
+  assert.deepEqual(recovered, baseline, "identical official evidence yields an identical report again");
+  assert.deepEqual(f.writes, []);
+});
+
+test("missing installed spell source cannot certify levels but preserves separately verified class slots", async () => {
+  const f = fixture();
+  const worldData = f.fs.worldData.bind(f.fs);
+  f.fs.worldData = async () => ({ ...await worldData(),
+    packs: (await worldData()).packs.filter(p => p.id !== "dnd5e.spells24") });
+  const report = await audit(f.fs);
+  assert.equal(report.read_only, true);
+  assert.equal(report.status, "incomplete", JSON.stringify(report.diagnostics));
+  assert.equal(report.summary.errors, 0);
+  assert.equal(report.summary.warnings, 0);
+  assert.ok(report.summary.unverified >= 1);
+  assert.ok(report.diagnostics.some(d => d.code === "spell_source_index_unavailable" &&
+    d.severity === "unverified"));
+  assert.ok(!report.diagnostics.some(d => d.code === "spell_level_source_mismatch"),
+    "a missing official pack cannot prove an owned spell level is forged");
+  assert.deepEqual(report.verified_sources.classes.sort(),
+    [classUuid("paladin"), classUuid("sorcerer")].sort());
+  assert.equal(report.official_base_spell_slots?.spell3, 2,
+    "available exact class sources still prove the multiclass slot baseline");
+  assert.deepEqual(f.writes, []);
+});
+
 test("official spell lists are scoped to each Foundry session, not certified across worlds", async () => {
   const worldA = fixture();
   const worldB = fixture();
