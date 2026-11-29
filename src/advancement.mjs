@@ -97,9 +97,13 @@ export async function retrofitClass(fs, item) {
 }
 
 // ---------- listes de sorts de classe (pages de journal de type "spells") ----------
-const spellListCache = new Map(); // "class:cleric" -> Set(uuid)
+// A world/session can have different official spell compendiums. Never share
+// a verified class list across independent Foundry connections.
+const spellListCache = new WeakMap(); // Foundry session -> Map("class:cleric", Set(uuid))
 export async function spellLists(fs) {
-  if (spellListCache.size) return spellListCache;
+  const cached = spellListCache.get(fs);
+  if (cached?.size) return cached;
+  const lists = new Map();
   const w = await fs.worldData();
   for (const p of (w.packs || []).filter(p => p.type === "JournalEntry" && p.packageName === "dnd5e")) {
     let docs = [];
@@ -107,12 +111,13 @@ export async function spellLists(fs) {
     for (const j of docs) for (const pg of j.pages || []) {
       if (pg.type !== "spells" || !pg.system?.identifier) continue;
       const key = `${pg.system.type || "class"}:${pg.system.identifier}`;
-      const set = spellListCache.get(key) || new Set();
+      const set = lists.get(key) || new Set();
       for (const u of pg.system.spells || []) set.add(u);
-      spellListCache.set(key, set);
+      lists.set(key, set);
     }
   }
-  return spellListCache;
+  spellListCache.set(fs, lists);
+  return lists;
 }
 
 // ---------- description lisible des options ----------

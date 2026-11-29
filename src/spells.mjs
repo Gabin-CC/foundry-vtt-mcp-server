@@ -34,12 +34,15 @@ export const spellKey = name => {
   return norm(stripped !== n && norm(stripped).includes(" ") ? stripped : n);
 };
 
-const listCache = new Map();
+// Spell choices depend on the installed compendium indexes and journal lists
+// of the connected Foundry world, not just on a class name and rules edition.
+const listCache = new WeakMap(); // Foundry session -> Map(class|rules, choices)
 /** Tous les sorts de la classe, dédoublonnés (préférence : même édition de règles que la classe). */
 export async function classSpellList(fs, cls) {
   const id = cls.system?.identifier;
   const key = `${id}|${cls.system?.source?.rules || ""}`;
-  if (listCache.has(key)) return listCache.get(key);
+  const perSession = listCache.get(fs);
+  if (perSession?.has(key)) return perSession.get(key);
   const official = (await spellLists(fs)).get(`class:${id}`) || new Set();
   const className = cap(id);
   const packs = ((await fs.worldData()).packs || []).filter(p => p.type === "Item");
@@ -65,7 +68,8 @@ export async function classSpellList(fs, cls) {
     }
   }
   const list = [...best.values()].sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
-  listCache.set(key, list);
+  if (perSession) perSession.set(key, list);
+  else listCache.set(fs, new Map([[key, list]]));
   return list;
 }
 
