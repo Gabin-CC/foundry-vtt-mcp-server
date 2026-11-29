@@ -16,9 +16,14 @@ function scaleAt(cls, identifier, level) {
   const adv = advancementList(cls).find(a => a.type === "ScaleValue" && a.configuration?.identifier === identifier);
   if (!adv) return null;
   let value = null;
-  for (const [n, entry] of Object.entries(adv.configuration?.scale || {}).sort((a, b) => Number(a[0]) - Number(b[0])))
-    if (Number(n) <= level) value = Number(entry?.value ?? entry?.number);
-  return Number.isFinite(value) ? value : null;
+  for (const [n, entry] of Object.entries(adv.configuration?.scale || {}).sort((a, b) => Number(a[0]) - Number(b[0]))) {
+    if (Number(n) <= level) {
+      const raw = entry?.value ?? entry?.number;
+      value = typeof raw === "number" || (typeof raw === "string" && raw.trim())
+        ? Number(raw) : NaN;
+    }
+  }
+  return Number.isInteger(value) && value >= 0 ? value : null;
 }
 
 function equipmentKind(item) {
