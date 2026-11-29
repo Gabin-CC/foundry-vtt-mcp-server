@@ -176,4 +176,41 @@ test("progress_actor refuses non-2024 and multiclass characters without writing"
   assert.deepEqual(f.writes, []);
 });
 
+test("sequential 2024 level-ups restore exact intermediate and original states", async () => {
+  const f = fixture();
+  const initial = captureActorState(f.actor);
+  const first = await call(f.fs, "progress_actor", { actor: AID, level: 2,
+    choices: { [`${TID}@2`]: ["skills:ath"] }, apply: true });
+  assert.equal(first.niveau_apres, 2);
+  const atTwo = captureActorState(f.actor);
+  const secondPreview = await call(f.fs, "progress_actor", { actor: AID, level: 3 });
+  assert.equal(secondPreview.pret, true, JSON.stringify(secondPreview.choix_requis));
+  const second = await call(f.fs, "progress_actor", { actor: AID, level: 3, apply: true });
+  assert.equal(second.niveau_apres, 3);
+  assert.notEqual(second.instantane, first.instantane);
+  assert.equal(f.actor.items[0].system.levels, 3);
+
+  await call(f.fs, "snapshots", { action: "restore", id: second.instantane });
+  assert.deepEqual(captureActorState(f.actor), atTwo, "Undoing 3→2 retains the earlier level-2 choice");
+  await call(f.fs, "snapshots", { action: "restore", id: first.instantane });
+  assert.deepEqual(captureActorState(f.actor), initial, "Undoing 2→1 restores every original embedded item");
+});
+
+test("progression boundaries at levels 2, 8 and 20 remain write-free until explicitly applied", async () => {
+  for (const level of [2, 8, 20]) {
+    const f = fixture();
+    const preview = await call(f.fs, "progress_actor", { actor: AID, level });
+    assert.equal(preview.simulation, true);
+    assert.equal(preview.niveau_cible, level);
+    assert.ok(preview.choix_requis.some(x => x.id === `${TID}@2`));
+    assert.deepEqual(f.writes, [], `Preview to level ${level} must never mutate Foundry`);
+  }
+  for (const level of [1, 0, 21, 2.5, -1]) {
+    const f = fixture();
+    const result = await handleTool(f.fs, { name: "progress_actor", arguments: { actor: AID, level, apply: true } });
+    assert.equal(result.isError, true, `Invalid target ${level} must be rejected`);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
 after(async () => { await rm(process.env.SNAPSHOT_DIR, { recursive: true, force: true }); });
