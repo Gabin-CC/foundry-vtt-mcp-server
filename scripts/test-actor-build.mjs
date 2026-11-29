@@ -473,6 +473,37 @@ test("2024 compendium source verification rejects 2014 and mismatched item types
   assert.deepEqual(f.writes, []);
 });
 
+test("build_actor never substitutes a same-ID world-compendium item for an exact 2024 source", async () => {
+  for (const field of ["class_source", "species_source", "background_source"]) {
+    const f = fixture();
+    const uuid = request()[field];
+    const targetPack = uuid.split(".").slice(1, 3).join(".");
+    const targetId = uuid.split(".").at(-1);
+    const target = f.sources.find(d => d._id === targetId);
+    assert.ok(target, field);
+    const oldWorldData = f.session.worldData.bind(f.session);
+    f.session.worldData = async () => ({ ...(await oldWorldData()), packs: [
+      ...(await oldWorldData()).packs, { id: "world.shadow", type: "Item", packageName: "world" }
+    ] });
+    const oldDoc = f.session.doc.bind(f.session);
+    f.session.doc = async (action, type, opts = {}) => {
+      if (action === "get" && type === "Item" && opts.pack === "world.shadow")
+        return !opts.query?._id || opts.query._id === targetId ? [structuredClone(target)] : [];
+      const docs = await oldDoc(action, type, opts);
+      if (action === "get" && type === "Item" && opts.pack === targetPack)
+        return docs.filter(d => d._id !== targetId);
+      return docs;
+    };
+    await assert.rejects(planActorBuild(f.session, request()), /exact.*compendium|different compendium/i,
+      `${field} must not borrow a matching ID from a different pack`);
+    const { handleTool } = await import("../src/server.mjs");
+    const result = await handleTool(f.session, { name: "build_actor", arguments: request({ apply: true }) });
+    assert.equal(result.isError, true, `${field} must fail before creating an actor`);
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(f.actors, []);
+  }
+});
+
 test("invalid base score, level or compendium UUID is refused before mutations", async () => {
   const f = fixture();
   await assert.rejects(planActorBuild(f.session, request({ abilities: { ...ABILITIES, wis: 20 } })), /3 to 18/);
