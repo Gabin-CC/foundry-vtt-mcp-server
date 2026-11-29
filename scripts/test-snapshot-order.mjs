@@ -122,3 +122,68 @@ test("gm_check_ids saves a complete multi-document repair plan before any write"
   assert.equal(snapshot.ops.length, 2); // repaired ID + updated advancement reference
   assert.equal(snapshot.ops[0].entries[0].avant["system.activities.bad-id"]._id, "bad-id");
 });
+
+test("a failed Foundry update retains a readable pre-write recovery snapshot", async () => {
+  const before = new Set(snapshots());
+  const actor = { _id: ACTOR_ID, name: "Before failure", system: { attributes: { hp: { value: 21 } } } };
+  let attempted = 0;
+  const session = { userId: "snapshotFailureGM", user: { role: 4, name: "GM" },
+    async doc(action, type) {
+      if (action === "get" && type === "Setting") return [];
+      if (action === "get") return [structuredClone(actor)];
+      attempted++;
+      assert.ok(snapshots().some(f => !before.has(f)), "Original values must be durable before a failing update");
+      throw new Error("Simulated Foundry update failure");
+    } };
+  const response = await handleTool(session, { name: "update_documents", arguments: {
+    type: "Actor", updates: [{ _id: ACTOR_ID, "system.attributes.hp.value": 4 }]
+  } });
+  assert.equal(response.isError, true);
+  assert.match(response.content[0].text, /Simulated Foundry update failure/);
+  assert.equal(attempted, 1);
+  const fresh = snapshots().filter(f => !before.has(f));
+  assert.equal(fresh.length, 1);
+  const saved = JSON.parse(fs.readFileSync(path.join(temporary, fresh[0])));
+  assert.equal(saved.ops[0].entries[0].avant["system.attributes.hp.value"], 21);
+  assert.equal(actor.system.attributes.hp.value, 21, "The mocked failing operation left the actor intact");
+});
+
+test("a failed delete retains the exact full document for later recovery", async () => {
+  const before = new Set(snapshots());
+  const original = { _id: ACTOR_ID, name: "Preserved NPC", type: "npc", items: [
+    { _id: ITEM_ID, name: "Book", type: "loot", system: { quantity: 2 } }
+  ] };
+  const session = { userId: "snapshotDeleteGM", user: { role: 4, name: "GM" },
+    async doc(action) {
+      if (action === "get") return [structuredClone(original)];
+      assert.ok(snapshots().some(f => !before.has(f)), "Delete must have a snapshot before writing");
+      throw new Error("Simulated Foundry delete failure");
+    } };
+  const response = await handleTool(session, { name: "delete_documents", arguments: {
+    type: "Actor", ids: [ACTOR_ID]
+  } });
+  assert.equal(response.isError, true);
+  const fresh = snapshots().filter(f => !before.has(f));
+  assert.equal(fresh.length, 1);
+  const saved = JSON.parse(fs.readFileSync(path.join(temporary, fresh[0])));
+  assert.deepEqual(saved.ops[0].docs, [original], "The recovery copy includes embedded items");
+});
+
+test("snapshots from another account cannot be listed or restored by a player", async () => {
+  const { saveSnapshot } = await import("../src/snapshots.mjs");
+  const snapshot = await saveSnapshot({ userId: "originalOwner", user: { name: "Owner" } },
+    "update_documents", "Private recovery", [{ action: "update", type: "Actor", entries: [
+      { _id: ACTOR_ID, avant: { name: "Old private name" }, apres: { name: "New name" }, absents: [] }
+    ] }]);
+  const writes = [];
+  const player = { userId: "differentPlayer", user: { role: 1, name: "Player" },
+    async doc(action) { writes.push(action); return []; } };
+  const list = await handleTool(player, { name: "snapshots", arguments: { action: "list" } });
+  assert.equal(list.isError, undefined, list.content?.[0]?.text);
+  assert.ok(!JSON.stringify(list.content).includes(snapshot));
+  const show = await handleTool(player, { name: "snapshots", arguments: { action: "show", id: snapshot } });
+  const restore = await handleTool(player, { name: "snapshots", arguments: { action: "restore", id: snapshot } });
+  assert.equal(show.isError, true);
+  assert.equal(restore.isError, true);
+  assert.deepEqual(writes, [], "Cross-user recovery must fail before touching Foundry");
+});
