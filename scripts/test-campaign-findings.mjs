@@ -171,6 +171,60 @@ test("confidentialité : search_text, actor_sheet et find_references ne révèle
   assert.equal(refs.body.total, 0);
 });
 
+test("confidentialité : une reconnexion après changement de droits ne réutilise pas le corpus MJ", async () => {
+  const userId = id("sameAccount"), packId = "world.private-notes";
+  const pack = { id: packId, type: "Item", label: "Notes", packageName: "world",
+    ownership: { PLAYER: "LIMITED", ASSISTANT: "OWNER" } };
+  const makeNote = (name, text) => ({ _id: id(name), name, type: "loot",
+    system: { description: { value: `<p>${text}</p>` } } });
+  const notes = [makeNote("firstNote", "The violet citadel passphrase is moonlight")];
+  // Foundry retains a user's ID across logins to the same world. After a
+  // role downgrade, the next authenticated connection has the same userId,
+  // world ID and pack ID, but only LIMITED access to the notes.
+  const worldA = fakeWorld({ userId, role: 4, packs: [pack], packDocs: { [packId]: notes } });
+  const worldB = fakeWorld({ userId, role: 1, packs: [pack], packDocs: { [packId]: notes } });
+
+  const first = await call(worldA.session, "search_text", { scope: "packs", query: "violet citadel" });
+  assert.equal(first.error, undefined, first.text);
+  assert.equal(first.body.total, 1);
+  const second = await call(worldB.session, "search_text", { scope: "packs", query: "violet citadel" });
+  assert.equal(second.error, undefined, second.text);
+  assert.equal(second.body.total, 0,
+    "A reconnected player must never receive previously cached GM-only text");
+  const title = await call(worldB.session, "search_text", { scope: "packs", query: "firstNote" });
+  assert.equal(title.body.total, 1, "A limited player can still search the visible document title");
+  assert.deepEqual(worldA.writes, []);
+  assert.deepEqual(worldB.writes, []);
+});
+
+test("confidentialité : une baisse de rôle invalide le corpus complet sans perdre le cache par session", async () => {
+  const packId = "world.role-sensitive", userId = id("roleChanged");
+  const pack = { id: packId, type: "Item", label: "Restricted notes", packageName: "world",
+    ownership: { PLAYER: "LIMITED", ASSISTANT: "OWNER" } };
+  const world = fakeWorld({ role: 4, userId, packs: [pack], packDocs: { [packId]: [
+    { _id: id("secretSheet"), name: "Restricted Letter", type: "loot",
+      system: { description: { value: "<p>Secret encounter at amber waterfall</p>" } } }
+  ] } });
+  const originalDoc = world.session.doc.bind(world.session);
+  let packReads = 0;
+  world.session.doc = async (action, type, opts = {}) => {
+    if (action === "get" && type === "Item" && opts.pack === packId) packReads++;
+    return originalDoc(action, type, opts);
+  };
+  const gm = await call(world.session, "search_text", { scope: "packs", query: "amber waterfall" });
+  assert.equal(gm.body.total, 1);
+  await call(world.session, "search_text", { scope: "packs", query: "amber waterfall" });
+  assert.equal(packReads, 1, "Separate tool calls on the same authenticated session reuse its corpus");
+
+  world.session.user.role = 1;
+  const player = await call(world.session, "search_text", { scope: "packs", query: "amber waterfall" });
+  assert.equal(player.body.total, 0, "A previous GM cache must not leak after a role reduction");
+  assert.equal(packReads, 2, "The changed role must produce a newly filtered corpus");
+  const title = await call(world.session, "search_text", { scope: "packs", query: "Restricted Letter" });
+  assert.equal(title.body.total, 1, "Limited access still exposes the document title");
+  assert.deepEqual(world.writes, []);
+});
+
 test("confidentialité : niveau d'accès (héritage, compendium par rôle, pack privé)", () => {
   const user = { _id: PLAYER, role: 1 };
   assert.equal(access.levelFor({ ownership: { default: -1 } }, user, 2), 2);

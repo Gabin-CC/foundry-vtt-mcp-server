@@ -10,7 +10,10 @@ import { message } from "./i18n.mjs";
 
 export const WORLD_TYPES = ["Actor", "Item", "JournalEntry", "RollTable", "Cards", "Scene", "Macro", "Playlist"];
 const PACK_TTL = 10 * 60 * 1000;
-const packCache = new Map();   // packId -> { at, data }
+// A user's ID and pack IDs persist across logins to the same Foundry world,
+// even if permissions change. Cache within the authenticated session only;
+// restrictedSession() creates a new proxy per request, hence the raw identity.
+const packCache = new WeakMap(); // authenticated session -> Map(role|packId, { at, data })
 
 function folderPaths(folders) {
   const byId = new Map(folders.map(f => [f._id, f]));
@@ -77,8 +80,11 @@ export async function worldCorpus(fs, types = WORLD_TYPES) {
 
 /** Corpus d'un compendium (valeurs d'origine + traductions Babele), en cache 10 min. */
 export async function packCorpus(fs, pack) {
-  const key = `${fs.userId}|${pack.id}`;   // par compte : les droits de lecture des compendiums diffèrent
-  const c = packCache.get(key);
+  const session = fs.raw || fs;
+  let sessionCache = packCache.get(session);
+  if (!sessionCache) { sessionCache = new Map(); packCache.set(session, sessionCache); }
+  const key = `${Number(fs.user?.role) || 0}|${pack.id}`;
+  const c = sessionCache.get(key);
   if (c && Date.now() - c.at < PACK_TTL) return c.data;
   let docs = [];
   try { docs = await fs.doc("get", pack.type, { pack: pack.id, query: {} }); } catch { docs = []; }
@@ -95,9 +101,9 @@ export async function packCorpus(fs, pack) {
     links(d, pack.type, uuid, linkList);
   }
   const data = { records, links: linkList, count: docs.length, translated: !!tr };
-  packCache.set(key, { at: Date.now(), data });
+  sessionCache.set(key, { at: Date.now(), data });
   // libère les plus vieux si trop de compendiums en mémoire
-  if (packCache.size > 40) packCache.delete(packCache.keys().next().value);
+  if (sessionCache.size > 40) sessionCache.delete(sessionCache.keys().next().value);
   return data;
 }
 
