@@ -127,6 +127,8 @@ The shared slot calculator also respects the edition-specific **Spellcasting unl
 
 Source verification requires the **exact recorded official compendium pack**, not just a matching 16-character item ID: a class, subclass or nested subclass feature/spell resolved through a different pack is `unverified`. Generic compendium lookups may still fall back for other workflows, but the read-only audit never treats those fallbacks as authoritative rules evidence.
 
+Official class spell lists and spell-selection pools are cached **per Foundry session/world**, never shared between independent connections. A class list installed in one world must not certify a spell or enable a selection in another world where that list is absent or differs. Reconnect after changing installed rule compendiums to refresh the cached lists.
+
 For a class or subclass with an exact verified 2024 source, the audit also compares its embedded spellcasting progression to the official one. A contradiction is an `error`, and prepared/cantrip checks plus the reported expected slot table use the verified progression even if the embedded item says `none` or another caster type. Sources that cannot be verified never become authoritative by inference. Configured slot overrides are still not a general rules-legality certification.
 
 Owned spells with a recorded `sourceClass` are matched **case-insensitively** to the embedded class for the same spell-limit checks. Spells attributed to a class with no established spellcasting progression are not automatically considered illegal: except for independently proven always-prepared subclass grants, their feat/feature origin is reported as `unverified` rather than silently passing the scoped audit.

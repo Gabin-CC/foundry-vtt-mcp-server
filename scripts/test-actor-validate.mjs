@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 process.env.NO_LISTEN = "1";
 const { TOOLS, handleTool } = await import("../src/server.mjs");
+const { classSpellList } = await import("../src/spells.mjs");
 
 const id = name => (name + "0000000000000000").slice(0, 16);
 const spellUuid = name => `Compendium.dnd5e.spells24.Item.${id(name)}`;
@@ -340,6 +341,38 @@ test("validate_actor is registered, read-only and distinguishes scoped success f
   assert.equal(report.verified_sources.spells.length, 6);
   assert.match(report.limits.join(" "), /not full D&D 2024 legality/);
   assert.deepEqual(f.writes, []);
+});
+
+test("official spell lists are scoped to each Foundry session, not certified across worlds", async () => {
+  const worldA = fixture();
+  const worldB = fixture();
+  const oldDoc = worldB.fs.doc.bind(worldB.fs);
+  worldB.fs.doc = async (action, type, opts = {}) => {
+    if (action === "get" && type === "JournalEntry") return [{ pages: [
+      { type: "spells", system: { type: "class", identifier: "sorcerer",
+        spells: [spellUuid("shieldspell")] } },
+      { type: "spells", system: { type: "class", identifier: "paladin",
+        spells: [spellUuid("cure")] } }
+    ] }];
+    return oldDoc(action, type, opts);
+  };
+
+  const first = await audit(worldA.fs);
+  assert.equal(first.status, "passed_scoped_checks", JSON.stringify(first.diagnostics));
+  assert.equal(first.verified_sources.spells.length, 6);
+  const firstChoices = await classSpellList(worldA.fs, worldA.actor.items[1]);
+  assert.ok(firstChoices.length > 1);
+
+  const second = await audit(worldB.fs);
+  assert.equal(second.status, "incomplete", JSON.stringify(second.diagnostics));
+  assert.deepEqual(second.verified_sources.spells, [spellUuid("shieldspell")],
+    "An unrelated world's official list cannot certify class spell sources");
+  assert.ok(second.diagnostics.some(d => d.code === "spell_class_list_unconfirmed"));
+  const secondChoices = await classSpellList(worldB.fs, worldB.actor.items[1]);
+  assert.deepEqual(secondChoices.map(s => s.uuid), [spellUuid("shieldspell")],
+    "Selected spell import must also use only this session's official list");
+  assert.deepEqual(worldA.writes, []);
+  assert.deepEqual(worldB.writes, []);
 });
 
 test("blank or malformed official cantrip scales stay unverified instead of proving a zero limit", async () => {
