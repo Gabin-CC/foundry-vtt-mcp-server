@@ -56,6 +56,9 @@ export async function planActorBuild(fs, input = {}) {
   for (const root of ROOTS) {
     const uuid = input[root.field];
     const doc = await fetchUuid(fs, uuid);
+    const expectedPack = uuid.split(".").slice(1, 3).join(".");
+    if (doc.__pack !== expectedPack)
+      throw new Error(`${root.field}: the exact source compendium ${expectedPack} is unavailable; a different compendium cannot prove this 2024 origin.`);
     if (doc.type !== root.type) throw new Error(`${uuid} is ${doc.type}, expected ${root.type}.`);
     if (String(doc.system?.source?.rules || "") !== "2024")
       throw new Error(`${uuid} has no verified D&D 2024 rules edition (system.source.rules).`);
