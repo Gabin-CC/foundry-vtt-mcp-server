@@ -300,6 +300,41 @@ test("Pact Magic does not turn the only Spellcasting class into a multiclass spe
     "Two actual Spellcasting classes use the shared multiclass table; Pact Magic stays separate");
 });
 
+test("mixed 2024 spell-slot tables cover half/full/third/Pact boundaries independently", () => {
+  const caster = (identifier, levels, progression, rules = "2024") => {
+    const cls = classDoc(`${identifier}TestClass`, identifier, levels);
+    cls.system.spellcasting.progression = progression;
+    cls.system.source.rules = rules;
+    return cls;
+  };
+  const knight = { type: "subclass", name: "Eldritch Knight", system: {
+    identifier: "eldritch-knight", classIdentifier: "fighter", source: { rules: "2024" },
+    spellcasting: { progression: "third" } } };
+  const cases = [
+    { name: "2024 Paladin 1 / Sorcerer 1", items: [caster("paladin", 1, "half"), caster("sorcerer", 1, "full")],
+      expected: { spell1: 3 } },
+    { name: "2014 Paladin 1 / Sorcerer 1", items: [caster("paladin", 1, "half", "2014"), caster("sorcerer", 1, "full")],
+      expected: { spell1: 2 } },
+    { name: "2024 Paladin 3 / Sorcerer 2", items: [caster("paladin", 3, "half"), caster("sorcerer", 2, "full")],
+      expected: { spell1: 4, spell2: 3 } },
+    { name: "2024 Ranger 2 / Cleric 1", items: [caster("ranger", 2, "half"), caster("cleric", 1, "full")],
+      expected: { spell1: 3 } },
+    { name: "2024 Paladin 1 / Sorcerer 1 / Cleric 1", items: [caster("paladin", 1, "half"),
+      caster("sorcerer", 1, "full"), caster("cleric", 1, "full")],
+      expected: { spell1: 4, spell2: 2 } },
+    { name: "Eldritch Knight 3 / Wizard 1", items: [caster("fighter", 3, "none"), knight,
+      caster("wizard", 1, "full")], expected: { spell1: 3 } },
+    { name: "Warlock 5 / Paladin 3", items: [caster("warlock", 5, "pact"), caster("paladin", 3, "half")],
+      expected: { spell1: 3, pact: 2, pactLevel: 3 } },
+    { name: "Warlock 5 / Eldritch Knight 4", items: [caster("warlock", 5, "pact"),
+      caster("fighter", 4, "none"), knight], expected: { spell1: 3, pact: 2, pactLevel: 3 } }
+  ];
+  for (const { name, items, expected } of cases) {
+    const actor = { type: "character", items, system: { spells: {} } };
+    assert.deepEqual(slotMax(actor), expected, name);
+  }
+});
+
 // Exact official spell-list fixtures. Each candidate is identifiable only by
 // a 2024 compendium UUID, never by a model-generated spell name.
 const spellId = name => (name + "0000000000000000").slice(0, 16);
