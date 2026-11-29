@@ -171,17 +171,18 @@ test("confidentialité : search_text, actor_sheet et find_references ne révèle
   assert.equal(refs.body.total, 0);
 });
 
-test("confidentialité : le corpus d'un compendium ne traverse pas deux sessions ou mondes", async () => {
+test("confidentialité : une reconnexion après changement de droits ne réutilise pas le corpus MJ", async () => {
   const userId = id("sameAccount"), packId = "world.private-notes";
-  const pack = { id: packId, type: "Item", label: "Notes", packageName: "world" };
+  const pack = { id: packId, type: "Item", label: "Notes", packageName: "world",
+    ownership: { PLAYER: "LIMITED", ASSISTANT: "OWNER" } };
   const makeNote = (name, text) => ({ _id: id(name), name, type: "loot",
     system: { description: { value: `<p>${text}</p>` } } });
-  // Same user ID and world ID as in a cloned/restarted Foundry world, but
-  // different compendium contents and independent authenticated sessions.
-  const worldA = fakeWorld({ userId, role: 1, packs: [pack], packDocs: {
-    [packId]: [makeNote("firstNote", "The violet citadel passphrase is moonlight")] } });
-  const worldB = fakeWorld({ userId, role: 1, packs: [pack], packDocs: {
-    [packId]: [makeNote("secondNote", "An unrelated public equipment note")] } });
+  const notes = [makeNote("firstNote", "The violet citadel passphrase is moonlight")];
+  // Foundry retains a user's ID across logins to the same world. After a
+  // role downgrade, the next authenticated connection has the same userId,
+  // world ID and pack ID, but only LIMITED access to the notes.
+  const worldA = fakeWorld({ userId, role: 4, packs: [pack], packDocs: { [packId]: notes } });
+  const worldB = fakeWorld({ userId, role: 1, packs: [pack], packDocs: { [packId]: notes } });
 
   const first = await call(worldA.session, "search_text", { scope: "packs", query: "violet citadel" });
   assert.equal(first.error, undefined, first.text);
@@ -189,9 +190,9 @@ test("confidentialité : le corpus d'un compendium ne traverse pas deux sessions
   const second = await call(worldB.session, "search_text", { scope: "packs", query: "violet citadel" });
   assert.equal(second.error, undefined, second.text);
   assert.equal(second.body.total, 0,
-    "A new session must never receive indexed text read under another session");
-  const own = await call(worldB.session, "search_text", { scope: "packs", query: "equipment note" });
-  assert.equal(own.body.total, 1, "The second session must build its own visible corpus");
+    "A reconnected player must never receive previously cached GM-only text");
+  const title = await call(worldB.session, "search_text", { scope: "packs", query: "firstNote" });
+  assert.equal(title.body.total, 1, "A limited player can still search the visible document title");
   assert.deepEqual(worldA.writes, []);
   assert.deepEqual(worldB.writes, []);
 });

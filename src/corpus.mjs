@@ -10,8 +10,8 @@ import { message } from "./i18n.mjs";
 
 export const WORLD_TYPES = ["Actor", "Item", "JournalEntry", "RollTable", "Cards", "Scene", "Macro", "Playlist"];
 const PACK_TTL = 10 * 60 * 1000;
-// The same user/pack IDs can exist in multiple worlds, and a user's role can
-// change. Cache only within the underlying authenticated Foundry session;
+// A user's ID and pack IDs persist across logins to the same Foundry world,
+// even if permissions change. Cache within the authenticated session only;
 // restrictedSession() creates a new proxy per request, hence the raw identity.
 const packCache = new WeakMap(); // authenticated session -> Map(role|packId, { at, data })
 
