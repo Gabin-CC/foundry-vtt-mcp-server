@@ -235,6 +235,77 @@ test("confidentialité : niveau d'accès (héritage, compendium par rôle, pack 
   assert.equal(access.packLevel({ id: "x", private: true }, user), 0);
 });
 
+test("confidentialité : matrice comptes joueur, joueur de confiance, assistant MJ et MJ", async () => {
+  for (const role of [1, 2, 3, 4]) {
+    const { session, writes } = privacyWorld(role);
+    const privileged = role >= 3;
+    const actors = await call(session, "list_documents", { type: "Actor",
+      fields: ["name", "system.details.biography.value"] });
+    assert.equal(actors.body.total, privileged ? 3 : 2, `actor count for role ${role}`);
+    assert.equal(actors.body.documents.some(d => d.name === "Hidden Villain"), privileged);
+    const hidden = await call(session, "get_document", { type: "Actor", id: SECRET,
+      path: "system.details.biography.value" });
+    if (privileged) assert.match(hidden.text, /secret text/);
+    else assert.doesNotMatch(hidden.text, /secret text|Hidden Villain/);
+
+    const packs = await call(session, "list_packs", {});
+    assert.equal(packs.body.some(p => p.id === "world.gmonly"), privileged);
+    const privateEntry = await call(session, "get_compendium_entry", {
+      pack: "world.gmonly", id: id("gmitem"), path: "system.description.value" });
+    if (privileged) assert.match(privateEntry.text, /doom/);
+    else assert.doesNotMatch(privateEntry.text, /doom|Artifact of Doom/);
+    assert.deepEqual(writes, [], `permission checks must remain read-only for role ${role}`);
+  }
+});
+
+test("confidentialité : la pagination n'expose ni les acteurs masqués ni les champs LIMITÉ", async () => {
+  const { session, writes } = privacyWorld(1);
+  const fields = ["_id", "name", "system.details.biography.value"];
+  const first = await call(session, "list_documents", { type: "Actor", fields, limit: 1 });
+  assert.equal(first.body.total, 2);
+  assert.equal(first.body.count, 1);
+  assert.ok(first.body.next_cursor);
+  const second = await call(session, "list_documents", { type: "Actor", fields, limit: 1,
+    cursor: first.body.next_cursor });
+  assert.equal(second.body.total, 2);
+  assert.equal(second.body.count, 1);
+  assert.equal(second.body.next_cursor, null);
+  const combined = [...first.body.documents, ...second.body.documents];
+  assert.deepEqual(combined.map(x => x.name).sort(), ["Distant Figure", "My Hero"]);
+  const limited = combined.find(x => x.name === "Distant Figure");
+  assert.equal(limited["system.details.biography.value"], undefined);
+  assert.deepEqual(writes, []);
+});
+
+test("confidentialité : aucun contournement via les collections embarquées d'un parent masqué ou LIMITÉ", async () => {
+  const { session, writes } = privacyWorld(1);
+  const ownItem = { _id: id("privateitem"), name: "Secret Inventory", type: "loot",
+    system: { description: { value: "private inventory details" } } };
+  // The underlying Foundry transport can return embedded items regardless of
+  // the user's access to their parent; the MCP filter must enforce parent access.
+  const rawDoc = session.doc.bind(session);
+  session.doc = async (action, type, opts = {}) => {
+    if (action === "get" && type === "Item" && [
+      `Actor.${SECRET}`, `Actor.${LIMITED}`].includes(opts.parentUuid)) return [structuredClone(ownItem)];
+    return rawDoc(action, type, opts);
+  };
+  for (const parent of [`Actor.${SECRET}`, `Actor.${LIMITED}`]) {
+    const items = await call(session, "list_documents", { type: "Item", parent,
+      fields: ["name", "system.description.value"] });
+    assert.equal(items.body.total, 0, `embedded items leaked from ${parent}`);
+    const direct = await call(session, "get_document", { type: "Item", id: ownItem._id,
+      parent, path: "system.description.value" });
+    assert.doesNotMatch(direct.text, /Secret Inventory|private inventory details/);
+  }
+  const pages = await call(session, "list_documents", { type: "JournalEntryPage",
+    parent: `JournalEntry.${JOURNAL}`, fields: ["name", "text.content"] });
+  assert.deepEqual(pages.body.documents.map(x => x.name), ["Handout"]);
+  const hidden = await call(session, "get_document", { type: "JournalEntryPage",
+    id: PAGE_HIDDEN, parent: `JournalEntry.${JOURNAL}`, path: "text.content" });
+  assert.doesNotMatch(hidden.text, /twist|Plot/);
+  assert.deepEqual(writes, []);
+});
+
 // ------------------------------------------------------------------ 2. import d'un acteur de compendium
 test("import d'un acteur de compendium : nom, biographie, objets intégrés et nom du jeton traduits", async () => {
   const MON = id("monster"), CLAW = id("claw"), BITE = id("bite");
