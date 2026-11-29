@@ -301,6 +301,45 @@ test("weapon mastery and gaming-set wildcards resolve to actual 2024 equipment o
   assert.deepEqual(f.writes, []);
 });
 
+test("equipment indexes cannot validate mastery and tool choices from another Foundry world", async () => {
+  const worldA = fixture();
+  const { mastery, gaming } = with2024TraitChoices(worldA);
+  const first = await planActorBuild(worldA.session, request());
+  assert.ok(first.choix_requis.find(x => x.id === mastery).options.includes("Longsword (weapon:mar:longsword)"));
+  assert.ok(first.choix_requis.find(x => x.id === gaming).options.includes("Playing Cards (tool:game:card)"));
+
+  const worldB = fixture();
+  with2024TraitChoices(worldB);
+  const oldDoc = worldB.session.doc.bind(worldB.session);
+  worldB.session.doc = async (action, type, opts = {}) => {
+    const rows = await oldDoc(action, type, opts);
+    if (action === "get" && type === "Item" && opts.pack === "dnd5e.equipment24" && opts.index)
+      return rows.filter(row => [id("spear"), id("dice")].includes(row._id));
+    return rows;
+  };
+  const second = await planActorBuild(worldB.session, request());
+  const masteryChoices = second.choix_requis.find(x => x.id === mastery).options;
+  const toolChoices = second.choix_requis.find(x => x.id === gaming).options;
+  assert.deepEqual(masteryChoices, ["Spear (weapon:sim:spear)"],
+    "Only base weapons present in this world's exact equipment index are eligible");
+  assert.deepEqual(toolChoices, ["Dice Set (tool:game:dice)"],
+    "Unavailable game sets from another world are not eligible");
+
+  const staleChoices = await planActorBuild(worldB.session, request({ choices: {
+    ...CHOICES, [mastery]: ["weapon:mar:longsword", "weapon:sim:dagger"], [gaming]: ["tool:game:card"]
+  } }));
+  assert.equal(staleChoices.pret, false, "Foreign-world choices must fail preview validation");
+  const { handleTool } = await import("../src/server.mjs");
+  const attempt = await handleTool(worldB.session, { name: "build_actor", arguments: request({
+    apply: true, choices: { ...CHOICES,
+      [mastery]: ["weapon:mar:longsword", "weapon:sim:dagger"], [gaming]: ["tool:game:card"] }
+  }) });
+  assert.equal(JSON.parse(attempt.content[0].text).simulation, true,
+    "A foreign-world proficiency must not trigger a write even with apply: true");
+  assert.deepEqual(worldA.writes, []);
+  assert.deepEqual(worldB.writes, []);
+});
+
 test("Fighter 2024 category-scoped mastery pools expand only permitted base weapons", async () => {
   const f = fixture();
   const { mastery } = with2024TraitChoices(f, ["weapon:sim:*", "weapon:mar:*"]);
