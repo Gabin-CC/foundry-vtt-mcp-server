@@ -163,4 +163,61 @@ test("a later edit blocks restoring a past equipment/spell snapshot", async () =
   assert.equal(f.actor.items.find(i => i._id === GREAT).system.equipped, true);
 });
 
+test("third-level spell preparation is refused before its slots unlock, then accepted at level nine", async () => {
+  const f = fixture();
+  const third = id("revivify");
+  f.actor.items.push({ _id: third, name: "Revivify", type: "spell", flags: {},
+    system: { identifier: "revivify", level: 3, sourceClass: "paladin", prepared: 0,
+      source: { rules: "2024" } } });
+  const swap = { actor: AID, prepared_spells: { [BLESS]: false, [third]: true }, apply: true };
+  const denied = await handleTool(f.fs, { name: "edit_actor", arguments: swap });
+  assert.equal(denied.isError, true);
+  assert.match(denied.content[0].text, /spell level exceeds unlocked/);
+  assert.equal(f.actor.items.find(i => i._id === BLESS).system.prepared, 1);
+  assert.equal(f.actor.items.find(i => i._id === third).system.prepared, 0);
+  assert.deepEqual(f.writes, []);
+
+  const cls = f.actor.items.find(i => i._id === CID);
+  cls.system.levels = 9;
+  cls.system.advancement.scale.configuration.scale[9] = { value: 3 };
+  const initial = captureActorState(f.actor);
+  const preview = await call(f.fs, "edit_actor", { ...swap, apply: false });
+  assert.equal(preview.preparation.maximum, 3);
+  assert.equal(preview.preparation.utilises, 2);
+  assert.deepEqual(f.writes, []);
+  const applied = await call(f.fs, "edit_actor", swap);
+  assert.equal(applied.objets_modifies, 2);
+  assert.equal(f.actor.items.find(i => i._id === third).system.prepared, 1);
+  await call(f.fs, "snapshots", { action: "restore", id: applied.instantane });
+  assert.deepEqual(captureActorState(f.actor), initial);
+});
+
+test("invalid spell ownership or gear conflicts abort combined edits without partial writes", async () => {
+  const f = fixture();
+  const foreign = id("wizardSpell");
+  const cantrip = id("guidance");
+  f.actor.items.push({ _id: foreign, name: "Shield", type: "spell", flags: {},
+    system: { identifier: "shield", level: 1, sourceClass: "wizard", prepared: 0,
+      source: { rules: "2024" } } },
+  { _id: cantrip, name: "Guidance", type: "spell", flags: {},
+    system: { identifier: "guidance", level: 0, sourceClass: "paladin", prepared: 0,
+      source: { rules: "2024" } } });
+  const before = captureActorState(f.actor);
+  for (const prepared_spells of [{ [BLESS]: false, [foreign]: true },
+    { [BLESS]: false, [cantrip]: true }]) {
+    const denied = await handleTool(f.fs, { name: "edit_actor", arguments: {
+      actor: AID, equipment: { [SHIELD]: false }, prepared_spells, apply: true
+    } });
+    assert.equal(denied.isError, true);
+    assert.match(denied.content[0].text, /not an editable owned 2024 class spell/);
+  }
+  const deniedGear = await handleTool(f.fs, { name: "edit_actor", arguments: {
+    actor: AID, equipment: { [GREAT]: true }, prepared_spells: { [BLESS]: false, [COMMAND]: true },
+    apply: true
+  } });
+  assert.equal(deniedGear.isError, true);
+  assert.deepEqual(f.writes, []);
+  assert.deepEqual(captureActorState(f.actor), before);
+});
+
 after(async () => { await rm(process.env.SNAPSHOT_DIR, { recursive: true, force: true }); });
