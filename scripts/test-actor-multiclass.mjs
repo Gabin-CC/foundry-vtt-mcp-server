@@ -219,6 +219,39 @@ test("PHB 2024 half-caster multiclass slots round up, while 2014 still rounds do
   assert.equal(slotMax(actor).spell2, 2, "2014 rounds half-caster levels down in multiclassing");
 });
 
+test("2014 Paladin and Ranger unlock Spellcasting at level 2, unlike 2024", () => {
+  for (const id of ["paladin", "ranger"]) {
+    const cls = classDoc(`${id}AtFirstLevel`, id, 1);
+    cls.system.spellcasting.progression = "half";
+    cls.system.source.rules = "2014";
+    const actor = { items: [cls], system: { spells: {} } };
+    assert.deepEqual(slotMax(actor), {}, `2014 ${id} 1 has no Spellcasting feature`);
+    cls.system.levels = 2;
+    assert.deepEqual(slotMax(actor), { spell1: 2 }, `2014 ${id} 2 unlocks two first-level slots`);
+    cls.system.levels = 1;
+    cls.system.source.rules = "2024";
+    assert.deepEqual(slotMax(actor), { spell1: 2 }, `2024 ${id} 1 has Spellcasting already`);
+  }
+});
+
+test("an unacquired 2014 half-caster feature cannot trigger multiclass slot rounding", () => {
+  const paladin = classDoc(PALADIN, "paladin", 1);
+  const ranger = classDoc("rangerClass2014", "ranger", 3);
+  for (const cls of [paladin, ranger]) {
+    cls.system.spellcasting.progression = "half";
+    cls.system.source.rules = "2014";
+  }
+  const actor = { items: [paladin, ranger], system: { spells: {} } };
+  assert.deepEqual(slotMax(actor), { spell1: 3 },
+    "Ranger 3 is the only class with Spellcasting; Paladin 1 adds none");
+
+  const warlock = classDoc("warlockClass2024", "warlock", 3);
+  warlock.system.spellcasting.progression = "pact";
+  actor.items = [paladin, warlock];
+  assert.deepEqual(slotMax(actor), { pact: 2, pactLevel: 2 },
+    "Paladin 1 adds no spell slots to an independent Pact Magic class");
+});
+
 test("blank spell slot overrides defer to automatic class and Pact Magic tables", () => {
   const paladin = classDoc(PALADIN, "paladin", 8);
   paladin.system.spellcasting.progression = "half";
