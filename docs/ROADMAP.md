@@ -107,6 +107,12 @@ non-repeatable choices. Custom feature categories are not falsely certified.
 The same safeguard filters 2024 Warlock Mystic Arcanum selections at class
 levels 11/13/15/17 to the respective exact 2024 Warlock level-6/7/8/9 list.
 
+Live post-deployment V2 preflight exposed intermittently empty official spell
+lists after a large bulk read of all `dnd5e.content24` journals. The subsequent
+fix loads the exact PHB 2024 Spells journal and refuses to cache incomplete
+class-list evidence. Regression simulates an oversized bulk request failing
+while the single exact journal is accessible.
+
 The V1 `rebuild_actor` recreates a single-class character from its **recorded**
 choices. It cannot convert a 2014 character to 2024 and it cannot replay
 multiclass history. Consequently, a successful 2024 `validate_actor` result is

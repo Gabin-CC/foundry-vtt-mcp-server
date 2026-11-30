@@ -5,6 +5,7 @@ import { eligible2024ClassSpells, isImportedPhb2024Spell,
 import { planSelectedClassSpells } from "../src/spells.mjs";
 import { planMulticlassSpells } from "../src/actor-multiclass-spells.mjs";
 import { plan as advancementPlan } from "../src/advancement.mjs";
+import { spellLists } from "../src/advancement.mjs";
 import { eligible2024AdvancementSpells } from "../src/imported-2024-spells.mjs";
 
 const OFFICIAL = "Compendium.dnd5e.spells24.Item.officialBless001";
@@ -79,6 +80,34 @@ test("2024 Aura of Vitality from exact XPHB world pack is an eligible but uncert
   assert.equal(isImportedPhb2024Spell(f.aura, "Wizard"), false);
   assert.equal(verifyExactSpellSource(AURA, { ...f.aura, __pack: "world.sors" }, eligible, "cleric"), true);
   assert.equal(verifyExactSpellSource(AURA, { ...f.aura, __pack: "dnd5e.spells24" }, eligible, "cleric"), false);
+  assert.deepEqual(f.writes, []);
+});
+
+test("the 2024 Spells journal is fetched by exact ID when a whole journal pack is too large", async () => {
+  const f = fixture();
+  const base = f.session.doc.bind(f.session);
+  let bulk = 0, targeted = 0;
+  f.session.worldData = async () => ({ packs: [
+    { id: "dnd5e.content24", type: "JournalEntry", packageName: "dnd5e" },
+    { id: "dnd5e.spells24", type: "Item", packageName: "dnd5e" },
+    { id: "world.sors", type: "Item", packageName: "world" }
+  ] });
+  f.session.doc = async (action, type, opts = {}) => {
+    if (type === "JournalEntry" && opts.pack === "dnd5e.content24") {
+      if (!opts.query?._id) { bulk++; throw new Error("whole JournalEntry pack exceeds transport limit"); }
+      assert.equal(opts.query._id, "phbSpells0000000"); targeted++;
+      return [{ _id: opts.query._id, pages: [
+        { type: "spells", system: { identifier: "cleric", type: "class", spells: [OFFICIAL] } },
+        { type: "spells", system: { identifier: "warlock", type: "class", spells: [ARCANUM] } }
+      ] }];
+    }
+    return base(action, type, opts);
+  };
+  const lists = await spellLists(f.session);
+  assert.ok(lists.get("class:cleric")?.has(OFFICIAL));
+  assert.equal(bulk, 0);
+  assert.equal(targeted, 1);
+  assert.ok((await eligible2024ClassSpells(f.session, "cleric")).allowed.has(AURA));
   assert.deepEqual(f.writes, []);
 });
 

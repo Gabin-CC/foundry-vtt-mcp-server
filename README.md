@@ -52,6 +52,8 @@ Use `build_actor` for a **new character with no source actor**, and `rebuild_act
 
 Equipment and feat compendium indexes used to validate these choices are cached **per Foundry session**. Switching worlds cannot reuse an earlier world's weapon, tool, feat or starting-equipment choices; reconnect after updating installed compendiums.
 
+For 2024 class spell lists, the server reads the exact `phbSpells0000000` journal entry from `dnd5e.content24` instead of fetching the entire 53-entry rules journal pack. Large bulk responses can otherwise omit or fail to load the class lists, causing misleading empty spell choices. Incomplete evidence is not cached as a successful class-list lookup.
+
 Example preview (the first call will ask for all outstanding selections):
 
 ```json
