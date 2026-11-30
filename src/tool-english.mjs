@@ -15,6 +15,7 @@ const DESCRIPTIONS = {
   apply_damage: "Apply a validated use_item proposal to targets (damage, healing, temporary HP and effects) or apply explicit manual values. Unlinked tokens are updated independently.",
   rest: "Apply a short or long dnd5e rest and refresh the appropriate hit points, spell slots, hit dice and item uses.",
   list_packs: "List installed compendiums, entry counts, document types and available French translations.",
+  diagnose_2024_sources: "Read-only diagnosis of exact 2024 PHB class spell-list journal data, parsed spell lists and installed compendium owner metadata; never modifies an actor.",
   search_compendium: "Search installed compendiums by French or English name, type and spell level.",
   get_compendium_entry: "Read a compendium entry, using an available French translation when configured.",
   rules_list_sources: "List indexed official SRD 5.2.1 and permitted private D&D rulebook sources; GM-only campaign books are never listed to players.",
