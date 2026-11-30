@@ -111,6 +111,26 @@ test("the 2024 Spells journal is fetched by exact ID when a whole journal pack i
   assert.deepEqual(f.writes, []);
 });
 
+test("2024 system spell lists remain discoverable when Foundry omits packageName", async () => {
+  const f = fixture();
+  let fetched = 0;
+  f.session.worldData = async () => ({ packs: [
+    { id: "dnd5e.content24", type: "JournalEntry" },
+    { id: "world.other-journal", type: "JournalEntry", packageName: "world" }
+  ] });
+  f.session.doc = async (action, type, opts = {}) => {
+    if (type !== "JournalEntry") return [];
+    assert.equal(opts.pack, "dnd5e.content24");
+    assert.equal(opts.query?._id, "phbSpells0000000");
+    fetched++;
+    return [{ pages: [{ type: "spells", system: { type: "class", identifier: "cleric",
+      spells: [OFFICIAL] } }] }];
+  };
+  const lists = await spellLists(f.session);
+  assert.ok(lists.get("class:cleric")?.has(OFFICIAL));
+  assert.equal(fetched, 1);
+});
+
 test("selected Cleric 5 spell accepts the 2024 XPHB world Aura with a provenance warning", async () => {
   const f = fixture();
   const plan = await planSelectedClassSpells(f.session, { items: [] }, classDoc, 5,

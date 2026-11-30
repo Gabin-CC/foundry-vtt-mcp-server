@@ -106,7 +106,12 @@ export async function spellLists(fs) {
   if (cached?.size) return cached;
   const lists = new Map();
   const w = await fs.worldData();
-  for (const p of (w.packs || []).filter(p => p.type === "JournalEntry" && p.packageName === "dnd5e")) {
+  // Foundry v14 installations can expose system packs without the legacy
+  // `packageName` metadata (or with a different value). The registered pack
+  // identity is authoritative: dnd5e.* identifies the installed system pack.
+  // Never rely on packageName alone to discover the PHB 2024 spell lists.
+  for (const p of (w.packs || []).filter(p => p.type === "JournalEntry" &&
+    (String(p.id || "").startsWith("dnd5e.") || p.packageName === "dnd5e"))) {
     let docs = [];
     // dnd5e.content24 contains 53 journal entries, including very large class
     // chapters. Fetching the entire pack in one request may fail/truncate and
