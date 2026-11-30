@@ -94,6 +94,11 @@ warn that imported world metadata does not independently certify provenance.
 This avoids arbitrarily replacing a legitimate 2024 character spell merely
 because that spell was omitted from the SRD bundle. Offline acceptance covers
 selection, multiclassing, wrong-edition/hash/class and wrong-pack fallback.
+The next 2024 advancement follow-up applies the same checks to spell choices
+*inside* feats such as the Guide background's Magic Initiate, preventing an
+official 2024 feat from silently granting older-edition spells through legacy
+journal options. It filters candidates by exact class, edition and spell level
+and refuses mismatched selections before any character write.
 
 The V1 `rebuild_actor` recreates a single-class character from its **recorded**
 choices. It cannot convert a 2014 character to 2024 and it cannot replay
