@@ -104,6 +104,8 @@ choices: a Foundry advancement can still suggest a same-named **2014** feature.
 The engine now limits these two standardized feat subtypes to 2024 system
 sources, validates the exact fetched source/level/subtype, and blocks duplicate
 non-repeatable choices. Custom feature categories are not falsely certified.
+The same safeguard filters 2024 Warlock Mystic Arcanum selections at class
+levels 11/13/15/17 to the respective exact 2024 Warlock level-6/7/8/9 list.
 
 The V1 `rebuild_actor` recreates a single-class character from its **recorded**
 choices. It cannot convert a 2014 character to 2024 and it cannot replay

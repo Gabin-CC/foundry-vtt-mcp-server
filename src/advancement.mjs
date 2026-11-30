@@ -299,10 +299,17 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
     const c = adv.configuration || {};
     const out = { steps: [], pending: [], warnings: [] };
     const val = choice(adv, l);
-    const strictSpell = c.type === "spell" && item.system?.source?.rules === "2024" &&
-      c.restriction?.list?.length;
-    const strictPool = strictSpell ? await eligible2024AdvancementSpells(fs,
-      c.restriction.list, Number(c.restriction.level)) : null;
+    const mysticArcanum = c.type === "spell" && item.type === "class" &&
+      item.system?.source?.rules === "2024" && item.system?.identifier === "warlock" &&
+      /(?:mystic\s+arcanum|arcanum\s+mystique)/i.test(String(adv.title || adv.name || ""));
+    const arcanumLevel = mysticArcanum ? ({ 11: 6, 13: 7, 15: 8, 17: 9 })[l] : null;
+    if (mysticArcanum && (!arcanumLevel || (c.restriction?.level != null &&
+        c.restriction.level !== "" && Number(c.restriction.level) !== arcanumLevel)))
+      throw new Error("2024 Warlock Mystic Arcanum has an inconsistent spell level.");
+    const strictLists = c.type === "spell" && item.system?.source?.rules === "2024" &&
+      (c.restriction?.list?.length ? c.restriction.list : arcanumLevel ? ["class:warlock"] : null);
+    const strictPool = strictLists ? await eligible2024AdvancementSpells(fs,
+      strictLists, arcanumLevel ?? Number(c.restriction.level)) : null;
     // dnd5e's Warlock 2024/Style choices can include legacy 2014 UUIDs in
     // their suggested pool. Resolve all candidate feats from exact 2024
     // system compendium entries before any grant.

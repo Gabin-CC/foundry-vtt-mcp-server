@@ -8,6 +8,7 @@ import { plan as advancementPlan } from "../src/advancement.mjs";
 import { eligible2024AdvancementSpells } from "../src/imported-2024-spells.mjs";
 
 const OFFICIAL = "Compendium.dnd5e.spells24.Item.officialBless001";
+const ARCANUM = "Compendium.dnd5e.spells24.Item.officialArcanum6";
 const AURA = "Compendium.world.sors.Item.importedAura2024";
 const DEC0Y = "Compendium.world.sors.Item.importedDecoy202";
 const INVOCATION = "Compendium.dnd5e.classes24.Item.phbinvAgonizingB";
@@ -28,13 +29,14 @@ function fixture() {
       spellClassNames: ["Cleric", "Druid", "Paladin"] }
   });
   const official = spell(OFFICIAL, "bless", 1);
+  const arcanum = spell(ARCANUM, "circle-of-death", 6);
   const decoy = spell(DEC0Y, "aura-of-vitality", 3, "2014", {
     plutonium: { source: "PHB", hash: "aura%20of%20vitality_phb",
       spellClassNames: ["Cleric"] }
   });
   const entries = {
     "world.sors": [aura, decoy],
-    "dnd5e.spells24": [official],
+    "dnd5e.spells24": [official, arcanum],
     "dnd5e.classes24": [{ _id: INVOCATION.split(".").at(-1), type: "feat", name: "Agonizing Blast",
       system: { source: { rules: "2024" }, type: { value: "class", subtype: "eldritchInvocation" },
         prerequisites: { level: 1, repeatable: false } } }],
@@ -54,7 +56,8 @@ function fixture() {
       if (action !== "get") { writes.push({ action, type }); throw new Error("unexpected write"); }
       if (type === "Setting") return [];
       if (type === "JournalEntry") return [{ pages: [{ type: "spells",
-        system: { identifier: "cleric", type: "class", spells: [OFFICIAL] } }] }];
+        system: { identifier: "cleric", type: "class", spells: [OFFICIAL] } },
+      { type: "spells", system: { identifier: "warlock", type: "class", spells: [ARCANUM] } }] }];
       if (type === "Item" && opts.pack) {
         const docs = entries[opts.pack] || [];
         return structuredClone(opts.index ? docs : docs.filter(x => x._id === opts.query?._id));
@@ -189,6 +192,25 @@ test("a repeated non-repeatable 2024 invocation is rejected across advancement l
     { fromLevel: 1, toLevel: 2, isFirstClass: true,
       choices: { "invocationChoice1@1": [INVOCATION], "invocationChoice2@2": [INVOCATION] } }),
     /distinct, eligible 2024 eldritchInvocation/);
+});
+
+test("2024 Mystic Arcanum uses verified sixth-level Warlock spells instead of legacy pool", async () => {
+  const f = fixture();
+  const cls = { type: "class", name: "Warlock", system: { identifier: "warlock",
+    source: { rules: "2024" }, advancement: [{ _id: "mysticChoice00001",
+      type: "ItemChoice", title: "Mystic Arcanum", level: 11,
+      configuration: { type: "spell", pool: [OFFICIAL], allowDrops: true,
+        choices: { 11: { count: 1 } }, restriction: { level: "6" } } }] } };
+  const preview = await advancementPlan(f.session, { system: {}, items: [] }, cls,
+    { fromLevel: 11, toLevel: 11, isFirstClass: true });
+  assert.equal(preview.pending.length, 1);
+  assert.ok(preview.pending[0].options.some(s => s.includes(ARCANUM)));
+  assert.ok(!preview.pending[0].options.some(s => s.includes(OFFICIAL)));
+  const chosen = u => advancementPlan(f.session, { system: {}, items: [] }, cls,
+    { fromLevel: 11, toLevel: 11, isFirstClass: true,
+      choices: { "mysticChoice00001@11": [u] } });
+  assert.equal((await chosen(ARCANUM)).pending.length, 0);
+  await assert.rejects(chosen(OFFICIAL), /outside the exact class spell list/);
 });
 
 test("edition, book, class, page and Plutonium data must agree", async () => {
