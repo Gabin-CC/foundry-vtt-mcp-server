@@ -108,7 +108,20 @@ export async function spellLists(fs) {
   const w = await fs.worldData();
   for (const p of (w.packs || []).filter(p => p.type === "JournalEntry" && p.packageName === "dnd5e")) {
     let docs = [];
-    try { docs = await fs.doc("get", "JournalEntry", { pack: p.id, query: {} }); } catch { continue; }
+    // dnd5e.content24 contains 53 journal entries, including very large class
+    // chapters. Fetching the entire pack in one request may fail/truncate and
+    // silently remove the 2024 Cleric/Paladin/etc spell lists. Fetch the exact
+    // published Spells journal instead; it contains the eight class list pages.
+    if (p.id === "dnd5e.content24") {
+      try {
+        docs = await fs.doc("get", "JournalEntry", {
+          pack: p.id, query: { _id: "phbSpells0000000" } });
+      } catch { /* Missing exact journal is not a class list. */ }
+    }
+    if (!Array.isArray(docs) || !docs.length) {
+      try { docs = await fs.doc("get", "JournalEntry", { pack: p.id, query: {} }); }
+      catch { continue; }
+    }
     for (const j of docs) for (const pg of j.pages || []) {
       if (pg.type !== "spells" || !pg.system?.identifier) continue;
       const key = `${pg.system.type || "class"}:${pg.system.identifier}`;
@@ -117,7 +130,10 @@ export async function spellLists(fs) {
       lists.set(key, set);
     }
   }
-  spellListCache.set(fs, lists);
+  // An absent/partial corpus must not poison later retry attempts on the same
+  // authenticated Foundry session. Positive data remains scoped per session.
+  if (["class:cleric", "class:druid", "class:paladin", "class:warlock", "class:wizard"]
+    .every(key => lists.get(key)?.size)) spellListCache.set(fs, lists);
   return lists;
 }
 
