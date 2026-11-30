@@ -860,7 +860,10 @@ async function runTool(session, params, { rulesAudience } = {}) {
         case "list_packs": {
           const packs = (await packsOf(fs)).filter(p => !a.type || p.type === a.type);
           const res = [];
-          for (const p of packs) res.push({ id: p.id, nom: p.label, type: p.type, entrees: p.index?.length ?? null, fr: !!(await translations(p.id)) });
+          for (const p of packs) res.push({ id: p.id, nom: p.label, type: p.type,
+            // Read-only diagnostic for Foundry 14 compendium-owner changes.
+            packageName: p.packageName ?? null,
+            entrees: p.index?.length ?? null, fr: !!(await translations(p.id)) });
           return out(res);
         }
         case "search_compendium": {

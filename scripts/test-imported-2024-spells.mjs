@@ -131,6 +131,54 @@ test("2024 system spell lists remain discoverable when Foundry omits packageName
   assert.equal(fetched, 1);
 });
 
+test("2024 PHB journal is prioritized over unrelated large SRD journals", async () => {
+  const f = fixture();
+  let phb = 0, legacy = 0;
+  f.session.worldData = async () => ({ packs: [
+    { id: "dnd5e.rules", type: "JournalEntry", packageName: "dnd5e" },
+    { id: "dnd5e.content24", type: "JournalEntry", packageName: "dnd5e" }
+  ] });
+  f.session.doc = async (action, type, opts = {}) => {
+    assert.equal(type, "JournalEntry");
+    if (opts.pack === "dnd5e.rules") { legacy++; throw new Error("Unneeded giant SRD response"); }
+    assert.equal(opts.pack, "dnd5e.content24");
+    assert.equal(opts.query?._id, "phbSpells0000000");
+    phb++;
+    return [{ pages: ["cleric", "druid", "paladin", "warlock", "wizard"].map(identifier => ({
+      type: "spells", system: { type: "class", identifier, spells: [OFFICIAL] }
+    })) }];
+  };
+  const lists = await spellLists(f.session);
+  assert.ok(lists.get("class:cleric")?.has(OFFICIAL));
+  assert.equal(phb, 1);
+  assert.equal(legacy, 0);
+});
+
+test("strict 2024 invocation selection does not index unrelated system Item packs", async () => {
+  const f = fixture();
+  const baseWorldData = f.session.worldData.bind(f.session);
+  const baseDoc = f.session.doc.bind(f.session);
+  let unrelated = 0;
+  f.session.worldData = async () => ({ packs: [
+    { id: "dnd5e.monsterfeatures24", type: "Item", packageName: "dnd5e" },
+    ...(await baseWorldData()).packs
+  ] });
+  f.session.doc = async (action, type, opts) => {
+    if (opts.pack === "dnd5e.monsterfeatures24") { unrelated++; throw new Error("Large pack unavailable"); }
+    return baseDoc(action, type, opts);
+  };
+  const cls = { type: "class", name: "Warlock", system: { identifier: "warlock",
+    source: { rules: "2024" }, advancement: [{ _id: "invocationChoice1",
+      type: "ItemChoice", level: 1, configuration: { type: "feat", allowDrops: true,
+        pool: [OLD_INVOCATION], restriction: { type: "class", subtype: "eldritchInvocation" },
+        choices: { 1: { count: 1 } } } }] } };
+  const plan = await advancementPlan(f.session, { system: {}, items: [] }, cls,
+    { fromLevel: 1, toLevel: 1, isFirstClass: true,
+      choices: { "invocationChoice1@1": [INVOCATION] } });
+  assert.equal(plan.pending.length, 0);
+  assert.equal(unrelated, 0);
+});
+
 test("2024 world imports and exact official invocation feats work without packageName", async () => {
   const f = fixture();
   const baseWorldData = f.session.worldData.bind(f.session);

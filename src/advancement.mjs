@@ -114,7 +114,13 @@ export async function spellLists(fs) {
   // `packageName` metadata (or with a different value). The registered pack
   // identity is authoritative: dnd5e.* identifies the installed system pack.
   // Never rely on packageName alone to discover the PHB 2024 spell lists.
-  for (const p of (w.packs || []).filter(p => p.type === "JournalEntry" && isDnd5ePack(p))) {
+  const systemJournals = (w.packs || []).filter(p => p.type === "JournalEntry" && isDnd5ePack(p));
+  // PHB 2024 is the single source needed for these class-scoped lists. Read
+  // it first; loading every SRD rules journal ahead of it is expensive.
+  systemJournals.sort((a, b) => Number(b.id === "dnd5e.content24") - Number(a.id === "dnd5e.content24"));
+  const complete = () => ["class:cleric", "class:druid", "class:paladin", "class:warlock", "class:wizard"]
+    .every(key => lists.get(key)?.size);
+  for (const p of systemJournals) {
     let docs = [];
     // dnd5e.content24 contains 53 journal entries, including very large class
     // chapters. Fetching the entire pack in one request may fail/truncate and
@@ -137,11 +143,11 @@ export async function spellLists(fs) {
       for (const u of pg.system.spells || []) set.add(u);
       lists.set(key, set);
     }
+    if (p.id === "dnd5e.content24" && complete()) break;
   }
   // An absent/partial corpus must not poison later retry attempts on the same
   // authenticated Foundry session. Positive data remains scoped per session.
-  if (["class:cleric", "class:druid", "class:paladin", "class:warlock", "class:wizard"]
-    .every(key => lists.get(key)?.size)) spellListCache.set(fs, lists);
+  if (complete()) spellListCache.set(fs, lists);
   return lists;
 }
 
@@ -175,10 +181,10 @@ async function packIdx(fs, pack, fields) {
   if (!sessionCache.has(k)) {
     let rows = [];
     try { rows = await fs.doc("get", "Item", { pack, query: {}, index: true, indexFields: ["_id", "name", ...fields] }); }
-    catch { /* An unavailable pack cannot provide choices. */ }
-    sessionCache.set(k, rows);
+    catch { return []; /* A transient error must not poison future attempts. */ }
+    if (Array.isArray(rows) && rows.length) sessionCache.set(k, rows);
   }
-  return sessionCache.get(k);
+  return sessionCache.get(k) || [];
 }
 
 // Foundry's Trait choices resolve "weapon:*" and "tool:game:*" from the
@@ -341,8 +347,12 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
       ["eldritchInvocation", "fightingStyle"].includes(c.restriction?.subtype);
     const allowedFeats = new Map();
     if (strictFeat) {
-      for (const pk of (await fs.worldData()).packs || []) {
-        if (!isDnd5ePack(pk) || pk.type !== "Item") continue;
+      const installed = (await fs.worldData()).packs || [];
+      // These subtypes exist in the 2024 class-feature and feat packs. Avoid
+      // indexing huge unrelated monster/equipment/legacy Item compendiums.
+      for (const id of ["dnd5e.classes24", "dnd5e.feats24"]) {
+        const pk = installed.find(p => p.id === id && p.type === "Item" && isDnd5ePack(p));
+        if (!pk) continue;
         for (const entry of await packIdx(fs, pk.id, ["type", "system.type.value", "system.type.subtype",
           "system.source.rules", "system.prerequisites.level", "system.prerequisites.repeatable"])) {
           if (entry.type !== "feat" || entry.system?.source?.rules !== "2024" ||
