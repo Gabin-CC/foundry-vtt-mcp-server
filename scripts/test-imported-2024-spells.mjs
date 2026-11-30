@@ -4,6 +4,8 @@ import { eligible2024ClassSpells, isImportedPhb2024Spell,
   verifyExactSpellSource } from "../src/imported-2024-spells.mjs";
 import { planSelectedClassSpells } from "../src/spells.mjs";
 import { planMulticlassSpells } from "../src/actor-multiclass-spells.mjs";
+import { plan as advancementPlan } from "../src/advancement.mjs";
+import { eligible2024AdvancementSpells } from "../src/imported-2024-spells.mjs";
 
 const OFFICIAL = "Compendium.dnd5e.spells24.Item.officialBless001";
 const AURA = "Compendium.world.sors.Item.importedAura2024";
@@ -98,6 +100,50 @@ test("the multiclass spell planner uses the same class-scoped 2024 world evidenc
   assert.deepEqual(plan.pending, []);
   assert.equal(plan.step.leveled[0].uuid, AURA);
   assert.equal(plan.warnings.length, 1);
+  assert.deepEqual(f.writes, []);
+});
+
+const magicInitiate = {
+  _id: "magicInitiateXPHB", type: "feat", name: "Magic Initiate: Cleric",
+  system: { source: { rules: "2024" }, advancement: [{
+    _id: "magicSpellChoice1", level: 0, type: "ItemChoice", title: "Level 3 test spell",
+    configuration: { type: "spell", pool: [], allowDrops: true,
+      restriction: { list: ["class:cleric"], level: "3" },
+      choices: { 0: { count: 1 } }, spell: { prepared: 2 } }, value: {}
+  }] }
+};
+
+test("2024 spell feat displays the exact XPHB pool, not legacy journal spell options", async () => {
+  const f = fixture();
+  const candidates = await eligible2024AdvancementSpells(f.session, ["class:cleric"], 3);
+  assert.deepEqual(candidates.options, [AURA]);
+  const preview = await advancementPlan(f.session, { system: {}, items: [] }, magicInitiate,
+    { fromLevel: 0, toLevel: 0, isFirstClass: false });
+  assert.equal(preview.pending.length, 1);
+  assert.ok(preview.pending[0].options.some(s => s.includes(AURA)));
+  assert.ok(!preview.pending[0].options.some(s => s.includes(DEC0Y)));
+  assert.deepEqual(f.writes, []);
+});
+
+test("2024 spell feat grants only its exact class-level spell and denies 2014 or other-pack entries", async () => {
+  const f = fixture();
+  const actor = { system: {}, items: [] };
+  const selected = choices => advancementPlan(f.session, actor, magicInitiate,
+    { fromLevel: 0, toLevel: 0, choices: { magicSpellChoice1: choices }, isFirstClass: false });
+  const good = await selected([AURA]);
+  assert.deepEqual(good.pending, []);
+  assert.equal(good.steps[0].docs[0].uuid, AURA);
+  await assert.rejects(selected([DEC0Y]), /outside the exact class spell list/);
+  await assert.rejects(selected([OFFICIAL]), /outside the exact class spell list/);
+  await assert.rejects(selected([AURA, AURA]), /exactly 1 distinct/);
+  const original = f.session.doc.bind(f.session);
+  f.session.doc = async (action, type, opts) => {
+    if (type === "Item" && opts.pack === "world.sors" && !opts.index)
+      return [{ ...f.aura, _id: AURA.split(".").at(-1), system: { ...f.aura.system,
+        source: { rules: "2014", book: "PHB", page: "244" } } }];
+    return original(action, type, opts);
+  };
+  await assert.rejects(selected([AURA]), /no verified exact spell source/);
   assert.deepEqual(f.writes, []);
 });
 

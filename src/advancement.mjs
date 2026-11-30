@@ -6,6 +6,7 @@ import { message } from "./i18n.mjs";
 import { fixId, sanitizeItemData } from "./repair.mjs";
 import { applyPatches } from "./patches.mjs";
 import { synthesize, officialEquivalent, grantsFeatures } from "./synth.mjs";
+import { eligible2024AdvancementSpells, verifyExactSpellSource } from "./imported-2024-spells.mjs";
 
 const advList = item => {
   const a = item?.system?.advancement;
@@ -297,9 +298,14 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
     const c = adv.configuration || {};
     const out = { steps: [], pending: [], warnings: [] };
     const val = choice(adv, l);
+    const strictSpell = c.type === "spell" && item.system?.source?.rules === "2024" &&
+      c.restriction?.list?.length;
+    const strictPool = strictSpell ? await eligible2024AdvancementSpells(fs,
+      c.restriction.list, Number(c.restriction.level)) : null;
     if (!Array.isArray(val) || val.length < count) {
       let options = (c.pool || []).map(p => (typeof p === "string" ? p : p.uuid));
-      if (!options.length && c.type === "spell" && c.restriction?.list?.length) {
+      if (strictPool) options = strictPool.options;
+      else if (!options.length && c.type === "spell" && c.restriction?.list?.length) {
         const lists = await spellLists(fs);
         const set = new Set();
         for (const ln of c.restriction.list) for (const u of lists.get(ln) || []) set.add(u);
@@ -344,6 +350,18 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
         aide: strip(adv.hint) || (c.restriction?.list?.length ? message(`Lists: ${c.restriction.list.join(", ")}, level ${c.restriction.level}`, `Listes : ${c.restriction.list.join(", ")}, niveau ${c.restriction.level}`) : ""),
         nombre: count, options: labels });
       return out;
+    }
+    if (strictPool) {
+      if (val.length !== count || new Set(val).size !== count)
+        throw new Error(`2024 ${item.name}: exactly ${count} distinct class spell choices are required.`);
+      for (const u of val) {
+        if (!strictPool.options.includes(u))
+          throw new Error(`2024 ${item.name}: ${u} is outside the exact class spell list or level.`);
+        const doc = await fetchUuid(fs, u);
+        if (![...strictPool.eligibility].some(([cls, sources]) => sources.allowed.has(u) &&
+            verifyExactSpellSource(u, doc, sources, cls)))
+          throw new Error(`2024 ${item.name}: ${u} has no verified exact spell source.`);
+      }
     }
     const docs = [], subSteps = [];
     for (const u of val.slice(0, count)) {
