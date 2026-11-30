@@ -12,7 +12,7 @@ import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprot
 import { FoundrySession } from "./foundry.mjs";
 import { chatTimestamp, compareChatMessages } from "./chat-history.mjs";
 import { createFoundryOAuth, oauthEncryptionKey } from "./oauth.mjs";
-import { plan as advPlan, apply as advApply, fetchUuid, preferOfficialClass, retrofitClass } from "./advancement.mjs";
+import { plan as advPlan, apply as advApply, fetchUuid, preferOfficialClass, retrofitClass, spellLists } from "./advancement.mjs";
 import { advancementBlueprint, compareAdvancementSheets } from "./advancement-replay.mjs";
 import { planActorRebuild, copyResidualItems, copyResidualActorEffects,
   syncRebuiltItemState, compareRebuiltItemDetails } from "./actor-rebuild.mjs";
@@ -183,6 +183,8 @@ export const TOOL_DEFINITIONS = [
       mode: { type: "string", enum: ["public", "mj", "aveugle", "prive"], default: "public" } } } },
   { name: "list_packs", description: "Liste les compendiums disponibles (id, nom, type, nombre d'entrées, traduction FR dispo).",
     inputSchema: { type: "object", properties: { type: { type: "string", description: "Filtrer par type : Item, Actor, JournalEntry, RollTable..." } } } },
+  { name: "diagnose_2024_sources", description: "Diagnostic strictement en lecture seule : compare le journal exact des listes de sorts PHB 2024, leur interprétation par le moteur d'avancement et les propriétaires déclarés des compendiums. Aucun acteur modifié.",
+    inputSchema: { type: "object", properties: {} } },
   { name: "search_compendium", description: "Cherche dans les compendiums par nom (français ou anglais). Renvoie pack, _id, nom FR, nom EN, type, niveau.",
     inputSchema: { type: "object", required: ["query"], properties: {
       query: { type: "string" }, pack: { type: "string", description: "Limiter à un compendium (id)" },
@@ -865,6 +867,33 @@ async function runTool(session, params, { rulesAudience } = {}) {
             packageName: p.packageName ?? null,
             entrees: p.index?.length ?? null, fr: !!(await translations(p.id)) });
           return out(res);
+        }
+        case "diagnose_2024_sources": {
+          const w = await fs.worldData();
+          const ids = new Set(["dnd5e.content24", "dnd5e.rules", "dnd5e.classes24",
+            "dnd5e.feats24", "dnd5e.spells24", "world.sors"]);
+          const compendiums = (w.packs || []).filter(p => ids.has(p.id))
+            .map(p => ({ id: p.id, type: p.type, packageName: p.packageName ?? null,
+              entrees: p.index?.length ?? null }));
+          const classes = ["bard", "cleric", "druid", "paladin", "ranger", "sorcerer", "warlock", "wizard"];
+          let journal;
+          try {
+            const docs = await fs.doc("get", "JournalEntry", {
+              pack: "dnd5e.content24", query: { _id: "phbSpells0000000" } });
+            const found = (Array.isArray(docs) ? docs : []).find(j => j._id === "phbSpells0000000");
+            const pages = Array.isArray(found?.pages) ? found.pages : Object.values(found?.pages || {});
+            journal = { documents: Array.isArray(docs) ? docs.length : null,
+              trouve: !!found, pages: pages.length,
+              listes: classes.map(id => ({ classe: id, sorts: pages.filter(pg => pg.type === "spells" &&
+                pg.system?.type === "class" && pg.system?.identifier === id)
+                .reduce((n, pg) => n + (pg.system?.spells?.length || 0), 0) })) };
+          } catch (e) { journal = { erreur: String(e.message || e).slice(0, 300) }; }
+          let interpretees;
+          try {
+            const lists = await spellLists(fs);
+            interpretees = classes.map(id => ({ classe: id, sorts: lists.get(`class:${id}`)?.size || 0 }));
+          } catch (e) { interpretees = { erreur: String(e.message || e).slice(0, 300) }; }
+          return out({ monde: fs.world?.id ?? null, compendiums, journal, listes_interpretees: interpretees });
         }
         case "search_compendium": {
           const q = norm(a.query);
