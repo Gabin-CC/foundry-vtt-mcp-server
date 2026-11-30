@@ -8,8 +8,11 @@ import { plan as advancementPlan } from "../src/advancement.mjs";
 import { eligible2024AdvancementSpells } from "../src/imported-2024-spells.mjs";
 
 const OFFICIAL = "Compendium.dnd5e.spells24.Item.officialBless001";
+const ARCANUM = "Compendium.dnd5e.spells24.Item.officialArcanum6";
 const AURA = "Compendium.world.sors.Item.importedAura2024";
 const DEC0Y = "Compendium.world.sors.Item.importedDecoy202";
+const INVOCATION = "Compendium.dnd5e.classes24.Item.phbinvAgonizingB";
+const OLD_INVOCATION = "Compendium.dnd5e.classfeatures.Item.2fyuw7MiCnocDeAU";
 const classDoc = { type: "class", name: "Cleric", system: { identifier: "cleric",
   source: { rules: "2024" }, levels: 5, spellcasting: { progression: "full" },
   advancement: [ { type: "ScaleValue", configuration: { identifier: "max-prepared",
@@ -26,18 +29,26 @@ function fixture() {
       spellClassNames: ["Cleric", "Druid", "Paladin"] }
   });
   const official = spell(OFFICIAL, "bless", 1);
+  const arcanum = spell(ARCANUM, "circle-of-death", 6);
   const decoy = spell(DEC0Y, "aura-of-vitality", 3, "2014", {
     plutonium: { source: "PHB", hash: "aura%20of%20vitality_phb",
       spellClassNames: ["Cleric"] }
   });
   const entries = {
     "world.sors": [aura, decoy],
-    "dnd5e.spells24": [official]
+    "dnd5e.spells24": [official, arcanum],
+    "dnd5e.classes24": [{ _id: INVOCATION.split(".").at(-1), type: "feat", name: "Agonizing Blast",
+      system: { source: { rules: "2024" }, type: { value: "class", subtype: "eldritchInvocation" },
+        prerequisites: { level: 1, repeatable: false } } }],
+    "dnd5e.classfeatures": [{ _id: OLD_INVOCATION.split(".").at(-1), type: "feat", name: "Agonizing Blast",
+      system: { source: { rules: "2014" }, type: { value: "class", subtype: "eldritchInvocation" } } }]
   };
   const writes = [];
   const session = {
     async worldData() { return { packs: [
       { id: "dnd5e.spells24", type: "Item", packageName: "dnd5e" },
+      { id: "dnd5e.classes24", type: "Item", packageName: "dnd5e" },
+      { id: "dnd5e.classfeatures", type: "Item", packageName: "dnd5e" },
       { id: "world.sors", type: "Item", packageName: "world" },
       { id: "dnd5e.spell-lists", type: "JournalEntry", packageName: "dnd5e" }
     ] }; },
@@ -45,7 +56,8 @@ function fixture() {
       if (action !== "get") { writes.push({ action, type }); throw new Error("unexpected write"); }
       if (type === "Setting") return [];
       if (type === "JournalEntry") return [{ pages: [{ type: "spells",
-        system: { identifier: "cleric", type: "class", spells: [OFFICIAL] } }] }];
+        system: { identifier: "cleric", type: "class", spells: [OFFICIAL] } },
+      { type: "spells", system: { identifier: "warlock", type: "class", spells: [ARCANUM] } }] }];
       if (type === "Item" && opts.pack) {
         const docs = entries[opts.pack] || [];
         return structuredClone(opts.index ? docs : docs.filter(x => x._id === opts.query?._id));
@@ -145,6 +157,60 @@ test("2024 spell feat grants only its exact class-level spell and denies 2014 or
   };
   await assert.rejects(selected([AURA]), /no verified exact spell source/);
   assert.deepEqual(f.writes, []);
+});
+
+test("2024 Warlock invocations do not offer or accept same-named 2014 class features", async () => {
+  const f = fixture();
+  const invocationChoice = { _id: "invocationChoice1", type: "ItemChoice", level: 1,
+    configuration: { type: "feat", allowDrops: true, pool: [OLD_INVOCATION],
+      restriction: { type: "class", subtype: "eldritchInvocation" },
+      choices: { 1: { count: 1 } } } };
+  const cls = { type: "class", name: "Warlock", system: {
+    source: { rules: "2024" }, identifier: "warlock", advancement: [invocationChoice] } };
+  const preview = await advancementPlan(f.session, { system: {}, items: [] }, cls,
+    { fromLevel: 1, toLevel: 1, isFirstClass: true });
+  assert.equal(preview.pending.length, 1);
+  assert.ok(preview.pending[0].options.some(s => s.includes(INVOCATION)));
+  assert.ok(!preview.pending[0].options.some(s => s.includes(OLD_INVOCATION)));
+  const select = u => advancementPlan(f.session, { system: {}, items: [] }, cls,
+    { fromLevel: 1, toLevel: 1, isFirstClass: true,
+      choices: { "invocationChoice1@1": [u] } });
+  assert.equal((await select(INVOCATION)).pending.length, 0);
+  await assert.rejects(select(OLD_INVOCATION), /eligible 2024 eldritchInvocation feat/);
+  assert.deepEqual(f.writes, []);
+});
+
+test("a repeated non-repeatable 2024 invocation is rejected across advancement levels", async () => {
+  const f = fixture();
+  const adv = [1, 2].map(n => ({ _id: `invocationChoice${n}`, type: "ItemChoice", level: n,
+    configuration: { type: "feat", allowDrops: true, pool: [],
+      restriction: { type: "class", subtype: "eldritchInvocation" },
+      choices: { [n]: { count: 1 } } } }));
+  const cls = { type: "class", name: "Warlock", system: {
+    source: { rules: "2024" }, identifier: "warlock", advancement: adv } };
+  await assert.rejects(advancementPlan(f.session, { system: {}, items: [] }, cls,
+    { fromLevel: 1, toLevel: 2, isFirstClass: true,
+      choices: { "invocationChoice1@1": [INVOCATION], "invocationChoice2@2": [INVOCATION] } }),
+    /distinct, eligible 2024 eldritchInvocation/);
+});
+
+test("2024 Mystic Arcanum uses verified sixth-level Warlock spells instead of legacy pool", async () => {
+  const f = fixture();
+  const cls = { type: "class", name: "Warlock", system: { identifier: "warlock",
+    source: { rules: "2024" }, advancement: [{ _id: "mysticChoice00001",
+      type: "ItemChoice", title: "Mystic Arcanum", level: 11,
+      configuration: { type: "spell", pool: [OFFICIAL], allowDrops: true,
+        choices: { 11: { count: 1 } }, restriction: { level: "6" } } }] } };
+  const preview = await advancementPlan(f.session, { system: {}, items: [] }, cls,
+    { fromLevel: 11, toLevel: 11, isFirstClass: true });
+  assert.equal(preview.pending.length, 1);
+  assert.ok(preview.pending[0].options.some(s => s.includes(ARCANUM)));
+  assert.ok(!preview.pending[0].options.some(s => s.includes(OFFICIAL)));
+  const chosen = u => advancementPlan(f.session, { system: {}, items: [] }, cls,
+    { fromLevel: 11, toLevel: 11, isFirstClass: true,
+      choices: { "mysticChoice00001@11": [u] } });
+  assert.equal((await chosen(ARCANUM)).pending.length, 0);
+  await assert.rejects(chosen(OFFICIAL), /outside the exact class spell list/);
 });
 
 test("edition, book, class, page and Plutonium data must agree", async () => {
