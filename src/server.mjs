@@ -1244,7 +1244,8 @@ async function runTool(session, params, { rulesAudience } = {}) {
             niveau_classe_avant: plan.oldLevel, niveau_classe_apres: plan.newLevel,
             niveau_total_avant: plan.totalBefore, niveau_total_apres: plan.totalAfter,
             prerequis: plan.requirements, choix_requis: choicesNeeded,
-            etapes: preflight.value?.etapes || [], avertissements: preflight.value?.avertissements || [],
+            etapes: preflight.value?.etapes || [], avertissements: [
+              ...(preflight.value?.avertissements || []), ...(spellPlan?.warnings || []) ],
             emplacements_apres: slotMax({ ...actor, items: projectedItems }),
             ...(spellPlan ? { sorts: { classe: incoming.system?.identifier, selections: spellPlan.counts,
               remplacements: spellPlan.step.replacements?.length || 0,
@@ -1294,7 +1295,7 @@ async function runTool(session, params, { rulesAudience } = {}) {
               acteur: { id: fresh._id, name: fresh.name },
               classe: { id: selected[0]._id, name: selected[0].name, identifiant: selected[0].system?.identifier },
               applique: [...(applied.value?.applique || []), ...(spellsApplied ? [spellsApplied] : [])],
-              avertissements: applied.value?.avertissements || [],
+              avertissements: [ ...(applied.value?.avertissements || []), ...(spellPlan?.warnings || []) ],
               instantane: snapshot,
               rappel: "Review/restore this state using snapshots; spell selections were verified for this class, separately from shared spell slots." });
           } catch (error) {

@@ -1,5 +1,6 @@
 /** Exact, class-scoped spell choices for one D&D 2024 multiclass level. */
-import { fetchUuid, spellLists } from "./advancement.mjs";
+import { fetchUuid } from "./advancement.mjs";
+import { eligible2024ClassSpells, verifyExactSpellSource } from "./imported-2024-spells.mjs";
 import { slotMax } from "./dnd5e.mjs";
 import { classSpellList, scaleBonus, spellKey } from "./spells.mjs";
 import { verifySubclass, THIRD_CASTER_WIZARD_LIST } from "./subclass-spells.mjs";
@@ -49,8 +50,8 @@ export async function planMulticlassSpells(fs, actor, cls, level, choices = {}) 
   if (!["full", "half", "pact", "artificer"].includes(progression) && !third)
     throw new Error(`${id}: selected class spells require supported 2024 Spellcasting, Pact Magic or a verified existing third-caster subclass.`);
   const listClass = third ? "wizard" : id;
-  const official = (await spellLists(fs)).get(`class:${listClass}`) || new Set();
-  if (!official.size) throw new Error(`${id}: no installed official ${listClass} spell list; cannot verify spell choices.`);
+  const eligibility = await eligible2024ClassSpells(fs, listClass);
+  const official = eligibility.allowed;
   const listClassDoc = third ? { ...cls, system: { ...cls.system, identifier: listClass } } : cls;
   const listed = await classSpellList(fs, listClassDoc);
   const allowed = listed.filter(s => official.has(s.uuid) && s.rules === "2024" && UUID.test(s.uuid));
@@ -98,7 +99,7 @@ export async function planMulticlassSpells(fs, actor, cls, level, choices = {}) 
       if (!UUID.test(uuid) || !byUuid.has(uuid))
         throw new Error(`${key}: ${uuid} is not a verified, eligible 2024 ${id} spell UUID.`);
       const doc = await fetchUuid(fs, uuid);
-      if (doc.type !== "spell" || doc.system?.source?.rules !== "2024" ||
+      if (!verifyExactSpellSource(uuid, doc, eligibility, listClass) ||
           Number(doc.system?.level) !== byUuid.get(uuid).level)
         throw new Error(`${key}: ${uuid} has invalid spell type, edition, or level.`);
       selected.push(byUuid.get(uuid));
@@ -143,14 +144,19 @@ export async function planMulticlassSpells(fs, actor, cls, level, choices = {}) 
           identity(current) === identity(chosen))
         throw new Error(`spells:replace: ${String(to)} is not a distinct, eligible official 2024 ${listClass} spell.`);
       const doc = await fetchUuid(fs, to);
-      if (doc.type !== "spell" || doc.system?.source?.rules !== "2024" || Number(doc.system?.level) !== chosen.level)
+      if (!verifyExactSpellSource(to, doc, eligibility, listClass) || Number(doc.system?.level) !== chosen.level)
         throw new Error(`spells:replace: ${to} has invalid type, edition or level.`);
       seenSource.add(to);
       replacements.push({ from, to: chosen, kind });
     }
   }
   const added = id === "wizard" ? spellbook : prepared.filter(s => !existing.has(identity(s)));
+  const importedSelected = [...cantrips, ...spellbook, ...prepared, ...replacements.map(r => r.to)]
+    .filter(s => eligibility.imported.has(s.uuid));
   return { pending, counts, maxLevel, classSlots: single,
+    warnings: importedSelected.length ? [
+      `${new Set(importedSelected.map(s => s.uuid)).size} spell(s) use XPHB/PHB 2024 world imports: their metadata and exact class declaration were checked, but their provenance is not certified as an official compendium.`
+    ] : [],
     step: { cls, level, cantrips, leveled: added, prepared: new Set(prepared.map(identity)),
       replacements, maxLvl: maxLevel, perClass: true },
     selectedUuids: [...cantrips, ...added, ...replacements.map(r => r.to)].map(s => s.uuid) };

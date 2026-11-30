@@ -82,6 +82,19 @@ read-only production checks and separately guarded disposable-world writes.
 
 ## V2 — Actual 2024 migration of existing player characters
 
+**2024 spell availability correction (proposed V2 update):** The core
+`dnd5e.spells24` SRD index does not contain every PHB 2024 spell. The campaign
+has `Aura de vitalité` (`aura-of-vitality`), level 3 for Cleric/Druid/Paladin,
+under `Compendium.world.sors.Item.ks2EIy3ngVLAObid` with Plutonium XPHB
+metadata. Strict selected-spell creation and multiclass preparation now allow
+an **exact** `world.sors` item only if its edition, PHB 2024 book/page, XPHB
+hash, class declarations, spell level, and fetched compendium pack agree with
+its index. They retain installed official class lists as a prerequisite and
+warn that imported world metadata does not independently certify provenance.
+This avoids arbitrarily replacing a legitimate 2024 character spell merely
+because that spell was omitted from the SRD bundle. Offline acceptance covers
+selection, multiclassing, wrong-edition/hash/class and wrong-pack fallback.
+
 The V1 `rebuild_actor` recreates a single-class character from its **recorded**
 choices. It cannot convert a 2014 character to 2024 and it cannot replay
 multiclass history. Consequently, a successful 2024 `validate_actor` result is
