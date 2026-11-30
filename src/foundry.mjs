@@ -34,9 +34,21 @@ const emit = (socket, ev, ...args) => new Promise((resolve, reject) => {
 export class FoundrySession {
   static async login(username, password, { adminPassword } = {}) {
     let r = await fetch(`${FOUNDRY}/join`, { redirect: "manual" });
-    const session = cookieFrom(r);
+    let session = cookieFrom(r);
     if (!session) throw new Error(message("No session cookie (is a world active?)", "Pas de cookie de session (aucun monde actif ?)"));
     const headers = { cookie: `session=${session}`, "content-type": "application/json", "sec-fetch-site": "same-origin" };
+    // Foundry ≥ 14.371 régénère la session (et pose des cookies « device-… ») à chaque authentification réussie :
+    // reprendre les cookies renvoyés, sinon le socket reste lié à l'ancienne session, non connectée.
+    const extra = new Map();
+    const track = res => {
+      for (const c of res.headers.getSetCookie?.() || []) {
+        const m = c.match(/^([^=;\s]+)=([^;]*)/);
+        if (!m) continue;
+        if (m[1] === "session") { if (m[2]) session = m[2]; }
+        else extra.set(m[1], m[2]);
+      }
+      headers.cookie = [`session=${session}`, ...[...extra].map(([k, v]) => `${k}=${v}`)].join("; ");
+    };
     // Trouver l'ID du user depuis son nom
     const pre = await connectSocket(session);
     const join = await emit(pre.socket, "getJoinData");
@@ -45,12 +57,13 @@ export class FoundrySession {
     const user = join.users.find(u => u.name.toLowerCase() === String(username).toLowerCase());
     if (!user) return null;
     if (adminPassword) { // chemin de test : session admin + loginAs
-      await fetch(`${FOUNDRY}/setup`, { method: "POST", headers, body: JSON.stringify({ action: "noop", adminPassword }) });
+      track(await fetch(`${FOUNDRY}/setup`, { method: "POST", headers, body: JSON.stringify({ action: "noop", adminPassword }) }));
       r = await fetch(`${FOUNDRY}/join`, { method: "POST", headers, body: JSON.stringify({ action: "loginAs", userId: user._id }) });
     } else {
       if (!password) return null;
       r = await fetch(`${FOUNDRY}/join`, { method: "POST", headers, body: JSON.stringify({ action: "join", userId: user._id, password }) });
     }
+    track(r);
     if (r.status !== 200) return null;
     const j = await r.json().catch(() => ({}));
     if (j.status !== "success") return null;
