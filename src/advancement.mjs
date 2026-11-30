@@ -278,6 +278,7 @@ export async function planStartingEquipment(fs, item, choices) {
 export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, isFirstClass, depth = 0,
   skipStartingEquipment = false, traitContext = null }) {
   const steps = [], pending = [], warnings = [];
+  const selected2024Feats = new Set();
   const isClass = item.type === "class", isSub = item.type === "subclass";
   const weaponProfs = new Set(traitContext?.weaponProfs || actor.system?.traits?.weaponProf?.value || []);
   // The class grants proficiencies at level 1; recursively granted mastery
@@ -302,9 +303,32 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
       c.restriction?.list?.length;
     const strictPool = strictSpell ? await eligible2024AdvancementSpells(fs,
       c.restriction.list, Number(c.restriction.level)) : null;
+    // dnd5e's Warlock 2024/Style choices can include legacy 2014 UUIDs in
+    // their suggested pool. Resolve all candidate feats from exact 2024
+    // system compendium entries before any grant.
+    const strictFeat = c.type === "feat" && item.system?.source?.rules === "2024" &&
+      ["eldritchInvocation", "fightingStyle"].includes(c.restriction?.subtype);
+    const allowedFeats = new Map();
+    if (strictFeat) {
+      for (const pk of (await fs.worldData()).packs || []) {
+        if (pk.packageName !== "dnd5e" || pk.type !== "Item") continue;
+        for (const entry of await packIdx(fs, pk.id, ["type", "system.type.value", "system.type.subtype",
+          "system.source.rules", "system.prerequisites.level", "system.prerequisites.repeatable"])) {
+          if (entry.type !== "feat" || entry.system?.source?.rules !== "2024" ||
+              entry.system?.type?.subtype !== c.restriction.subtype ||
+              (c.restriction.type && entry.system?.type?.value !== c.restriction.type) ||
+              Number(entry.system?.prerequisites?.level || 0) > l) continue;
+          allowedFeats.set(`Compendium.${pk.id}.Item.${entry._id}`, entry);
+        }
+      }
+      if (!allowedFeats.size)
+        throw new Error(`2024 ${item.name}: no exact official ${c.restriction.subtype} feat source is available.`);
+    }
     if (!Array.isArray(val) || val.length < count) {
       let options = (c.pool || []).map(p => (typeof p === "string" ? p : p.uuid));
       if (strictPool) options = strictPool.options;
+      else if (strictFeat) options = [...allowedFeats.keys()].filter(u =>
+        !selected2024Feats.has(u));
       else if (!options.length && c.type === "spell" && c.restriction?.list?.length) {
         const lists = await spellLists(fs);
         const set = new Set();
@@ -328,7 +352,7 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
       // tous les dons de cette catégorie des compendiums dnd5e, dont le niveau prérequis est atteint.
       // Aussi quand la liste n'est pas vide mais que l'avancement accepte les dépôts (allowDrops) : ex. Style de
       // combat du paladin 2024 = « Combattant béni » OU n'importe quel don de style de combat.
-      if ((!options.length || c.allowDrops) && c.type === "feat" && c.restriction?.subtype) {
+      if (!strictFeat && (!options.length || c.allowDrops) && c.type === "feat" && c.restriction?.subtype) {
         const packs = ((fs._packs2 ??= ((await fs.worldData()).packs || []))).filter(p => p.type === "Item" && p.packageName === "dnd5e");
         const taken = new Set((actor.items || []).map(i => i.system?.identifier).filter(Boolean));
         for (const pk of packs) {
@@ -361,6 +385,21 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
         if (![...strictPool.eligibility].some(([cls, sources]) => sources.allowed.has(u) &&
             verifyExactSpellSource(u, doc, sources, cls)))
           throw new Error(`2024 ${item.name}: ${u} has no verified exact spell source.`);
+      }
+    }
+    if (strictFeat) {
+      if (val.length !== count || new Set(val).size !== count)
+        throw new Error(`2024 ${item.name}: exactly ${count} distinct feat choices are required.`);
+      for (const u of val) {
+        const source = allowedFeats.get(u);
+        if (!source || (selected2024Feats.has(u) && !source.system?.prerequisites?.repeatable))
+          throw new Error(`2024 ${item.name}: ${u} is not a distinct, eligible 2024 ${c.restriction.subtype} feat.`);
+        const d = await fetchUuid(fs, u);
+        if (d.__pack !== u.split(".").slice(1, 3).join(".") || d.type !== "feat" ||
+            d.system?.source?.rules !== "2024" || d.system?.type?.subtype !== c.restriction.subtype ||
+            (c.restriction.type && d.system?.type?.value !== c.restriction.type))
+          throw new Error(`2024 ${item.name}: ${u} has no verified exact feat source.`);
+        selected2024Feats.add(u);
       }
     }
     const docs = [], subSteps = [];

@@ -10,6 +10,8 @@ import { eligible2024AdvancementSpells } from "../src/imported-2024-spells.mjs";
 const OFFICIAL = "Compendium.dnd5e.spells24.Item.officialBless001";
 const AURA = "Compendium.world.sors.Item.importedAura2024";
 const DEC0Y = "Compendium.world.sors.Item.importedDecoy202";
+const INVOCATION = "Compendium.dnd5e.classes24.Item.phbinvAgonizingB";
+const OLD_INVOCATION = "Compendium.dnd5e.classfeatures.Item.2fyuw7MiCnocDeAU";
 const classDoc = { type: "class", name: "Cleric", system: { identifier: "cleric",
   source: { rules: "2024" }, levels: 5, spellcasting: { progression: "full" },
   advancement: [ { type: "ScaleValue", configuration: { identifier: "max-prepared",
@@ -32,12 +34,19 @@ function fixture() {
   });
   const entries = {
     "world.sors": [aura, decoy],
-    "dnd5e.spells24": [official]
+    "dnd5e.spells24": [official],
+    "dnd5e.classes24": [{ _id: INVOCATION.split(".").at(-1), type: "feat", name: "Agonizing Blast",
+      system: { source: { rules: "2024" }, type: { value: "class", subtype: "eldritchInvocation" },
+        prerequisites: { level: 1, repeatable: false } } }],
+    "dnd5e.classfeatures": [{ _id: OLD_INVOCATION.split(".").at(-1), type: "feat", name: "Agonizing Blast",
+      system: { source: { rules: "2014" }, type: { value: "class", subtype: "eldritchInvocation" } } }]
   };
   const writes = [];
   const session = {
     async worldData() { return { packs: [
       { id: "dnd5e.spells24", type: "Item", packageName: "dnd5e" },
+      { id: "dnd5e.classes24", type: "Item", packageName: "dnd5e" },
+      { id: "dnd5e.classfeatures", type: "Item", packageName: "dnd5e" },
       { id: "world.sors", type: "Item", packageName: "world" },
       { id: "dnd5e.spell-lists", type: "JournalEntry", packageName: "dnd5e" }
     ] }; },
@@ -145,6 +154,41 @@ test("2024 spell feat grants only its exact class-level spell and denies 2014 or
   };
   await assert.rejects(selected([AURA]), /no verified exact spell source/);
   assert.deepEqual(f.writes, []);
+});
+
+test("2024 Warlock invocations do not offer or accept same-named 2014 class features", async () => {
+  const f = fixture();
+  const invocationChoice = { _id: "invocationChoice1", type: "ItemChoice", level: 1,
+    configuration: { type: "feat", allowDrops: true, pool: [OLD_INVOCATION],
+      restriction: { type: "class", subtype: "eldritchInvocation" },
+      choices: { 1: { count: 1 } } } };
+  const cls = { type: "class", name: "Warlock", system: {
+    source: { rules: "2024" }, identifier: "warlock", advancement: [invocationChoice] } };
+  const preview = await advancementPlan(f.session, { system: {}, items: [] }, cls,
+    { fromLevel: 1, toLevel: 1, isFirstClass: true });
+  assert.equal(preview.pending.length, 1);
+  assert.ok(preview.pending[0].options.some(s => s.includes(INVOCATION)));
+  assert.ok(!preview.pending[0].options.some(s => s.includes(OLD_INVOCATION)));
+  const select = u => advancementPlan(f.session, { system: {}, items: [] }, cls,
+    { fromLevel: 1, toLevel: 1, isFirstClass: true,
+      choices: { "invocationChoice1@1": [u] } });
+  assert.equal((await select(INVOCATION)).pending.length, 0);
+  await assert.rejects(select(OLD_INVOCATION), /eligible 2024 eldritchInvocation feat/);
+  assert.deepEqual(f.writes, []);
+});
+
+test("a repeated non-repeatable 2024 invocation is rejected across advancement levels", async () => {
+  const f = fixture();
+  const adv = [1, 2].map(n => ({ _id: `invocationChoice${n}`, type: "ItemChoice", level: n,
+    configuration: { type: "feat", allowDrops: true, pool: [],
+      restriction: { type: "class", subtype: "eldritchInvocation" },
+      choices: { [n]: { count: 1 } } } }));
+  const cls = { type: "class", name: "Warlock", system: {
+    source: { rules: "2024" }, identifier: "warlock", advancement: adv } };
+  await assert.rejects(advancementPlan(f.session, { system: {}, items: [] }, cls,
+    { fromLevel: 1, toLevel: 2, isFirstClass: true,
+      choices: { "invocationChoice1@1": [INVOCATION], "invocationChoice2@2": [INVOCATION] } }),
+    /distinct, eligible 2024 eldritchInvocation/);
 });
 
 test("edition, book, class, page and Plutonium data must agree", async () => {

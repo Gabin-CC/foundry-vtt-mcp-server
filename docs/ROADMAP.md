@@ -99,6 +99,11 @@ The next 2024 advancement follow-up applies the same checks to spell choices
 official 2024 feat from silently granting older-edition spells through legacy
 journal options. It filters candidates by exact class, edition and spell level
 and refuses mismatched selections before any character write.
+Another 2024 safeguard fixes Warlock Eldritch Invocation and Fighting Style
+choices: a Foundry advancement can still suggest a same-named **2014** feature.
+The engine now limits these two standardized feat subtypes to 2024 system
+sources, validates the exact fetched source/level/subtype, and blocks duplicate
+non-repeatable choices. Custom feature categories are not falsely certified.
 
 The V1 `rebuild_actor` recreates a single-class character from its **recorded**
 choices. It cannot convert a 2014 character to 2024 and it cannot replay
