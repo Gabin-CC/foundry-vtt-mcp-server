@@ -82,6 +82,7 @@ export async function planActorBuild(fs, input = {}) {
     const spellPlan = await planSelectedClassSpells(fs, virtualActor, docs[0], level, choices,
       { grantedUuids: [...grantedSpells], grantedIdentifiers: [...grantedSpellIdentifiers] });
     pending.push(...spellPlan.pending.map(x => ({ ...x, origine: docs[0].name })));
+    warnings.push(...(spellPlan.warnings || []));
     if (docs[0].system?.identifier === "wizard")
       warnings.push("Wizard spellbook learning is distinct from preparation; spells=selected does not certify a complete legal spellbook.");
   }

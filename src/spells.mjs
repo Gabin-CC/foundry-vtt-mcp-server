@@ -3,6 +3,7 @@
 // sorts mineurs / sorts de classe / sorts préparés selon les compteurs de la classe.
 import { translations, trFor, slotMax } from "./dnd5e.mjs";
 import { spellLists, fetchUuid } from "./advancement.mjs";
+import { eligible2024ClassSpells, verifyExactSpellSource } from "./imported-2024-spells.mjs";
 import { message } from "./i18n.mjs";
 
 const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -143,8 +144,7 @@ export async function planSelectedClassSpells(fs, actor, cls, level, choices = {
     throw new Error("Selected spell import requires a verified 2024 class.");
   const id = cls.system?.identifier;
   const list = await classSpellList(fs, cls);
-  const official = (await spellLists(fs)).get(`class:${id}`) || new Set();
-  if (!official.size) throw new Error(`No installed official spell list for class ${id}; selected import cannot be verified.`);
+  const eligibility = await eligible2024ClassSpells(fs, id);
   const fake = { items: [{ type: "class", system: { ...cls.system, levels: level } }], system: { spells: {} } };
   const slots = slotMax(fake);
   const maxLvl = Math.max(0, Number(slots.pactLevel) || 0,
@@ -155,7 +155,7 @@ export async function planSelectedClassSpells(fs, actor, cls, level, choices = {
     .map(i => norm(i.system?.identifier || i.name)));
   for (const id of grantedIdentifiers) haveKeys.add(norm(id));
   const excluded = new Set([...have, ...grantedUuids]);
-  const allowed = list.filter(s => official.has(s.uuid) && s.rules === "2024" &&
+  const allowed = list.filter(s => eligibility.allowed.has(s.uuid) && s.rules === "2024" &&
     !excluded.has(s.uuid) && !haveKeys.has(norm(s.key)));
   const cantripMax = (scaleAt(cls, "cantrips-known", level) ?? 0) + scaleBonus(actor, id, "cantrips-known");
   const alreadyCantrips = (actor.items || []).filter(i => i.type === "spell" &&
@@ -178,8 +178,8 @@ export async function planSelectedClassSpells(fs, actor, cls, level, choices = {
     if (raw == null || (Array.isArray(raw) && raw.length < count)) {
       pending.push({ id: kind, objet: cls.name, type: "Spells", titre: message("Choose class spells", "Choisir les sorts de classe"),
         nombre: count, options: pool.map(s => `${message("lvl.", "niv.")}${s.level} ${s.name} — ${s.uuid}`),
-        aide: message(`Provide exactly ${count} distinct, official 2024 spell UUIDs.`,
-          `Fournir exactement ${count} UUID de sorts 2024 officiels et distincts.`) });
+        aide: message(`Provide exactly ${count} distinct 2024 spell UUIDs, either official compendium sources or explicitly identified PHB 2024 world imports.`,
+          `Fournir exactement ${count} UUID de sorts 2024 distincts : compendium officiel ou import du monde identifié PHB 2024.`) });
       return [];
     }
     if (!Array.isArray(raw) || raw.length !== count || new Set(raw).size !== raw.length)
@@ -190,8 +190,9 @@ export async function planSelectedClassSpells(fs, actor, cls, level, choices = {
       if (!UUID_SPELL.test(uuid) || !byUuid.has(uuid))
         throw new Error(`${kind}: ${uuid} is not a verified, eligible 2024 ${cls.name} spell UUID.`);
       const spell = await fetchUuid(fs, uuid);
-      if (spell.type !== "spell" || spell.system?.source?.rules !== "2024")
-        throw new Error(`${kind}: ${uuid} does not declare D&D 2024 rules.`);
+      if (!verifyExactSpellSource(uuid, spell, eligibility, id) ||
+          Number(spell.system?.level) !== byUuid.get(uuid).level)
+        throw new Error(`${kind}: ${uuid} cannot be read from its exact approved 2024 source.`);
       picked.push(byUuid.get(uuid));
     }
     return picked;
@@ -200,7 +201,11 @@ export async function planSelectedClassSpells(fs, actor, cls, level, choices = {
   const cantrips = await selected("spells:cantrips", needCantrips, allowed.filter(s => s.level === 0));
   const prepared = await selected("spells:prepared", needPrepared,
     allowed.filter(s => s.level >= 1 && s.level <= maxLvl));
-  return { pending, step: { cls, level, cantrips, leveled: prepared,
+  const importedSelected = [...cantrips, ...prepared].filter(s => eligibility.imported.has(s.uuid));
+  return { pending, warnings: importedSelected.length ? [message(
+    `${importedSelected.length} spell(s) are from the world's XPHB/PHB 2024 import. Their 2024 metadata and class declaration were checked, but the world pack is not an official compendium and is not certified as such by validate_actor.`,
+    `${importedSelected.length} sort(s) viennent de l'import XPHB/PHB 2024 du monde. Édition et liste de classe déclarées vérifiées ; le compendium du monde reste non certifié comme source officielle par validate_actor.`)] : [],
+    step: { cls, level, cantrips, leveled: prepared,
     prepared: new Set(prepared.map(s => s.key)), maxLvl },
   counts: { cantrips: needCantrips, prepared: needPrepared } };
 }

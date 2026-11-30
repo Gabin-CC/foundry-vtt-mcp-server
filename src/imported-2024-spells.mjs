@@ -1,0 +1,79 @@
+/**
+ * Optional PHB 2024 material imported into this world's Plutonium spell pack.
+ * Its source metadata is useful evidence of a candidate, but it does not turn
+ * a world compendium into a publisher-certified compendium. Audit keeps that
+ * distinction explicit.
+ */
+import { spellLists } from "./advancement.mjs";
+
+const WORLD_PACK = "world.sors";
+const ID = /^[A-Za-z0-9]{16}$/;
+const CLASSES = new Set(["artificer", "barbarian", "bard", "cleric", "druid", "fighter", "monk",
+  "paladin", "ranger", "rogue", "sorcerer", "warlock", "wizard"]);
+const cache = new WeakMap();
+const simple = value => String(value || "").trim().toLowerCase();
+const uuidPack = uuid => /^Compendium\.([^.]+\.[^.]+)\.Item\.[A-Za-z0-9]{16}$/.exec(uuid || "")?.[1];
+
+export function isImportedPhb2024Spell(entry, classIdentifier) {
+  if (!entry || entry.type !== "spell" || !ID.test(entry._id || "") ||
+      entry.system?.source?.rules !== "2024" ||
+      !/^phb\s*2024$/i.test(String(entry.system?.source?.book || "").trim()) ||
+      !/^\d+$/.test(String(entry.system?.source?.page || "")) ||
+      !(Number(entry.system?.level) >= 0 && Number(entry.system?.level) <= 9 && Number.isInteger(Number(entry.system.level))) ||
+      simple(entry.flags?.plutonium?.source) !== "xphb" ||
+      !String(entry.flags?.plutonium?.hash || "").toLowerCase().endsWith("_xphb")) return false;
+  const classes = entry.flags?.plutonium?.spellClassNames;
+  return Array.isArray(classes) && classes.some(c => simple(c) === simple(classIdentifier));
+}
+
+/** Eligible exact UUIDs, with uncertified world candidates explicitly labeled. */
+export async function eligible2024ClassSpells(fs, classIdentifier) {
+  const identifier = simple(classIdentifier);
+  if (!CLASSES.has(identifier)) throw new Error(`Unknown D&D 2024 spell class ${identifier}.`);
+  const official = (await spellLists(fs)).get(`class:${identifier}`) || new Set();
+  if (!official.size) throw new Error(`${identifier}: no installed official class spell list.`);
+  let world = cache.get(fs);
+  if (!world) {
+    world = new Map();
+    const installed = ((await fs.worldData()).packs || []).some(p =>
+      p.type === "Item" && p.id === WORLD_PACK && p.packageName === "world");
+    if (installed) {
+      let docs = [];
+      try {
+        docs = await fs.doc("get", "Item", { pack: WORLD_PACK, query: {}, index: true,
+          indexFields: ["_id", "type", "system.identifier", "system.level", "system.source.rules",
+            "system.source.book", "system.source.page", "flags.plutonium.source",
+            "flags.plutonium.hash", "flags.plutonium.spellClassNames"] });
+      } catch { /* No world metadata means no imported source can be trusted. */ }
+      if (Array.isArray(docs)) for (const cls of CLASSES) {
+        const found = new Map();
+        for (const d of docs) if (isImportedPhb2024Spell(d, cls))
+          found.set(`Compendium.${WORLD_PACK}.Item.${d._id}`, d);
+        world.set(cls, found);
+      }
+    }
+    cache.set(fs, world);
+  }
+  const imported = world.get(identifier) || new Map();
+  return { official, imported,
+    allowed: new Set([...official, ...imported.keys()]) };
+}
+
+/** Exact pack matching is mandatory: fetchUuid alone has a same-ID fallback. */
+export function verifyExactSpellSource(uuid, doc, { imported, official }, classIdentifier) {
+  const pack = uuidPack(uuid);
+  if (!pack || doc?.__pack !== pack || doc.type !== "spell" || doc.system?.source?.rules !== "2024")
+    return false;
+  if (imported.has(uuid)) {
+    const expected = imported.get(uuid);
+    return isImportedPhb2024Spell(doc, classIdentifier) &&
+      doc.system?.identifier === expected.system?.identifier &&
+      doc.system?.source?.book === expected.system?.source?.book &&
+      String(doc.system?.source?.page) === String(expected.system?.source?.page) &&
+      doc.flags?.plutonium?.hash === expected.flags?.plutonium?.hash &&
+      JSON.stringify(doc.flags?.plutonium?.spellClassNames) ===
+        JSON.stringify(expected.flags?.plutonium?.spellClassNames) &&
+      Number(doc.system?.level) === Number(expected.system?.level);
+  }
+  return official.has(uuid);
+}
