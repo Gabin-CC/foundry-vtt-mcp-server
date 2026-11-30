@@ -261,7 +261,8 @@ export async function officialEquivalent(fs, doc) {
   const ident = doc?.system?.identifier;
   if (!ident || !["class", "subclass"].includes(doc.type)) return null;
   const hits = [];
-  for (const p of (await packsOf(fs)).filter(p => p.type === "Item" && p.packageName === "dnd5e")) {
+  for (const p of (await packsOf(fs)).filter(p => p.type === "Item" &&
+    String(p.id || "").startsWith("dnd5e.") && (!p.packageName || p.packageName === "dnd5e"))) {
     for (const x of await packIndex(fs, p.id, ["system.identifier", "system.source.rules", "system.classIdentifier"])) {
       if (x.type !== doc.type || x.system?.identifier !== ident) continue;
       if (doc.type === "subclass" && x.system?.classIdentifier !== doc.system?.classIdentifier) continue;
@@ -278,7 +279,8 @@ export const grantsFeatures = doc => advOf(doc).some(a => ["ItemGrant", "ItemCho
 // « fighting style » -> « fightingStyle » (sous-type de don dnd5e)
 const camel = s => norm(s).split(/[^a-z0-9]+/).filter(Boolean).map((w, i) => i ? w[0].toUpperCase() + w.slice(1) : w).join("");
 async function featSubtypeExists(fs, subtype) {
-  for (const p of (await packsOf(fs)).filter(p => p.type === "Item" && p.packageName === "dnd5e"))
+  for (const p of (await packsOf(fs)).filter(p => p.type === "Item" &&
+    String(p.id || "").startsWith("dnd5e.") && (!p.packageName || p.packageName === "dnd5e")))
     if ((await packIndex(fs, p.id, ["system.type.subtype"])).some(x => x.type === "feat" && x.system?.type?.subtype === subtype)) return true;
   return false;
 }

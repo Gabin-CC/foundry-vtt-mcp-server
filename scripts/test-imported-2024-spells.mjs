@@ -131,6 +131,40 @@ test("2024 system spell lists remain discoverable when Foundry omits packageName
   assert.equal(fetched, 1);
 });
 
+test("2024 world imports and exact official invocation feats work without packageName", async () => {
+  const f = fixture();
+  const baseWorldData = f.session.worldData.bind(f.session);
+  f.session.worldData = async () => ({ packs: (await baseWorldData()).packs.map(p => ({
+    id: p.id, type: p.type
+  })) });
+  const spells = await eligible2024ClassSpells(f.session, "cleric");
+  assert.ok(spells.allowed.has(OFFICIAL));
+  assert.ok(spells.allowed.has(AURA));
+  const cls = { type: "class", name: "Warlock", system: {
+    identifier: "warlock", source: { rules: "2024" }, advancement: [{
+      _id: "invocationChoice1", type: "ItemChoice", level: 1,
+      configuration: { type: "feat", allowDrops: true, pool: [OLD_INVOCATION],
+        restriction: { type: "class", subtype: "eldritchInvocation" },
+        choices: { 1: { count: 1 } } }
+    }] }
+  };
+  const plan = await advancementPlan(f.session, { system: {}, items: [] }, cls,
+    { fromLevel: 1, toLevel: 1, isFirstClass: true,
+      choices: { "invocationChoice1@1": [INVOCATION] } });
+  assert.equal(plan.pending.length, 0);
+  assert.deepEqual(f.writes, []);
+});
+
+test("an explicitly contradictory package owner never verifies world 2024 spells", async () => {
+  const f = fixture();
+  const baseWorldData = f.session.worldData.bind(f.session);
+  f.session.worldData = async () => ({ packs: (await baseWorldData()).packs.map(p =>
+    p.id === "world.sors" ? { ...p, packageName: "dnd5e" } : p) });
+  const spells = await eligible2024ClassSpells(f.session, "cleric");
+  assert.ok(spells.allowed.has(OFFICIAL));
+  assert.ok(!spells.allowed.has(AURA));
+});
+
 test("selected Cleric 5 spell accepts the 2024 XPHB world Aura with a provenance warning", async () => {
   const f = fixture();
   const plan = await planSelectedClassSpells(f.session, { items: [] }, classDoc, 5,

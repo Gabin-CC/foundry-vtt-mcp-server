@@ -16,6 +16,10 @@ const LANGS = ["common", "sign", "draconic", "dwarvish", "elvish", "giant", "gno
   "abyssal", "celestial", "deep", "infernal", "primordial", "sylvan", "undercommon", "druidic", "cant"];
 const ARMOR = { lgt: message("light armor", "armures légères"), med: message("medium armor", "armures intermédiaires"),
   hvy: message("heavy armor", "armures lourdes"), shl: message("shields", "boucliers") };
+// Pack IDs are registered package identities. Missing metadata is tolerated on
+// Foundry 14, but an explicitly contradictory packageName must fail closed.
+const isDnd5ePack = p => String(p?.id || "").startsWith("dnd5e.") &&
+  (!p?.packageName || p.packageName === "dnd5e");
 
 // ---------- accès compendium ----------
 function parseUuid(uuid) {
@@ -110,8 +114,7 @@ export async function spellLists(fs) {
   // `packageName` metadata (or with a different value). The registered pack
   // identity is authoritative: dnd5e.* identifies the installed system pack.
   // Never rely on packageName alone to discover the PHB 2024 spell lists.
-  for (const p of (w.packs || []).filter(p => p.type === "JournalEntry" &&
-    (String(p.id || "").startsWith("dnd5e.") || p.packageName === "dnd5e"))) {
+  for (const p of (w.packs || []).filter(p => p.type === "JournalEntry" && isDnd5ePack(p))) {
     let docs = [];
     // dnd5e.content24 contains 53 journal entries, including very large class
     // chapters. Fetching the entire pack in one request may fail/truncate and
@@ -185,7 +188,7 @@ async function packIdx(fs, pack, fields) {
 async function equipmentTraitChoices(fs) {
   if (fs._equipmentTraitChoices) return fs._equipmentTraitChoices;
   const packs = ((fs._packs2 ??= ((await fs.worldData()).packs || [])))
-    .filter(p => p.type === "Item" && p.packageName === "dnd5e" && p.id === "dnd5e.equipment24");
+    .filter(p => p.type === "Item" && p.id === "dnd5e.equipment24" && isDnd5ePack(p));
   const found = new Map();
   for (const pk of packs) {
     const rows = await packIdx(fs, pk.id, ["type", "system.type.value", "system.type.baseItem",
@@ -234,7 +237,7 @@ async function concreteTraitPool(fs, pool, mode, weaponProfs) {
 }
 const FOCUS_NAMES = { holy: /holy symbol|symbole sacr|amulet|emblem|reliquar/i, arcane: /arcane focus|focaliseur arcan|crystal|orb|rod|staff|wand/i, druidic: /druidic focus|focaliseur druid|sprig|totem|yew|wooden staff/i };
 async function categoryOptions(fs, entry) {
-  const packs = ((fs._packs2 ??= ((await fs.worldData()).packs || []))).filter(p => p.type === "Item" && p.packageName === "dnd5e");
+  const packs = ((fs._packs2 ??= ((await fs.worldData()).packs || []))).filter(p => p.type === "Item" && isDnd5ePack(p));
   const out = [];
   for (const pk of packs) {
     const idx = await packIdx(fs, pk.id, ["type", "system.type.value", "system.type.baseItem", "system.rarity", "system.properties"]);
@@ -339,7 +342,7 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
     const allowedFeats = new Map();
     if (strictFeat) {
       for (const pk of (await fs.worldData()).packs || []) {
-        if (pk.packageName !== "dnd5e" || pk.type !== "Item") continue;
+        if (!isDnd5ePack(pk) || pk.type !== "Item") continue;
         for (const entry of await packIdx(fs, pk.id, ["type", "system.type.value", "system.type.subtype",
           "system.source.rules", "system.prerequisites.level", "system.prerequisites.repeatable"])) {
           if (entry.type !== "feat" || entry.system?.source?.rules !== "2024" ||
@@ -381,7 +384,7 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
       // Aussi quand la liste n'est pas vide mais que l'avancement accepte les dépôts (allowDrops) : ex. Style de
       // combat du paladin 2024 = « Combattant béni » OU n'importe quel don de style de combat.
       if (!strictFeat && (!options.length || c.allowDrops) && c.type === "feat" && c.restriction?.subtype) {
-        const packs = ((fs._packs2 ??= ((await fs.worldData()).packs || []))).filter(p => p.type === "Item" && p.packageName === "dnd5e");
+        const packs = ((fs._packs2 ??= ((await fs.worldData()).packs || []))).filter(p => p.type === "Item" && isDnd5ePack(p));
         const taken = new Set((actor.items || []).map(i => i.system?.identifier).filter(Boolean));
         for (const pk of packs) {
           const idx = await packIdx(fs, pk.id, ["type", "system.type.value", "system.type.subtype", "system.prerequisites.level", "system.prerequisites.repeatable", "system.identifier"]);
