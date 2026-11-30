@@ -38,6 +38,7 @@ import { planMulticlass } from "./actor-multiclass.mjs";
 import { planMulticlassSpells } from "./actor-multiclass-spells.mjs";
 import { planActorEdits } from "./actor-edit.mjs";
 import { validateActor2024 } from "./actor-validate.mjs";
+import { planActorMigration2024 } from "./actor-migration-2024.mjs";
 import { rollFormula, derive, checkBonus, sheet, slotMax, useItem, translations, translateDoc, trFor, refreshUnits, localizeItem, actorTranslationContext, actorMetricUpdates, UNITS, ABIL, SKILLS } from "./dnd5e.mjs";
 import { setSafePath } from "./security.mjs";
 import { restrictedSession, isStub, limitedError } from "./access.mjs";
@@ -273,6 +274,10 @@ export const TOOL_DEFINITIONS = [
   { name: "validate_actor", description: "Audite une fiche D&D 2024 sans aucune écriture : niveaux, provenance officielle, limites de sorts, sorts de sous-classe, choix de progression (classes, sous-classes, espèces, historiques, dons, niveau d'obtention vérifiable et grants obligatoires) et conflits d'équipement. Distingue erreurs prouvées, avertissements et éléments historiques non vérifiables ; ne certifie pas la conformité globale.",
     inputSchema: { type: "object", required: ["actor"], properties: {
       actor: { type: "string", description: "Nom ou identifiant de la fiche à examiner (lecture seule)" }
+    } } },
+  { name: "migration_blueprint_2024", description: "Prépare sans écriture la conversion d'une fiche 2014, 2024 ou mixte vers D&D 2024, y compris multiclassée. Propose les UUID des classes, sous-classes, espèces et historiques officiels 2024 par identité ; distingue les imports du monde non certifiés, les changements d'édition attendus et les décisions d'avancement, sorts et équipement à reprendre. Ne crée aucune fiche.",
+    inputSchema: { type: "object", required: ["actor"], properties: {
+      actor: { type: "string", description: "Nom ou identifiant de la fiche d'origine (lecture seule)" }
     } } },
   { name: "advancement_blueprint", description: "Inspecte un acteur à classe unique et renvoie sa classe/source, ses choix d'avancement réellement enregistrés et ses caractéristiques avant progression de classe, sans rien modifier. Les équipements et sorts non enregistrés comme choix restent à contrôler.",
     inputSchema: { type: "object", required: ["actor"], properties: { actor: { type: "string" } } } },
@@ -601,6 +606,7 @@ async function runTool(session, params, { rulesAudience } = {}) {
 
         case "actor_sheet": return out(sheet(await findActor(fs, a.actor)));
         case "validate_actor": return out(await validateActor2024(fs, await findActor(fs, a.actor)));
+        case "migration_blueprint_2024": return out(await planActorMigration2024(fs, await findActor(fs, a.actor)));
         case "advancement_blueprint": return out(advancementBlueprint(await findActor(fs, a.actor)));
         case "compare_actors": {
           const source = await findActor(fs, a.source), target = await findActor(fs, a.target);

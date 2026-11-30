@@ -26,8 +26,8 @@ function collectDescriptions(value, result = []) {
 }
 
 test("all 50 MCP tool declarations expose English descriptions", () => {
-  assert.equal(TOOLS.length, 50);
-  assert.equal(new Set(TOOLS.map(tool => tool.name)).size, 50);
+  assert.equal(TOOLS.length, 51);
+  assert.equal(new Set(TOOLS.map(tool => tool.name)).size, 51);
   for (const tool of TOOLS) {
     assert.match(tool.description, /^[A-Z]/, tool.name);
     const descriptions = collectDescriptions(tool.inputSchema);
