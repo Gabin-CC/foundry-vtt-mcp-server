@@ -36,8 +36,10 @@ export async function eligible2024ClassSpells(fs, classIdentifier) {
   let world = cache.get(fs);
   if (!world) {
     world = new Map();
+    // Foundry 14 can omit packageName. The exact world pack ID is mandatory;
+    // explicitly contradictory metadata is never accepted as provenance.
     const installed = ((await fs.worldData()).packs || []).some(p =>
-      p.type === "Item" && p.id === WORLD_PACK && p.packageName === "world");
+      p.type === "Item" && p.id === WORLD_PACK && (!p.packageName || p.packageName === "world"));
     if (installed) {
       let docs = [];
       try {
