@@ -1,4 +1,52 @@
-# Foundry v14 integration harness (disposable world only)
+# Foundry v14 integration harnesses
+
+## Production or campaign world: strictly read-only smoke test
+
+Use `npm run test:foundry-readonly` to check a **real, named world** without
+creating or changing actors, items, chat messages, tokens or snapshots. This is
+separate from the disposable-world test harness described below.
+
+Provide `FOUNDRY_URL` and `FOUNDRY_AUTH` as documented in the next section,
+then **explicitly** select the exact connected world:
+
+| Variable | Requirement |
+| --- | --- |
+| `FOUNDRY_READONLY_WORLD_ID` | Required exact world ID (e.g. `vecna`) |
+| `FOUNDRY_READONLY_WORLD_TITLE` | Required exact world title (e.g. `Vecna`) |
+| `FOUNDRY_READONLY_ACTOR_ID` | Optional exact 16-character ID of an accessible test character |
+| `FOUNDRY_READONLY_TARGET_LEVEL` | Optional single-class next level for a progression **preview**, e.g. `9`; requires the actor ID |
+
+```bash
+export FOUNDRY_READONLY_WORLD_ID=vecna
+export FOUNDRY_READONLY_WORLD_TITLE=Vecna
+export FOUNDRY_READONLY_ACTOR_ID=gFcSc00Jo42JUO5g
+export FOUNDRY_READONLY_TARGET_LEVEL=9
+npm run test:foundry-readonly
+```
+
+The actor above was a dedicated level-8 test Paladin at the November 2026
+release check. Check that it still exists and has not advanced before using
+that example. Choose a character owned by the authenticated account, or a GM
+account with access to the test actor. Run separately with a **different
+Foundry account** when checking player vs GM permissions; do not share logins.
+
+The script requires an exact world ID/title, Foundry v14 and dnd5e; rejects
+all CLI flags (including `--write`); installs the socket-level read-only guard
+*before* any tool invocation; and puts any incidental snapshot state into an
+isolated temporary directory. It checks `world_info`, actor/pack listing and,
+when an actor is selected, `get_document`, `actor_sheet`, `validate_actor`, a
+no-op `edit_actor` preview and optionally a one-level `progress_actor` preview.
+It fetches the complete character again and asserts the exact state is
+unchanged. A failed operation returns nonzero and **never retries with write
+permissions**. This command is intentionally excluded from CI and `npm check`
+because it requires a live connection and credentials.
+
+The script checks *read-only behaviour and integration availability*, not
+whether every D&D 2024 rule or every third-party module is correct. The
+disposable-world harness remains the only supported way to test actual
+updates/restoration over a live Foundry socket.
+
+## Disposable-world harness (read-only or isolated writes)
 
 The ordinary `npm run check` tests use mocks. `scripts/test-foundry-v14.mjs`
 performs real Foundry login/socket calls and invokes the MCP's own

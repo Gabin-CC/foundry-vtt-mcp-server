@@ -36,8 +36,49 @@ The earlier four-step plan was **feature-oriented**; its proposed PR numbers no 
 | Malformed official spell-limit scales | Available (PR #56; live verification pending) | Require a nonnegative integer from the official 2024 cantrip/prepared progression scale before issuing a proven excess-spell error. Empty or malformed source values are unverified; real numeric zero remains enforceable. Merged while Foundry was offline |
 | Per-session official spell-list evidence | Available (PR #57; live verification pending) | Isolate official class spell-list and selectable spell-pool caches by Foundry session so that installed books in one world cannot silently certify spells or choices in another. Merged while Foundry was offline |
 | Per-session equipment and feat indexes | Available (PR #58; live verification pending) | Avoid reusing another world's cached equipment and feat indexes when resolving 2024 weapon-masteries, gaming tools, feat choices or starting equipment. Merged while Foundry was offline |
-| Authenticated compendium corpus isolation | PR #59 (review) | Prevent a previous GM session's cached compendium text from leaking after reconnecting the same user with reduced permissions (stable user/pack IDs). Preserve the ten-minute cache within the same authenticated session and role; regression-test full-text search confidentiality offline |
-| Certify full D&D 2024 rules legality | Planned | Verify recorded historical choices, subclass/feat progression, equipment interactions, copied spellbook entries and derived sheet values against available authoritative rules |
+| Authenticated compendium corpus isolation | Available (PR #59) | Scope cached compendium text to the authenticated session and role. A later role reduction cannot reuse a former GM corpus; offline regression-tested. Production read-only checks with distinct GM/player accounts verified private compendium isolation |
+| Offline Foundry v14 MCP contract fixture | Available (PR #60) | Synthetic actor/compendium fixture and read-only tool contract tests without a live game server |
+| Failed-write recovery and snapshot permission matrix | Available (PR #61) | Check prior durable snapshots after unsuccessful update/delete and deny another account's snapshot operations |
+| Exact compendium provenance for character creation | Available (PR #62) | Fix wrong-compendium same-ID fallback for class, species and background sources, with regression cases proving no creation on source mismatch |
+| Sequential advancement and rollback | Available (PR #63) | Exercise successive level-ups, restored advancement choices, level boundaries and exact rollback offline |
+| Multiclass spell-slot boundary matrix | Available (PR #64) | Test 2014/2024 half- and third-caster thresholds, multiple caster classes and independent Pact Magic slots |
+| Spell preparation and equipment edit safety | Available (PR #65) | Verify spell-slot unlocks and rejection of foreign-class/cantrip choices or conflicting equipment with no partial writes |
+| Role, pagination and embedded-document privacy | Available (PR #66) | Four-role visibility matrix, cursor pagination and refusal to expose embedded items or journal pages behind protected parents |
+| Audit severity and missing-source behavior | Available (PR #67) | Verify report status/summary as evidence shifts among pass, warning, unverified and proven error, preserving read-only behavior |
+| Certify *every* D&D 2024 rule and historical decision | Separate future scope | The supported audit verifies only deterministic checks grounded in installed exact sources. Historical choices, custom content and absent official compendiums cannot be universally certified; do not turn uncertainty into a rules error |
+
+## Production acceptance — 2026-11-30
+
+- `main` through PR #67 was deployed to Foundry world `vecna`, with reported
+  `coreVersion: 14.370` and system `dnd5e`.
+- The combined branch passed `npm run check` and `MCP_LOCALE=en npm run check`:
+  **321/321 offline tests in each locale** (all PR #54–#67 merged).
+- Separate authenticated GM and trusted-player MCP connections both returned
+  the correct world and user roles. The player saw **37** actors versus **49**
+  for the GM; a GM-only actor was found by the GM and hidden from the player.
+- The GM listed **25** Item compendiums, the player **21**. An entry from a
+  campaign-only compendium was readable by the GM and reported as unknown to
+  the player. No confidential campaign details were returned to the player.
+- `validate_actor` was callable in both accounts, returned `read_only: true`
+  and produced **no proven errors or warnings** on the dedicated Paladin 2024
+  level-8 test actor: **6 unverified** mandatory spell grants (4 subclass + 2
+  class) owing to unavailable exact official PHB spell provenance. Another
+  older Paladin fixture had 11 source/advancement uncertainties; these are
+  not automatically illegal character choices.
+- Read-only previews succeeded for Paladin 8→9 progression, Paladin 8 / new
+  Sorcerer 1 multiclassing (including 2024 prerequisites and shared slot
+  baseline), `edit_actor`, `build_actor` and `rebuild_actor`. The rebuild
+  correctly requested unresolved background/advancement choices rather than
+  inventing them. Snapshot listing was readable.
+- **No live mutation or rollback was performed for this sign-off**. Actual
+  write/restore integration remains covered by the isolated disposable-world
+  harness and older dedicated live tests, not by a new production write test.
+
+**V1 feature roadmap complete.** The above is a scoped operational smoke
+check, not universal rules certification or a claim that every possible
+third-party Foundry compendium behavior has been exercised. Use
+[`integration-foundry-v14.md`](integration-foundry-v14.md) for repeatable
+read-only production checks and separately guarded disposable-world writes.
 
 ## Principles
 
