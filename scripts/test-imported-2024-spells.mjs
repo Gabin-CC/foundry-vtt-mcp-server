@@ -213,6 +213,17 @@ test("an explicitly contradictory package owner never verifies world 2024 spells
   assert.ok(!spells.allowed.has(AURA));
 });
 
+test("a world 2024 spell pack owned by the active world ID is eligible", async () => {
+  const f = fixture();
+  f.session.world = { id: "vecna" };
+  const baseWorldData = f.session.worldData.bind(f.session);
+  f.session.worldData = async () => ({ packs: (await baseWorldData()).packs.map(p =>
+    p.id === "world.sors" ? { ...p, packageName: "vecna" } : p) });
+  const spells = await eligible2024ClassSpells(f.session, "cleric");
+  assert.ok(spells.allowed.has(AURA));
+  assert.deepEqual(f.writes, []);
+});
+
 test("selected Cleric 5 spell accepts the 2024 XPHB world Aura with a provenance warning", async () => {
   const f = fixture();
   const plan = await planSelectedClassSpells(f.session, { items: [] }, classDoc, 5,
