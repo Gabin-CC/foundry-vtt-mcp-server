@@ -4,6 +4,24 @@
  */
 export const TEST_WORLD_PREFIX = "[MCP TEST]";
 
+/**
+ * Read-only production smoke tests may target a real world, but only when its
+ * identity was supplied explicitly. Unlike the disposable-world write harness,
+ * this check never grants write authority; protectSessionDocuments must also
+ * reject every socket mutation for the whole run.
+ */
+export function assertReadonlyWorld(env, world) {
+  const id = String(env.FOUNDRY_READONLY_WORLD_ID || "").trim();
+  const title = String(env.FOUNDRY_READONLY_WORLD_TITLE || "").trim();
+  if (!id || !title) throw new Error("Set FOUNDRY_READONLY_WORLD_ID and FOUNDRY_READONLY_WORLD_TITLE explicitly");
+  if (!world || world.id !== id || world.title !== title)
+    throw new Error("Connected Foundry world does not match the exact read-only world ID and title");
+  if (!/^14(?:\.|$)/.test(String(world.coreVersion || "")))
+    throw new Error("Read-only smoke test requires Foundry v14");
+  if (world.system !== "dnd5e") throw new Error("Read-only smoke test requires dnd5e");
+  return { id, title, writes: false };
+}
+
 export function assertTestWorld(env, world, { writes = false, role = 0 } = {}) {
   const id = String(env.FOUNDRY_TEST_WORLD_ID || "").trim();
   const title = String(env.FOUNDRY_TEST_WORLD_TITLE || "").trim();

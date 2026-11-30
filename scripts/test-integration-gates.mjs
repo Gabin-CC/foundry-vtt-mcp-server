@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertTestWorld, parseFoundryAuth, protectSessionDocuments } from "./integration-guard.mjs";
+import { assertReadonlyWorld, assertTestWorld, parseFoundryAuth, protectSessionDocuments } from "./integration-guard.mjs";
 import { offlineFoundryV14 } from "./fixtures/foundry-v14-offline.mjs";
 
 const id = "foundry-mcp-v14-test";
@@ -23,6 +23,37 @@ test("rejects non-v14 worlds and non-dnd5e systems", () => {
   assert.throws(() => assertTestWorld(env, { ...world, coreVersion: "13.349" }), /v14/);
   assert.throws(() => assertTestWorld(env, { ...world, coreVersion: undefined }), /v14/);
   assert.throws(() => assertTestWorld(env, { ...world, system: "pf2e" }), /dnd5e/);
+});
+
+test("production read-only smoke accepts only an exact explicit v14 world identity", () => {
+  const live = { ...world, id: "vecna", title: "Vecna", coreVersion: "14.370" };
+  const selected = { FOUNDRY_READONLY_WORLD_ID: live.id, FOUNDRY_READONLY_WORLD_TITLE: live.title };
+  assert.deepEqual(assertReadonlyWorld(selected, live), { id: live.id, title: live.title, writes: false });
+  assert.throws(() => assertTestWorld(env, live), /does not match/,
+    "The existing disposable-world harness must still reject a production world");
+  assert.throws(() => assertReadonlyWorld({}, live), /FOUNDRY_READONLY_WORLD_ID/);
+  assert.throws(() => assertReadonlyWorld({ ...selected, FOUNDRY_READONLY_WORLD_ID: "another" }, live),
+    /does not match/);
+  assert.throws(() => assertReadonlyWorld({ ...selected, FOUNDRY_READONLY_WORLD_TITLE: "Another world" }, live),
+    /does not match/);
+  assert.throws(() => assertReadonlyWorld(selected, { ...live, coreVersion: "13.349" }), /v14/);
+  assert.throws(() => assertReadonlyWorld(selected, { ...live, system: "pf2e" }), /dnd5e/);
+});
+
+test("production world selection never changes the default socket guard to writable", async () => {
+  const live = { ...world, id: "vecna", title: "Vecna" };
+  assert.equal(assertReadonlyWorld({ FOUNDRY_READONLY_WORLD_ID: live.id,
+    FOUNDRY_READONLY_WORLD_TITLE: live.title }, live).writes, false);
+  const calls = [];
+  const session = { async doc(action, type) { calls.push(`${action}:${type}`); return []; } };
+  protectSessionDocuments(session, { writes: false });
+  await session.doc("get", "Actor", { query: {} });
+  for (const [action, type, options] of [
+    ["create", "Actor", { data: [{ name: "No write" }] }],
+    ["update", "Item", { updates: [{ _id: "aaaaaaaaaaaaaaaa" }] }],
+    ["delete", "ChatMessage", { ids: ["aaaaaaaaaaaaaaaa"] }]
+  ]) await assert.rejects(session.doc(action, type, options), /blocked/);
+  assert.deepEqual(calls, ["get:Actor"]);
 });
 
 test("write mode needs two explicit confirmations and a GM", () => {
