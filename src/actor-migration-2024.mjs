@@ -70,7 +70,7 @@ export async function planActorMigration2024(fs, actor) {
   const failures = [];
   const installed = (await fs.worldData()).packs || [];
   const officialPacks = installed.filter(p => p.type === "Item" &&
-    (OFFICIAL_PACKS.has(p.id) ||
+    ((p.packageName === "dnd5e" && OFFICIAL_PACKS.has(p.id)) ||
       (p.packageName === "dnd-players-handbook" && p.id.startsWith("dnd-players-handbook."))));
   const officialRows = (await Promise.all(officialPacks.map(async p => ({
     pack: p.id, rows: (await indexPack(fs, p.id, failures)).filter(i => i.system?.source?.rules === "2024")

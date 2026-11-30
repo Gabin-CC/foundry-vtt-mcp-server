@@ -148,6 +148,18 @@ test("unreadable official pack index fails closed and never substitutes another 
   assert.deepEqual(f.writes, []);
 });
 
+test("an official-looking pack ID with nonofficial package metadata grants no source evidence", async () => {
+  const f = fixture();
+  const originalWorld = f.session.worldData.bind(f.session);
+  f.session.worldData = async () => ({ packs: (await originalWorld()).packs.map(p => ({
+    ...p, packageName: p.id === "dnd5e.classes24" ? "world" : p.packageName
+  })) });
+  const plan = await planActorMigration2024(f.session, f.actor);
+  assert.equal(plan.classes[0].statut, "choix_source_requis");
+  assert.ok(!plan.sources_officielles_installees.includes("dnd5e.classes24"));
+  assert.deepEqual(f.writes, []);
+});
+
 test("ambiguous official editions require a source choice, never arbitrary pack preference", async () => {
   const f = fixture();
   const docs = structuredClone(packs);
