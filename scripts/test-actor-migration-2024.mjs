@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { planActorMigration2024 } from "../src/actor-migration-2024.mjs";
+
+const id = value => (value + "0".repeat(16)).slice(0, 16);
+const uuid = (pack, value) => `Compendium.${pack}.Item.${id(value)}`;
+const embedded = (type, identifier, opts = {}) => ({
+  _id: id(`owned-${type}-${identifier}`), name: opts.name || identifier, type,
+  system: { identifier, source: { rules: opts.rules || "2024" },
+    ...(type === "class" ? { levels: opts.level ?? 4 } : {}),
+    ...(type === "subclass" ? { classIdentifier: opts.classIdentifier || "wizard" } : {}) },
+  ...(opts.source ? { _stats: { compendiumSource: opts.source } } : {}),
+  ...(opts.plutonium ? { flags: { plutonium: { source: opts.plutonium } } } : {})
+});
+
+const packs = {
+  "dnd5e.classes24": [
+    embedded("class", "wizard", { name: "Wizard" }),
+    embedded("class", "rogue", { name: "Rogue" }),
+    embedded("class", "cleric", { name: "Cleric" }),
+    embedded("class", "fighter", { name: "Fighter" }),
+    embedded("subclass", "evoker", { name: "Evoker", classIdentifier: "wizard" }),
+    embedded("subclass", "thief", { name: "Thief", classIdentifier: "rogue" }),
+    embedded("subclass", "life", { name: "Life Domain", classIdentifier: "cleric" })
+  ],
+  "dnd5e.origins24": [
+    embedded("race", "elf", { name: "Elf" }),
+    embedded("race", "orc", { name: "Orc" }),
+    embedded("race", "tiefling", { name: "Tiefling" }),
+    embedded("background", "criminal", { name: "Criminal" }),
+    embedded("background", "sage", { name: "Sage" })
+  ],
+  "world.classes-and-sous-classes": [
+    embedded("subclass", "bladesinger", { name: "Bladesinger", classIdentifier: "wizard", plutonium: "XPHB" }),
+    embedded("subclass", "swashbuckler", { name: "Swashbuckler", classIdentifier: "rogue", plutonium: "PHB" })
+  ],
+  "world.historiques": [embedded("background", "noble", { name: "Noble", plutonium: "XPHB" })],
+  "world.especes": [embedded("race", "half-orc", { name: "Half-Orc", rules: "2014", plutonium: "PHB" })]
+};
+for (const [pack, rows] of Object.entries(packs)) for (const [index, item] of rows.entries())
+  item._id = id(`${pack.startsWith("dnd5e") ? "official" : "world"}${index}${item.system.identifier}`);
+
+function fixture(override = {}) {
+  const writes = [];
+  let docs = structuredClone(packs);
+  const session = {
+    async worldData() { return { packs: Object.keys(docs).map(pack => ({ id: pack,
+      packageName: pack.split(".")[0], type: "Item" })) }; },
+    async doc(action, type, opts) {
+      if (action !== "get" || type !== "Item" || !opts.index) {
+        writes.push({ action, type, opts });
+        throw new Error("This read-only planner attempted a non-index operation.");
+      }
+      return structuredClone(docs[opts.pack] || []);
+    }
+  };
+  const wizard = embedded("class", "wizard", { level: 12, plutonium: "XPHB" });
+  const sub = embedded("subclass", "bladesinger", { classIdentifier: "wizard", plutonium: "XPHB" });
+  const elf = embedded("race", "elf", { source: uuid("dnd5e.origins24", "official0elf") });
+  const criminal = embedded("background", "criminal", { source: uuid("dnd5e.origins24", "official3criminal") });
+  const actor = { _id: id("actorWizard"), name: "Foutrelion", type: "character",
+    items: [wizard, sub, elf, criminal, { _id: id("spell"), type: "spell" },
+      { _id: id("sword"), type: "weapon" }, { _id: id("feat"), type: "feat" }] };
+  return { session, actor: { ...actor, ...override }, writes,
+    setPacks(next) { docs = structuredClone(next); } };
+}
+
+test("2024 mixed provenance proposes a class but never pretends that the old item is verified", async () => {
+  const f = fixture();
+  const plan = await planActorMigration2024(f.session, f.actor);
+  assert.equal(plan.lecture_seule, true);
+  assert.equal(plan.simulation, true);
+  assert.equal(plan.pret_pour_creation, false);
+  assert.equal(plan.source.niveau_total, 12);
+  assert.equal(plan.classes[0].statut, "conversion_proposee");
+  assert.equal(plan.classes[0].source_2024_proposee.identifiant, "wizard");
+  assert.equal(plan.classes[0].provenance_enregistree, null);
+  assert.equal(plan.sous_classes[0].statut, "choix_source_requis");
+  assert.equal(plan.sous_classes[0].sources_monde_non_certifiees.length, 1);
+  assert.equal(plan.especes[0].statut, "source_2024_deja_verifiee");
+  assert.equal(plan.historiques[0].statut, "source_2024_deja_verifiee");
+  assert.ok(plan.decisions_requises.some(d => d.cle === "sous_classe:wizard"));
+  assert.ok(plan.decisions_requises.some(d => d.code === "sorts_2024"));
+  assert.ok(plan.decisions_requises.some(d => d.code === "inventaire"));
+  assert.deepEqual(f.writes, []);
+});
+
+test("all three legacy multiclass entries are included; 2014 rules are expected conversion differences", async () => {
+  const f = fixture({ items: [
+    embedded("class", "rogue", { level: 7, rules: "2014" }),
+    embedded("class", "cleric", { level: 2, rules: "2014" }),
+    embedded("class", "fighter", { level: 3, rules: "2014" }),
+    embedded("subclass", "swashbuckler", { classIdentifier: "rogue", rules: "2014" }),
+    embedded("race", "half-orc", { rules: "2014" }),
+    embedded("background", "noble", { rules: "2014" })
+  ] });
+  const plan = await planActorMigration2024(f.session, f.actor);
+  assert.equal(plan.source.multiclassage, true);
+  assert.equal(plan.source.niveau_total, 12);
+  assert.equal(plan.classes.length, 3);
+  assert.deepEqual(plan.classes.map(c => c.niveau), [7, 2, 3]);
+  assert.ok(plan.classes.every(c => c.changement_edition_attendu));
+  assert.ok(plan.classes.every(c => c.statut === "conversion_proposee"));
+  assert.equal(plan.especes[0].statut, "choix_source_requis");
+  assert.equal(plan.historiques[0].statut, "choix_source_requis");
+  assert.ok(plan.decisions_requises.some(d => d.cle === "espece" &&
+    d.options_officielles.some(o => o.identifiant === "orc")));
+  assert.ok(plan.decisions_requises.some(d => d.cle === "historique" &&
+    d.sources_monde_non_certifiees.some(o => o.identifiant === "noble")));
+  assert.deepEqual(f.writes, []);
+});
+
+test("wrong pack sharing an item ID never certifies historic provenance", async () => {
+  const f = fixture();
+  const sameIdWrongPack = f.actor.items.find(x => x.type === "race")._stats.compendiumSource
+    .replace("dnd5e.origins24", "world.especes");
+  f.actor.items.find(x => x.type === "race")._stats.compendiumSource = sameIdWrongPack;
+  const plan = await planActorMigration2024(f.session, f.actor);
+  assert.equal(plan.especes[0].statut, "conversion_proposee");
+  assert.equal(plan.especes[0].source_2024_proposee.uuid.includes("dnd5e.origins24"), true);
+  assert.deepEqual(f.writes, []);
+});
+
+test("missing official packs fail closed without losing the world source hint", async () => {
+  const f = fixture();
+  const onlyWorld = Object.fromEntries(Object.entries(packs).filter(([pack]) => pack.startsWith("world.")));
+  f.setPacks(onlyWorld);
+  const plan = await planActorMigration2024(f.session, f.actor);
+  assert.equal(plan.sources_officielles_installees.length, 0);
+  assert.equal(plan.classes[0].statut, "choix_source_requis");
+  assert.ok(plan.diagnostics.some(x => x.code === "source_officielle_absente" && x.type === "class"));
+  assert.equal(plan.sous_classes[0].sources_monde_non_certifiees.length, 1);
+  assert.deepEqual(f.writes, []);
+});
+
+test("unreadable official pack index fails closed and never substitutes another pack", async () => {
+  const f = fixture();
+  const original = f.session.doc.bind(f.session);
+  f.session.doc = async (action, type, opts) => {
+    if (opts.pack === "dnd5e.classes24") throw new Error("Access denied");
+    return original(action, type, opts);
+  };
+  const plan = await planActorMigration2024(f.session, f.actor);
+  assert.ok(plan.diagnostics.some(x => x.code === "compendium_inaccessible" && x.pack === "dnd5e.classes24"));
+  assert.equal(plan.classes[0].statut, "choix_source_requis");
+  assert.equal(plan.sous_classes[0].statut, "choix_source_requis");
+  assert.equal(plan.sous_classes[0].sources_monde_non_certifiees.length, 1);
+  assert.deepEqual(f.writes, []);
+});
+
+test("an official-looking pack ID with nonofficial package metadata grants no source evidence", async () => {
+  const f = fixture();
+  const originalWorld = f.session.worldData.bind(f.session);
+  f.session.worldData = async () => ({ packs: (await originalWorld()).packs.map(p => ({
+    ...p, packageName: p.id === "dnd5e.classes24" ? "world" : p.packageName
+  })) });
+  const plan = await planActorMigration2024(f.session, f.actor);
+  assert.equal(plan.classes[0].statut, "choix_source_requis");
+  assert.ok(!plan.sources_officielles_installees.includes("dnd5e.classes24"));
+  assert.deepEqual(f.writes, []);
+});
+
+test("ambiguous official editions require a source choice, never arbitrary pack preference", async () => {
+  const f = fixture();
+  const docs = structuredClone(packs);
+  docs["dnd-players-handbook.classes"] = [{
+    ...docs["dnd5e.classes24"][0], _id: id("premiumWizard2024")
+  }];
+  f.setPacks(docs);
+  const originalWorld = f.session.worldData.bind(f.session);
+  f.session.worldData = async () => ({ packs: (await originalWorld()).packs.map(p => ({
+    ...p, packageName: p.id.startsWith("dnd-players-handbook.") ? "dnd-players-handbook" : p.packageName
+  })) });
+  const plan = await planActorMigration2024(f.session, f.actor);
+  assert.equal(plan.classes[0].statut, "choix_source_requis");
+  assert.equal(plan.classes[0].correspondances_officielles.length, 2);
+  assert.ok(plan.decisions_requises.some(d => d.cle === `classe:${f.actor.items[0]._id}` &&
+    d.options_officielles.filter(o => o.identifiant === "wizard").length === 2));
+  assert.deepEqual(f.writes, []);
+});
+
+test("invalid total, duplicate class IDs and non-character actors stop before reading the world", async () => {
+  const f = fixture();
+  await assert.rejects(planActorMigration2024(f.session, { ...f.actor, type: "npc" }), /character/);
+  await assert.rejects(planActorMigration2024(f.session, {
+    ...f.actor, items: [embedded("class", "wizard", { level: 21 })]
+  }), /1–20/);
+  await assert.rejects(planActorMigration2024(f.session, {
+    ...f.actor, items: [embedded("class", "wizard"), embedded("class", "wizard")]
+  }), /distinct/);
+  assert.deepEqual(f.writes, []);
+});
+
+test("a source with 2014 rules is excluded even when its identifier is identical", async () => {
+  const f = fixture();
+  const modified = structuredClone(packs);
+  modified["dnd5e.classes24"][0].system.source.rules = "2014";
+  f.setPacks(modified);
+  const plan = await planActorMigration2024(f.session, f.actor);
+  assert.equal(plan.classes[0].statut, "choix_source_requis");
+  assert.ok(!plan.sources_officielles_disponibles.classes.some(c => c.identifiant === "wizard"));
+  assert.deepEqual(f.writes, []);
+});

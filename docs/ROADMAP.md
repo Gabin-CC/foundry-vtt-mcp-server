@@ -80,6 +80,52 @@ third-party Foundry compendium behavior has been exercised. Use
 [`integration-foundry-v14.md`](integration-foundry-v14.md) for repeatable
 read-only production checks and separately guarded disposable-world writes.
 
+## V2 — Actual 2024 migration of existing player characters
+
+The V1 `rebuild_actor` recreates a single-class character from its **recorded**
+choices. It cannot convert a 2014 character to 2024 and it cannot replay
+multiclass history. Consequently, a successful 2024 `validate_actor` result is
+not a sufficient migration procedure. A 2014-to-2024 rules change may cause
+legitimate differences in class features, species, subclass, spells, feats,
+ability boosts or HP; differences must be explained, not automatically treated
+as defects. The original character must stay unchanged.
+
+V2 first adds `migration_blueprint_2024`, a read-only inventory of every class
+(including multiclass), subclass, species and background. It searches only the
+**exact installed official 2024 compendium indexes** for candidate UUIDs,
+distinguishes an old item's missing provenance from the verified provenance of
+a proposed new item, and lists separate unverified XPHB world-import candidates.
+It also identifies advancements, spells and equipment that cannot be copied
+without checking rules and choices. It never writes or claims the character is
+already reconstructed.
+
+Next milestones before any live `* AI v2` actor is created:
+
+1. Establish exact authorized 2024 subclass/background/species sources for all
+   eight originals, particularly options absent from the installed SRD (e.g.
+   Bladesinger, Light, Glory, Moon, Swashbuckler, Grave, Battle Master, Noble,
+   Guide, Guard and Archaeologist). An imported world compendium by itself is
+   **not** official provenance. Preserve or explicitly replace character
+   concepts according to the players' decisions; do not silently substitute an
+   SRD-only subclass or background.
+2. Implement a separate migration replay engine that handles multiple 2024
+   classes, their actual acquisition order and new advancement IDs. Ask for
+   any lost choices, track background ability increases, feat eligibility,
+   subclass acquisition and HP. Do not copy obsolete 2014 grants.
+3. Implement edition-aware reconciliation for exact 2024 spells and cantrips,
+   equipment, magic items, currencies, feats, resources and player ownership,
+   with previewed differences and source evidence.
+4. Preflight every required choice, perform guarded create-only writes of a
+   separate uniquely named actor, verify against the new 2024 sources, audit
+   with `validate_actor`, and keep a recoverable partial-target report if an
+   intermediate Foundry write fails. Exercise multi-class and unavailable-
+   compendium cases offline and on a disposable Foundry world before applying
+   to any of the eight player characters.
+
+The deployed V1 server can be used to inspect originals and official sources;
+the new migration inventory becomes available only after its PR is merged and
+deployed. No production characters were modified by this planning milestone.
+
 ## Principles
 
 1. Choices the rules leave to a player or GM are **requested**, never invented. Automatically resolve a choice only when the underlying source and saved decision make it unambiguous.
