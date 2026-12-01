@@ -54,7 +54,7 @@ export async function auditRecordedAdvancements(fs, actor, sources, check) {
         const origin = ["race", "background"].includes(embedded.type);
         const proof = { itemId: matched[0][0], at, lower: origin && at === 0 ? 1 : Math.max(1, at),
           exact: origin && at === 0 ? 1 : oneClass ? Math.max(1, at) : null,
-          fromClass: ["class", "subclass"].includes(embedded.type) };
+          fromClass: ["class", "subclass"].includes(embedded.type), classLevel: level };
         if (!featFeatureGrants.has(grant.uuid)) featFeatureGrants.set(grant.uuid, []);
         featFeatureGrants.get(grant.uuid).push(proof);
       }
@@ -73,7 +73,8 @@ export async function auditRecordedAdvancements(fs, actor, sources, check) {
     if (milestone === 0 || milestone === parent.at) return parent;
     // A class feature's own advancement levels are class levels: for a
     // single-class character its level-keyed choice dates the acquisition.
-    if (parent.fromClass && oneClass && milestone > parent.at) return { lower: milestone, exact: milestone, at: milestone };
+    // Multiclass: a class level N choice still proves character level >= N.
+    if (parent.fromClass && milestone > parent.at) return { lower: milestone, exact: oneClass ? milestone : null, at: milestone };
     return { lower: parent.lower, exact: null };
   };
 
@@ -443,7 +444,10 @@ export async function auditRecordedAdvancements(fs, actor, sources, check) {
       continue;
     }
     verifiedFeatureIdentifiers.set(uuid, official.system?.identifier);
-    await checkAdvancement(item, official, totalLevel, uuid);
+    // A class feature's advancement levels are levels in *that* class.
+    const proofs = featFeatureGrants.get(uuid) || [];
+    const own = proofs.length === 1 && proofs[0].itemId === item._id && proofs[0].fromClass ? proofs[0].classLevel : null;
+    await checkAdvancement(item, official, own ?? totalLevel, uuid);
   }
   return [...verifiedFeats];
 }

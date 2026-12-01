@@ -160,7 +160,7 @@ export async function planMulticlassSpells(fs, actor, cls, level, choices = {}) 
     .filter(s => eligibility.imported.has(s.uuid));
   return { pending, counts, maxLevel, classSlots: single,
     warnings: importedSelected.length ? [
-      `${new Set(importedSelected.map(s => s.uuid)).size} spell(s) use XPHB/PHB 2024 world imports: their metadata and exact class declaration were checked, but their provenance is not certified as an official compendium.`
+      `${new Set(importedSelected.map(s => s.uuid)).size} spell(s) come from the world's 2024 book import (e.g. XPHB); their 2024 book, edition and class declaration were checked. The book, not the carrying compendium, is the reference.`
     ] : [],
     step: { cls, level, cantrips, leveled: added, prepared: new Set(prepared.map(identity)),
       replacements, maxLvl: maxLevel, perClass: true },
