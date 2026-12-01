@@ -46,3 +46,22 @@ test("species traits imported as items are granted from where they already exist
   const traits = Object.values(doc.system.advancement).find(a => a.title === "Species Traits");
   assert.deepEqual(traits?.configuration.items.map(i => i.uuid), ["Actor.originalActor000.Item.healHands0000000"]);
 });
+
+test("subclass sub-features only imported onto a character are granted from the original import, once", async () => {
+  const sf = (actor, itemId, hash, source) => ({ _id: itemId, name: "Sub", type: "feat",
+    flags: { plutonium: { page: "subclassFeature", hash } }, _stats: { compendiumSource: source ?? `Actor.${actor}.Item.${itemId}` } });
+  const actors = [
+    { _id: "originalActorA00", items: [sf("originalActorA00", "subFeatureA00000", "fixture%20song_wizard_xphb_fixture_frhof_3_frhof")] },
+    { _id: "originalActorB00", items: [sf("originalActorB00", "subFeatureB00000", "fixture%20song_wizard_xphb_fixture_frhof_3_frhof"),
+      sf("originalActorB00", "copiedSub0000000", "fixture%20echo_wizard_xphb_fixture_frhof_6_frhof", "Actor.elsewhere0000000.Item.x000000000000000")] }
+  ];
+  const session = { ...fs, async doc(action, type, opts = {}) { return type === "Actor" ? structuredClone(actors) : fs.doc(action, type, opts); } };
+  const sub = { _id: "fixtureSub000000", name: "Fixture Tradition", type: "subclass",
+    flags: { plutonium: { hash: "wizard_xphb,state:sub_fixture_frhof=b1", source: "FRHoF" } },
+    system: { advancement: {}, description: { value: "" } } };
+  const doc = await synthesize(session, structuredClone(sub), structuredClone(sub));
+  const grants = Object.values(doc.system.advancement).filter(a => a.type === "ItemGrant");
+  assert.equal(grants.length, 1);
+  assert.equal(grants[0].level, 3);
+  assert.deepEqual(grants[0].configuration.items.map(i => i.uuid), ["Actor.originalActorA00.Item.subFeatureA00000"]);
+});
