@@ -157,6 +157,27 @@ async function applyHp(fs, t, { damage = 0, healing = 0, temp = 0 }) {
 
 async function applyEffects(fs, t, effects, originUuid) {
   const parentUuid = t.write.type === "Actor" ? `Actor.${t.write._id}` : t.write.effectsParent;
+  const enabled = [];
+  // Effet transféré (désactivé) d'un objet de l'acteur ciblé lui-même (Rage, Chant de la lame…) :
+  // dnd5e l'active sur l'objet au lieu d'en créer une copie.
+  const own = /^Actor\.([A-Za-z0-9]{16})\.Item\.([A-Za-z0-9]{16})$/.exec(originUuid || "");
+  if (own && t.write.type === "Actor" && t.write._id === own[1]) {
+    const ownItem = (t.actor.items || []).find(i => i._id === own[2]);
+    const toggle = effects.filter(e => e.transfer !== false && (ownItem?.effects || []).some(x => x._id === e._id));
+    if (toggle.length) {
+      await fs.doc("update", "ActiveEffect", { parentUuid: `Actor.${own[1]}.Item.${own[2]}`,
+        updates: toggle.map(e => ({ _id: e._id, disabled: false })), diff: true, modifiedTime: Date.now() });
+      enabled.push(...toggle.map(e => e.name));
+      effects = effects.filter(e => !toggle.includes(e));
+    }
+  }
+  // Effet déjà présent sur la cible avec la même origine : réactivé s'il est désactivé, jamais dupliqué.
+  const again = (t.actor.effects || []).filter(e => e.origin === originUuid && e.disabled && effects.some(x => x.name === e.name));
+  if (again.length) {
+    await ensureDelta(fs, t);
+    await fs.doc("update", "ActiveEffect", { parentUuid, updates: again.map(e => ({ _id: e._id, disabled: false })), diff: true, modifiedTime: Date.now() });
+    enabled.push(...again.map(e => e.name));
+  }
   const existing = (t.actor.effects || []).map(e => `${e.name}|${e.origin}`);
   const data = effects.filter(e => !existing.includes(`${e.name}|${originUuid}`)).map(e => {
     const d = structuredClone(e); delete d._id; delete d._stats;
@@ -164,7 +185,7 @@ async function applyEffects(fs, t, effects, originUuid) {
   });
   await ensureDelta(fs, t);
   if (data.length) await fs.doc("create", "ActiveEffect", { parentUuid, data, modifiedTime: Date.now() });
-  return data.map(d => d.name);
+  return [...enabled, ...data.map(d => d.name)];
 }
 
 /**
