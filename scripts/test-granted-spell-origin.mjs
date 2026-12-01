@@ -82,3 +82,23 @@ test("helpers: class ownership and legacy preparation mapping", () => {
   assert.deepEqual(normalizeLegacySpellPreparation({ system: { preparation: { mode: "pact" } } }).system, { method: "pact", prepared: 0 });
   assert.deepEqual(normalizeLegacySpellPreparation({ system: { method: "innate", prepared: 1 } }).system, { method: "innate", prepared: 1 });
 });
+
+test("a class feature granting a spell attributes it to the root class; a general feat does not", async () => {
+  const smite = spell("smiting", { method: "spell", prepared: 0 });
+  const boon = spell("boonspell", { method: "spell", prepared: 0 });
+  const feature = { _id: id("featureSrc"), name: "Fixture Smite Feature", type: "feat",
+    system: { type: { value: "class" }, advancement: [{ _id: id("featureGrant"), type: "ItemGrant", level: 0,
+      configuration: { items: [{ uuid: uuid("smiting") }], spell: { method: "spell", prepared: 2 } } }] } };
+  const general = { _id: id("generalSrc"), name: "Fixture General Feat", type: "feat",
+    system: { type: { value: "feat", subtype: "general" }, advancement: [{ _id: id("generalGrant"), type: "ItemGrant", level: 0,
+      configuration: { items: [{ uuid: uuid("boonspell") }], spell: { method: "spell", prepared: 2 } } }] } };
+  const cls = { _id: id("classOwned"), name: "Fixture Class", type: "class",
+    system: { identifier: "paladin", levels: 2, advancement: [
+      { _id: id("classGrantF"), type: "ItemGrant", level: 2, configuration: { items: [{ uuid: uuid("featureSrc") }, { uuid: uuid("generalSrc") }] } }] } };
+  const { fs, created } = fakeFs([smite, boon, feature, general]);
+  const a = actor([cls]);
+  const p = await plan(fs, a, cls, { fromLevel: 2, toLevel: 2, choices: {}, isFirstClass: true });
+  await apply(fs, a, cls._id, p.steps, { isFirstClass: true });
+  assert.equal(created.find(d => d.name === "smiting").system.sourceClass, "paladin");
+  assert.equal(created.find(d => d.name === "boonspell").system.sourceClass ?? "", "");
+});
