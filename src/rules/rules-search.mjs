@@ -50,7 +50,7 @@ export function isSearchDataShape(data, pageCount) {
 }
 
 export function rankSearchData(data, terms, { allowedSources, source = "all", limit = 4,
-  preferredSources = new Set(), pageText, headingBoost = () => 0 }) {
+  preferredSources = new Set(), pageText, headingBoost = () => 0, phrases = [], tokenize }) {
   const scores = new Map();
   const documentCount = data.documents.length;
   const average = data.avg_length || 1;
@@ -66,9 +66,10 @@ export function rankSearchData(data, terms, { allowedSources, source = "all", li
           (source !== "all" && document[0] !== source)) continue;
       const denominator = frequency + k1 * (1 - b + b * document[4] / average);
       const part = idf * frequency * (k1 + 1) / denominator;
-      const record = scores.get(id) || { score: 0, matched: 0 };
+      const record = scores.get(id) || { score: 0, matched: 0, terms: new Set() };
       record.score += part * (preferredSources.has(document[0]) ? 1.15 : 1);
       record.matched++;
+      record.terms.add(term);
       scores.set(id, record);
     }
   }
@@ -92,9 +93,22 @@ export function rankSearchData(data, terms, { allowedSources, source = "all", li
       }
     }
   }
+  // Known multi-word names (for example a translated spell or feature name)
+  // are boosted as phrases even when the query also holds other words.
+  const multi = phrases.filter(words => words.length > 1 && words.length < terms.length);
   for (const record of ranked) {
     const [src, page, start, end] = record.document;
-    record.score += headingBoost(src, page, start, end, terms);
+    let heading = headingBoost(src, page, start, end, terms);
+    for (const words of phrases) {
+      if (!words.every(word => record.terms.has(word))) continue;
+      if (words.length < terms.length) heading = Math.max(heading, headingBoost(src, page, start, end, words));
+      if (multi.includes(words) && tokenize) {
+        const full = pageText(src, page);
+        const excerpt = full ? ` ${tokenize(full.slice(start, end)).join(" ")} ` : "";
+        if (excerpt.includes(` ${words.join(" ")} `)) record.score += words.length * 3;
+      }
+    }
+    record.score += heading;
   }
   ranked.sort((a, b) => b.score - a.score || b.matched - a.matched ||
     a.document[1] - b.document[1] || a.id - b.id);

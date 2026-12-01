@@ -52,23 +52,23 @@ test("player and GM see different indexed books; direct player cannot elevate sc
 });
 
 test("GM-only campaign pages never leak through search, explicit source or page reads", async () => {
-  assert.deepEqual(await query("rules_search", { query: "Vecna secret" }), []);
+  assert.deepEqual((await query("rules_search", { query: "Vecna secret" })).results, []);
   await assert.rejects(query("rules_search", { query: "Vecna secret", source: privateSources[1] }),
     /Unknown rule source/);
   assert.equal((await query("rules_read_page", { source: privateSources[1], page: 99 })).available, false);
-  const gm = await query("rules_search", { query: "Vecna secret", limit: 2 }, 4);
+  const gm = (await query("rules_search", { query: "Vecna secret", limit: 2 }, 4)).results;
   assert.equal(gm[0].source_id, privateSources[1]);
   assert.equal(gm[0].page, 99);
   assert.equal(gm[0].url, null, "Commercial PDF pages never receive fabricated public links");
 });
 
 test("BM25 search returns excerpts and real PDF page identifiers without loading every page", async () => {
-  const official = await query("rules_search", { query: "grappled condition", limit: 4 });
+  const official = (await query("rules_search", { query: "grappled condition", limit: 4 })).results;
   assert.equal(official.length, 1);
   assert.equal(official[0].source_id, "srd");
   assert.equal(official[0].page, 42);
   assert.equal(official[0].url, `${SOURCE}#page=42`);
-  const handbook = await query("rules_search", { query: "fighter Weapon Mastery" });
+  const handbook = (await query("rules_search", { query: "fighter Weapon Mastery" })).results;
   assert.equal(handbook[0].source_id, privateSources[0]);
   assert.equal(handbook[0].page, 88);
   assert.equal(handbook[0].url, null);
