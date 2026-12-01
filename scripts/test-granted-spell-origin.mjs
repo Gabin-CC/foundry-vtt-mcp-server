@@ -7,7 +7,7 @@ const id = name => (name + "0000000000000000").slice(0, 16);
 const uuid = name => `Compendium.test.fixtures.Item.${id(name)}`;
 const spell = (name, system = {}) => ({ _id: id(name), name, type: "spell", system: { level: 1, ...system } });
 
-function fakeFs(sources) {
+function fakeFs(sources, { reverse = false, updates = [] } = {}) {
   const created = [];
   let n = 0;
   const fs = {
@@ -18,9 +18,9 @@ function fakeFs(sources) {
       if (action === "create") {
         const out = opts.data.map(d => ({ ...structuredClone(d), _id: id(`made${n++}`) }));
         created.push(...out);
-        return out;
+        return reverse ? [...out].reverse() : out;
       }
-      if (action === "update") return [];
+      if (action === "update") { updates.push(...(opts.updates || [])); return []; }
       return [];
     }
   };
@@ -101,4 +101,21 @@ test("a class feature granting a spell attributes it to the root class; a genera
   await apply(fs, a, cls._id, p.steps, { isFirstClass: true });
   assert.equal(created.find(d => d.name === "smiting").system.sourceClass, "paladin");
   assert.equal(created.find(d => d.name === "boonspell").system.sourceClass ?? "", "");
+});
+
+test("value.added pairs each created item with its own source even if Foundry reorders created documents", async () => {
+  const a1 = spell("first", { method: "spell" }), a2 = spell("second", { method: "spell" }), a3 = spell("third", { method: "spell" });
+  const sub = { _id: id("subOrder"), name: "Fixture Circle", type: "subclass",
+    system: { identifier: "fixture-circle", classIdentifier: "druid",
+      advancement: [{ _id: id("orderGrant"), type: "ItemGrant", level: 3,
+        configuration: { items: ["first", "second", "third"].map(n => ({ uuid: uuid(n) })), spell: { method: "spell", prepared: 2 } } }] } };
+  const updates = [];
+  const { fs, created } = fakeFs([a1, a2, a3], { reverse: true, updates });
+  const a = actor([sub]);
+  const p = await plan(fs, a, sub, { fromLevel: 3, toLevel: 3, choices: {}, isFirstClass: true });
+  await apply(fs, a, sub._id, p.steps, { isFirstClass: true });
+  const added = updates.map(u => Object.entries(u).find(([k]) => k.includes(id("orderGrant")))?.[1]).find(Boolean);
+  const map = added?.added || added;
+  assert.ok(map, JSON.stringify(updates));
+  for (const d of created) assert.equal(map[d._id], d._stats.compendiumSource, `${d.name} must map to its own source`);
 });
