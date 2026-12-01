@@ -356,7 +356,8 @@ export async function featureChoices(fs, raw, cls, level, feature) {
         choices, restriction: { type: "class", subtype, list: [] }, spell: null }, value: { added: {}, replaced: {} } });
   }
   const traitChoices = [];
-  const tool = /proficiency with one type of (Artisan's Tools|Musical Instrument|Gaming Set) of your choice/i.exec(t);
+  // 5etools prose may wrap the category in a reference: "@item[Artisan's Tools|XPHB]".
+  const tool = /proficiency with one type of (?:@item\[)?(Artisan's Tools|Musical Instrument|Gaming Set)(?:\|[^\]]*)?\]? of your choice/i.exec(t);
   if (tool) traitChoices.push({ count: 1, pool: [`tool:${{ "artisan's tools": "art", "musical instrument": "music", "gaming set": "game" }[norm(tool[1])]}:*`] });
   const skill = /proficiency in (one|two) skills? of your choice from the skills available to ([A-Z][a-z]+)s at level 1/i.exec(t);
   if (skill && norm(skill[2]) === norm(cls)) {

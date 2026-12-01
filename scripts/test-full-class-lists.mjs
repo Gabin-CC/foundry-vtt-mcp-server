@@ -144,7 +144,7 @@ test("subclass feature prose yields maneuver and proficiency choices; dice-fuell
   const feature = { uuid: "Actor.x.Item.y", name: "Fixture Training", description:
     "<p>You learn three widgets... no.</p><p>You learn three maneuvers of your choice from the \"<a>Maneuvers Options</a>\" section. " +
     "You learn two additional maneuvers of your choice when you reach Fighter levels 7, 10, and 15.</p>" +
-    "<p>You gain proficiency with one type of Artisan's Tools of your choice, and you gain proficiency in one skill of your choice from the skills available to Fighters at level 1.</p>" };
+    "<p>You gain proficiency with one type of @item[Artisan's Tools|XPHB] of your choice, and you gain proficiency in one skill of your choice from the skills available to Fighters at level 1.</p>" };
   const adv = await featureChoices(fs, { _id: id("subRaw") }, "fighter", 3, feature);
   const choice = adv.find(a => a.type === "ItemChoice");
   assert.equal(choice.configuration.restriction.subtype, "maneuver");
