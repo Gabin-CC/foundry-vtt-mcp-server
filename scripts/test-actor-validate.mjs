@@ -1721,3 +1721,34 @@ test("an owned feature's recorded always-prepared grant explains a permanent spe
     "A spell absent from the recorded grant is still unproven");
   assert.deepEqual(f.writes, []);
 });
+
+test("a single-class feature's later choice is dated and its earlier recorded pick proves a feat prerequisite", async () => {
+  const f = nestedFeatChoiceFixture();
+  f.actor.items = f.actor.items.filter(i => i.type !== "class" || i.system?.identifier === "paladin");
+  const grant = { _id: id("styleGrantTwo"), type: "ItemGrant", level: 2,
+    configuration: { items: [{ uuid: f.sources.style, optional: false }] },
+    value: { added: { [f.style._id]: f.sources.style } } };
+  f.actor.items[0].system.advancement.push(structuredClone(grant));
+  const originalDoc = f.fs.doc.bind(f.fs);
+  f.fs.doc = async (action, type, opts = {}) => {
+    const docs = await originalDoc(action, type, opts);
+    if (action === "get" && type === "Item" && opts.pack === "dnd5e.classes24") {
+      const paladin = docs.find(d => d._id === id("paladin"));
+      if (paladin) paladin.system.advancement.push(structuredClone(grant));
+    }
+    return docs;
+  };
+  const advanced = featUuid("advancedStyle");
+  f.featDocs.push({ _id: id("advancedStyle"), name: "Advanced Style", type: "feat", system: {
+    source: { rules: "2024" }, type: { value: "feat", subtype: "fightingStyle" },
+    prerequisites: { level: 5, items: ["feat:defense"], repeatable: false } } });
+  f.featureDocs[0].system.advancement[f.ids.style].configuration.choices["5"] = { count: 1, replacement: false };
+  f.style.system.advancement[f.ids.style].configuration.choices["5"] = { count: 1, replacement: false };
+  f.style.system.advancement[f.ids.style].value.added["5"] = { [id("ownedAdvanced")]: advanced };
+  f.actor.items.find(i => i._id === f.ids.defense).system.identifier = "defense";
+  f.actor.items.push({ _id: id("ownedAdvanced"), name: "Advanced Style", type: "feat", _stats: { compendiumSource: advanced }, system: {} });
+  const report = await audit(f.fs);
+  const about = report.diagnostics.filter(d => (d.references || []).includes(advanced));
+  assert.ok(!about.some(d => ["feat_level_at_choice_unverified", "feat_historical_prerequisite"].includes(d.code)), JSON.stringify(about));
+  assert.deepEqual(f.writes, []);
+});
