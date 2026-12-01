@@ -201,13 +201,34 @@ export async function planSelectedClassSpells(fs, actor, cls, level, choices = {
   const cantrips = await selected("spells:cantrips", needCantrips, allowed.filter(s => s.level === 0));
   const prepared = await selected("spells:prepared", needPrepared,
     allowed.filter(s => s.level >= 1 && s.level <= maxLvl));
-  const importedSelected = [...cantrips, ...prepared].filter(s => eligibility.imported.has(s.uuid));
+  // 2024 Wizard: the spellbook holds the prepared spells plus unprepared
+  // entries. Level-up learning gives 6 spells at level 1 and 2 per later
+  // Wizard level, each of a level the Wizard could then cast. Copied spells
+  // are not invented: spells:spellbook takes exactly the remaining learned entries.
+  let spellbook = [];
+  if (id === "wizard") {
+    const ownBook = (actor.items || []).filter(i => i.type === "spell" && Number(i.system?.level) >= 1 &&
+      i.system?.sourceClass === id);
+    const bookSize = 6 + 2 * (Math.max(1, level) - 1);
+    const needBook = Math.max(0, bookSize - ownBook.length - needPrepared);
+    const chosenPrepared = new Set(prepared.map(s => s.uuid));
+    spellbook = await selected("spells:spellbook", needBook,
+      allowed.filter(s => s.level >= 1 && s.level <= maxLvl && !chosenPrepared.has(s.uuid)));
+    const levels = [...ownBook.map(i => Number(i.system?.level)), ...prepared.map(s => s.level), ...spellbook.map(s => s.level)];
+    for (let k = 2; k <= 9; k++) {
+      const capacity = Math.max(0, 2 * (level - 2 * k + 2));
+      const count = levels.filter(l => l >= k).length;
+      if (count > capacity)
+        throw new Error(`Wizard ${level}: ${count} spellbook spells of level ${k}+ exceed the ${capacity} that level-up learning allows.`);
+    }
+  } else if (choices["spells:spellbook"] != null) throw new Error("spells:spellbook applies only to Wizard levels.");
+  const importedSelected = [...cantrips, ...prepared, ...spellbook].filter(s => eligibility.imported.has(s.uuid));
   return { pending, warnings: importedSelected.length ? [message(
     `${importedSelected.length} spell(s) are from the world's XPHB/PHB 2024 import. Their 2024 metadata and class declaration were checked, but the world pack is not an official compendium and is not certified as such by validate_actor.`,
     `${importedSelected.length} sort(s) viennent de l'import XPHB/PHB 2024 du monde. Édition et liste de classe déclarées vérifiées ; le compendium du monde reste non certifié comme source officielle par validate_actor.`)] : [],
-    step: { cls, level, cantrips, leveled: prepared,
+    step: { cls, level, cantrips, leveled: [...prepared, ...spellbook],
     prepared: new Set(prepared.map(s => s.key)), maxLvl },
-  counts: { cantrips: needCantrips, prepared: needPrepared } };
+  counts: { cantrips: needCantrips, prepared: needPrepared, ...(id === "wizard" ? { spellbook: spellbook.length } : {}) } };
 }
 
 const UUID_SPELL = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/;

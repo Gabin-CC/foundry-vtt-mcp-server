@@ -88,7 +88,7 @@ export async function planActorBuild(fs, input = {}) {
     pending.push(...spellPlan.pending.map(x => ({ ...x, origine: docs[0].name })));
     warnings.push(...(spellPlan.warnings || []));
     if (docs[0].system?.identifier === "wizard")
-      warnings.push("Wizard spellbook learning is distinct from preparation; spells=selected does not certify a complete legal spellbook.");
+      warnings.push("Wizard spellbook: spells:spellbook holds the learned unprepared entries (6 + 2 per Wizard level, prepared spells included in that total); spells copied from scrolls or books are not added.");
   }
   if (spells === "all" && docs[0].system?.spellcasting?.progression &&
     docs[0].system.spellcasting.progression !== "none") {

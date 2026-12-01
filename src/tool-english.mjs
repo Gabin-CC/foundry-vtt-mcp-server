@@ -181,7 +181,7 @@ const SPECIAL_FIELDS = {
     apply: "Create a separate character after preflight; default false is a read-only preview. Failed rebuilds may leave a partial target for inspection." },
   build_actor: { name: "Unique name of the new character.",
     apply: "Create a separate character only after all required inputs and advancement/equipment choices are resolved. Default is read-only preview.",
-    spells: "none (default) postpones spell selection; selected requires exact official 2024 class spell UUIDs in choices.spells:prepared / choices.spells:cantrips; all imports the entire class list (legacy, not rules-bounded).",
+    spells: "none (default) postpones spell selection; selected requires exact official 2024 class spell UUIDs in choices.spells:prepared / choices.spells:cantrips (Wizard: also choices.spells:spellbook, the learned unprepared spellbook entries); all imports the entire class list (legacy, not rules-bounded).",
     auto_equip: "Equip suitable starting armor, shield and one primary weapon on the new character (default true)." },
   compare_actors: { source: "Source actor name or ID for the comparison.", target: "Target actor name or ID for the comparison." },
   gm_token: { hidden: "Create a token hidden from players." },
