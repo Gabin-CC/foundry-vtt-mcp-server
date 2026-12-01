@@ -210,3 +210,22 @@ export async function scanAndRepair(fs, { apply = false, actors = true, items = 
   }
   return report;
 }
+
+/**
+ * _id fournis pour les documents principaux d'une création : un _id valide (16 alphanumériques) et libre
+ * est conservé (keepId) ; un _id invalide, déjà pris ou en double est retiré (Foundry en génère un).
+ * `taken` : identifiants déjà présents dans la collection cible. Modifie `data` sur place.
+ */
+export function planKeepIds(data, taken) {
+  const used = new Set(taken || []);
+  const dropped = [];
+  let keepId = false;
+  for (const d of data || []) {
+    if (!d || typeof d !== "object" || !("_id" in d)) continue;
+    const id = d._id;
+    if (typeof id === "string" && /^[A-Za-z0-9]{16}$/.test(id) && !used.has(id)) { used.add(id); keepId = true; continue; }
+    if (id != null && id !== "") dropped.push(String(id));
+    delete d._id;
+  }
+  return { keepId, dropped };
+}

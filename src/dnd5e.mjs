@@ -5,6 +5,7 @@ import { FOUNDRY } from "./foundry.mjs";
 import { evaluateNumericFormula } from "./formula-numeric.mjs";
 import { setSafePath } from "./security.mjs";
 import { message } from "./i18n.mjs";
+import { actorRollData, evaluateRollDataFormula, usesState } from "./uses.mjs";
 
 // ====================== DÉS ======================
 // Formules : 2d6+3, 1d20+5, 2d20kh1+4 (avantage), 2d20kl1 (désavantage), 4d6kh3, d8, 3d6-1, 1d4+1d6+2
@@ -277,7 +278,8 @@ export function sheet(actor) {
   const hp = s.attributes?.hp || {};
   const hpMax = hp.max ?? estimateHpMax(actor, d);
   const spells = {};
-  for (const i of items.filter(i => i.type === "spell")) (spells[i.system.level] ??= []).push(i.name);
+  const rd = actorRollData(actor);
+  for (const i of items.filter(i => i.type === "spell")) (spells[i.system.level] ??= []).push(`${i.name}${usesLabel(i, rd)}`);
   return {
     _id: actor._id, nom: actor.name, type: actor.type,
     classes: d.classes.map(c => `${c.name} ${c.system.levels}`).join(" / ") || null,
@@ -293,12 +295,52 @@ export function sheet(actor) {
       ? { carac: ABIL[d.scAbility], attaque: sign(d.spellAttack), dd: d.spellDC } : null,
     emplacements: (() => { const mx = slotMax(actor); return Object.fromEntries(Object.entries(mx).filter(([k]) => k !== "pactLevel").map(([k, m]) => [k === "pact" ? `pacte (niv. ${mx.pactLevel})` : k.replace("spell", "niv. "), `${num(s.spells?.[k]?.value)}/${m}`])); })(),
     sorts_par_niveau: spells,
+    vitesse: speedSummary(actor),
+    maitrises_armes: weaponProficiencies(s),
     objets: items.filter(i => !["spell", "class", "subclass", "feat", "race", "background"].includes(i.type))
-      .map(i => `${i.name}${num(i.system?.quantity) > 1 ? " ×" + i.system.quantity : ""}${i.system?.equipped ? message(" [equipped]", " [équipé]") : ""}${i.system?.attuned ? message(" [attuned]", " [harmonisé]") : ""} (${i._id})`),
-    aptitudes: items.filter(i => ["feat", "race", "background", "subclass"].includes(i.type)).map(i => i.name),
+      .map(i => `${i.name}${num(i.system?.quantity) > 1 ? " ×" + i.system.quantity : ""}${i.system?.equipped ? message(" [equipped]", " [équipé]") : ""}${i.system?.attuned ? message(" [attuned]", " [harmonisé]") : ""}${usesLabel(i, rd)} (${i._id})`),
+    aptitudes: items.filter(i => ["feat", "race", "background", "subclass"].includes(i.type)).map(i => `${i.name}${usesLabel(i, rd)}`),
     monnaie: s.currency,
     xp: s.details?.xp?.value,
   };
+}
+
+/** « [2/3] » : utilisations restantes/max de l'objet et de ses activités à utilisations propres. */
+function usesLabel(item, rd) {
+  const parts = [];
+  const st = usesState(item.system?.uses, rd);
+  if (st) parts.push(`${st.value}/${st.max}`);
+  for (const act of Object.values(item.system?.activities || {})) {
+    const a = usesState(act?.uses, rd);
+    if (a) parts.push(`${act.name || act.type} ${a.value}/${a.max}`);
+  }
+  return parts.length ? ` [${parts.join(", ")}]` : "";
+}
+
+const MOVES = { walk: ["walk", "marche"], fly: ["fly", "vol"], swim: ["swim", "nage"], climb: ["climb", "escalade"], burrow: ["burrow", "creusement"] };
+/** Vitesses avec unités (mouvement de l'acteur, sinon celui de l'espèce, + bonus de déplacement). */
+export function speedSummary(actor) {
+  const mv = actor.system?.attributes?.movement || {};
+  const race = (actor.items || []).find(i => i.type === "race")?.system?.movement || {};
+  const units = mv.units || race.units || "ft";
+  const bonus = evalBonus(mv.bonus, actor);
+  const out = [];
+  for (const [k, [en, fr]] of Object.entries(MOVES)) {
+    const base = num(mv[k]) || num(race[k]);
+    if (!base) continue;
+    out.push(`${message(en, fr)} ${base + bonus} ${units}`);
+  }
+  if (mv.hover || (!mv.walk && race.hover)) out.push(message("hover", "vol stationnaire"));
+  return out.join(", ") || null;
+}
+
+/** Maîtrises d'armes (codes dnd5e) et bottes d'armes (mastery) s'il y en a. */
+function weaponProficiencies(s) {
+  const wp = s.traits?.weaponProf || {};
+  const list = [...toList(wp.value), ...String(wp.custom || "").split(";").map(x => x.trim()).filter(Boolean)];
+  const mastery = toList(wp.mastery?.value);
+  if (!list.length && !mastery.length) return null;
+  return mastery.length ? { armes: list, bottes: mastery } : list;
 }
 
 function estimateHpMax(actor, d) {
@@ -396,6 +438,154 @@ const DMG_FR = { acid: "acide", bludgeoning: "contondant", cold: "froid", fire: 
   slashing: "tranchant", thunder: "tonnerre", healing: "soins", temphp: "PV temporaires" };
 const damageLabel = type => message(type === "temphp" ? "temporary HP" : type === "healing" ? "healing" : type, DMG_FR[type] || type);
 
+/** Activité ciblée sur soi (portée « soi » ou cible « soi »), en tenant compte de l'héritage de l'objet. */
+export function isSelfActivity(act, item) {
+  const range = act?.range?.override || act?.range?.units ? act.range : item?.system?.range;
+  const affects = act?.target?.override || act?.target?.affects?.type ? act.target?.affects : item?.system?.target?.affects;
+  return range?.units === "self" || affects?.type === "self";
+}
+
+/**
+ * Cibles de consommation d'une activité (dnd5e 4+) : itemUses, activityUses, spellSlots, material, attribute.
+ * Coût = formule `value` (négative : restaure), augmenté du scaling (montée en puissance) si autorisé.
+ * Tout est vérifié avant écriture : une erreur interrompt l'utilisation sans rien modifier.
+ */
+function consumeTargets(out, { actor, item, act, d, slotLevel, spellLevel, castLevel }) {
+  const rd = actorRollData(actor);
+  rd.item = { ...(item.system || {}), level: spellLevel ?? undefined };
+  const targets = act?.consumption?.targets || [];
+  const scalingAllowed = item.type === "spell" || !!act?.consumption?.scaling?.allowed;
+  // Montée en puissance : sort lancé plus haut, ou activité qui dépense un emplacement d'un niveau choisi.
+  const slotTarget = targets.find(t => t.type === "spellSlots" && /^\d+$/.test(String(t.target ?? "")));
+  const baseSlot = slotTarget ? Math.max(1, num(slotTarget.target)) : null;
+  let steps = 0;
+  if (item.type === "spell") steps = Math.max(0, (castLevel ?? 0) - (spellLevel ?? 0));
+  else if (scalingAllowed && baseSlot && num(slotLevel) > baseSlot) steps = num(slotLevel) - baseSlot;
+  const scaleMax = act?.consumption?.scaling?.max ? evaluateRollDataFormula(act.consumption.scaling.max, rd) : NaN;
+  if (item.type !== "spell" && Number.isFinite(scaleMax)) steps = Math.min(steps, Math.max(0, scaleMax));
+  const costOf = t => {
+    const raw = t.value === undefined || t.value === null || String(t.value).trim() === "" ? "1" : t.value;
+    let cost = evaluateRollDataFormula(raw, rd);
+    if (!Number.isFinite(cost)) {
+      const f = toRollFormula(String(raw).replace(/@([a-z.0-9_-]+)/gi, m => String(evaluateRollDataFormula(m, rd))));
+      cost = rollFormula(f, { flavor: `${item.name} — ${message("consumption", "consommation")}` }).total;
+    }
+    if (steps && scalingAllowed && t.scaling?.mode === "amount") {
+      const per = t.scaling.formula ? evaluateRollDataFormula(t.scaling.formula, rd) : 1;
+      const extra = steps * (Number.isFinite(per) ? per : 0);
+      cost = t.scaling.formula ? cost + extra : cost < 0 ? cost - extra : cost + extra;
+    }
+    return Math.trunc(cost);
+  };
+  const pending = new Map();   // _id -> mise à jour d'un autre objet de l'acteur
+  const updateFor = it => it === item ? out.itemUpdate : (pending.get(it._id) ?? pending.set(it._id, { _id: it._id }).get(it._id));
+  const findItem = ref => {
+    const it = (actor.items || []).find(i => i._id === ref || String(ref).endsWith(`.Item.${i._id}`)
+      || (i.system?.identifier && i.system.identifier === ref));
+    return it && it._id === item._id ? item : it;   // `actor` est une copie avec effets : garder l'objet utilisé
+  };
+  const fmt = st => `${st.value}/${st.max}`;
+  let selfUses = false;
+
+  const applyUses = (owner, uses, path, label, cost, upd) => {
+    const st = usesState(uses, rd);
+    if (!st) return false;
+    const spent = upd[path] ?? st.spent;
+    const left = st.max - spent;
+    if (cost > 0 && left < cost) throw new Error(cost === 1 || left <= 0
+      ? message(`${label} has no uses remaining.`, `${label} n'a plus d'utilisation disponible.`)
+      : message(`${label}: ${cost} uses required, ${left} remaining.`, `${label} : ${cost} utilisations requises, ${left} restante(s).`));
+    // une valeur négative restaure : jamais au-delà du maximum (dépensé ≥ 0)
+    const next = Math.min(Math.max(spent, st.max), Math.max(0, spent + cost));
+    upd[path] = next;
+    // l'objet utilisé lui-même : format historique « Utilisations : x/y »
+    const own = owner === item && path === "system.uses.spent";
+    const en = `Uses: ${st.max - next}/${st.max}${cost < 0 ? ` (${spent - next} regained)` : ""}`;
+    const fr = `Utilisations : ${st.max - next}/${st.max}${cost < 0 ? ` (${spent - next} récupérée(s))` : ""}`;
+    out.lignes.push(own ? message(en, fr) : message(`${label} — ${en}`, `${label} — ${fr}`));
+    return { st, next };
+  };
+  const slotValue = key => out.actorUpdate[`system.spells.${key}.value`] ?? num(actor.system?.spells?.[key]?.value);
+
+  for (const t of targets) {
+    const cost = costOf(t);
+    if (t.type === "itemUses") {
+      const it = t.target ? findItem(t.target) : item;
+      if (!it) { out.lignes.push(message(`Consumption target not found: ${t.target}`, `Cible de consommation introuvable : ${t.target}`)); continue; }
+      const upd = updateFor(it);
+      const r = applyUses(it, it.system?.uses, "system.uses.spent", it.name, cost, upd);
+      if (r) {
+        if (it === item) selfUses = true;
+        if (cost > 0 && r.st.max - r.next <= 0 && it.system?.uses?.autoDestroy && it.type === "consumable") {
+          if (num(it.system.quantity) > 1) { upd["system.quantity"] = num(it.system.quantity) - 1; upd["system.uses.spent"] = 0; }
+          else if (it === item) out.deleteItem = true;
+          else (out.deleteItems ??= []).push(it._id);
+        }
+      } else if (it.type === "consumable" && cost) {
+        // consommable sans utilisations : la quantité sert de compteur
+        const q = num(upd["system.quantity"] ?? it.system?.quantity);
+        if (cost > 0 && q < cost) throw new Error(message(`${it.name}: not enough quantity (${q}).`, `${it.name} : quantité insuffisante (${q}).`));
+        const nq = Math.max(0, q - cost);
+        if (nq <= 0 && it === item) out.deleteItem = true; else upd["system.quantity"] = nq;
+        if (it === item) selfUses = true;
+        out.lignes.push(message(`${it.name} — quantity remaining: ${nq}`, `${it.name} — quantité restante : ${nq}`));
+      }
+    } else if (t.type === "activityUses") {
+      applyUses(item, act.uses, `system.activities.${act._id}.uses.spent`, `${item.name} (${act.name || act.type})`, cost, out.itemUpdate);
+    } else if (t.type === "spellSlots") {
+      if (!cost) continue;
+      const pact = String(t.target) === "pact";
+      let level = pact ? null : Math.max(1, num(t.target) || 1);
+      if (!pact) {
+        if (scalingAllowed && t.scaling?.mode === "level") level = Math.min(9, level + steps);
+        else if (num(slotLevel) > level && item.type !== "spell") level = Math.min(9, num(slotLevel));
+      }
+      const key = pact ? "pact" : `spell${level}`;
+      const have = slotValue(key);
+      if (cost > 0 && have < cost) throw new Error(message(
+        `No ${pact ? "pact" : `level ${level}`} spell slot available (${key}: ${have}). Specify another slot_level or consume=false.`,
+        `Plus d'emplacement ${pact ? "de pacte" : `de niveau ${level}`} disponible (${key} : ${have}). Précise un autre slot_level ou consume=false.`));
+      const max = slotMax(actor)[key] ?? have;
+      const next = cost > 0 ? have - cost : Math.min(Math.max(max, have), have - cost);
+      out.actorUpdate[`system.spells.${key}.value`] = next;
+      out.lignes.push(message(`${pact ? "Pact slot" : `Level ${level} slot`} ${cost > 0 ? "used" : "regained"} (${next} remaining)`,
+        `Emplacement ${pact ? "de pacte" : `niv. ${level}`} ${cost > 0 ? "utilisé" : "récupéré"} (${next} restant(s))`));
+    } else if (t.type === "material") {
+      const it = t.target ? findItem(t.target) : null;
+      if (!it) { out.lignes.push(message(`Material not found: ${t.target}`, `Composante introuvable : ${t.target}`)); continue; }
+      const upd = updateFor(it);
+      const q = num(upd["system.quantity"] ?? it.system?.quantity);
+      if (cost > 0 && q < cost) throw new Error(message(`${it.name}: not enough quantity (${q}).`, `${it.name} : quantité insuffisante (${q}).`));
+      upd["system.quantity"] = Math.max(0, q - cost);
+      out.lignes.push(message(`${it.name} — quantity remaining: ${upd["system.quantity"]}`, `${it.name} — quantité restante : ${upd["system.quantity"]}`));
+    } else if (t.type === "attribute" && t.target) {
+      const path = `system.${String(t.target).replace(/^system\./, "")}`;
+      if (!/^system\.[\w.-]+$/.test(path)) continue;
+      const cur = num(out.actorUpdate[path] ?? getP(actor, path));
+      if (cost > 0 && cur < cost) throw new Error(message(`Not enough ${t.target} (${cur}).`, `${t.target} insuffisant (${cur}).`));
+      out.actorUpdate[path] = cur - cost;
+      out.lignes.push(`${t.target} : ${cur} → ${cur - cost}`);
+    } else if (t.type) out.lignes.push(message(`Consumption "${t.type}" not handled: adjust it manually.`, `Consommation « ${t.type} » non gérée : à ajuster à la main.`));
+  }
+  if (pending.size) out.extraItemUpdates = [...pending.values()].filter(u => Object.keys(u).length > 1);
+
+  // objet consommable sans cible de consommation sur lui-même : une utilisation, sinon une unité
+  if (!selfUses && item.type === "consumable" && !targets.some(t => t.type === "itemUses" && !t.target)) {
+    const st = usesState(item.system?.uses, rd);
+    if (st && st.max > 0) {
+      const r = applyUses(item, item.system.uses, "system.uses.spent", item.name, 1, out.itemUpdate);
+      if (r && r.st.max - r.next <= 0 && item.system.uses.autoDestroy) {
+        if (num(item.system.quantity) > 1) { out.itemUpdate["system.quantity"] = num(item.system.quantity) - 1; out.itemUpdate["system.uses.spent"] = 0; }
+        else out.deleteItem = true;
+      }
+    } else if (num(item.system.quantity) > 0) {
+      const q = num(item.system.quantity) - 1;
+      if (q <= 0) out.deleteItem = true; else out.itemUpdate["system.quantity"] = q;
+      out.lignes.push(message(`Quantity remaining: ${q}`, `Quantité restante : ${q}`));
+    }
+  }
+}
+
 /** Prépare l'utilisation : jets + mises à jour de consommation. Ne touche pas Foundry. */
 export function useItem(rawActor, item, { activityId, slotLevel, advantage, disadvantage, consume = true, versatile }) {
   const actor = withEffects(rawActor);
@@ -417,25 +607,11 @@ export function useItem(rawActor, item, { activityId, slotLevel, advantage, disa
       out.actorUpdate[`system.spells.${key}.value`] = num(slot.value) - 1;
       out.lignes.push(message(`${method === "pact" ? "Pact slot" : "Level " + castLevel + " slot"} used (${num(slot.value) - 1} remaining)`, `Emplacement ${method === "pact" ? "de pacte" : "niv. " + castLevel} utilisé (${num(slot.value) - 1} restant(s))`));
     }
-    const uses = item.system?.uses;
-    if (uses?.max && act?.consumption?.targets?.some(t => t.type === "itemUses") || (uses?.max && item.type === "consumable")) {
-      const left = num(uses.max) - num(uses.spent);
-      if (left <= 0) throw new Error(message(`${item.name} has no uses remaining.`, `${item.name} n'a plus d'utilisation disponible.`));
-      out.itemUpdate["system.uses.spent"] = num(uses.spent) + 1;
-      out.lignes.push(message(`Uses: ${left - 1}/${uses.max}`, `Utilisations : ${left - 1}/${uses.max}`));
-      if (left - 1 <= 0 && uses.autoDestroy && item.type === "consumable") {
-        if (num(item.system.quantity) > 1) { out.itemUpdate["system.quantity"] = num(item.system.quantity) - 1; out.itemUpdate["system.uses.spent"] = 0; }
-        else out.deleteItem = true;
-      }
-    } else if (item.type === "consumable" && num(item.system.quantity) > 0) {
-      const q = num(item.system.quantity) - 1;
-      if (q <= 0) out.deleteItem = true; else out.itemUpdate["system.quantity"] = q;
-      out.lignes.push(message(`Quantity remaining: ${q}`, `Quantité restante : ${q}`));
-    }
+    consumeTargets(out, { actor, item, act, d, slotLevel, spellLevel, castLevel });
   }
 
   if (!act) { out.lignes.push(message("(No activity: nothing to execute)", "(Aucune activité : rien à lancer)")); return out; }
-  out.activity = { _id: act._id, type: act.type, effects: (act.effects || []).map(e => e._id).filter(Boolean) };
+  out.activity = { _id: act._id, type: act.type, effects: (act.effects || []).map(e => e._id).filter(Boolean), self: isSelfActivity(act, item) };
   const ctx = { actor, d, item, spellLevel, castLevel };
 
   // --- attaque ---

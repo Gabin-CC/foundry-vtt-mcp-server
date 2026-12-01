@@ -20,7 +20,7 @@ import { planActorBuild, equipStartingItems } from "./actor-build.mjs";
 import { planClassSpells, planSelectedClassSpells, applyClassSpells, spellKey } from "./spells.mjs";
 import { ensureCastSpells } from "./cast.mjs";
 import { GM_TOOLS, GM_ROLE, handleGm } from "./gm.mjs";
-import { sanitizeItemData, itemWarnings } from "./repair.mjs";
+import { sanitizeItemData, itemWarnings, planKeepIds } from "./repair.mjs";
 import { applyPatches } from "./patches.mjs";
 import { resolveImportEntry } from "./edition.mjs";
 import { englishToolMetadata } from "./tool-english.mjs";
@@ -39,7 +39,8 @@ import { planMulticlassSpells } from "./actor-multiclass-spells.mjs";
 import { planActorEdits } from "./actor-edit.mjs";
 import { validateActor2024 } from "./actor-validate.mjs";
 import { planActorMigration2024 } from "./actor-migration-2024.mjs";
-import { rollFormula, derive, checkBonus, sheet, slotMax, useItem, translations, translateDoc, trFor, refreshUnits, localizeItem, actorTranslationContext, actorMetricUpdates, UNITS, ABIL, SKILLS } from "./dnd5e.mjs";
+import { actorRollData, spentAfterRest } from "./uses.mjs";
+import { rollFormula, derive, checkBonus, sheet, slotMax, useItem, withEffects, translations, translateDoc, trFor, refreshUnits, localizeItem, actorTranslationContext, actorMetricUpdates, UNITS, ABIL, SKILLS } from "./dnd5e.mjs";
 import { setSafePath } from "./security.mjs";
 import { restrictedSession, isStub, limitedError } from "./access.mjs";
 import { decodeUploadBase64, downloadPublicFile, validateUploadContent, validateUploadDestination } from "./upload.mjs";
@@ -146,7 +147,7 @@ export const TOOL_DEFINITIONS = [
       action: { type: "string", enum: ["list", "show", "restore"], default: "list" }, id: { type: "string", description: "Identifiant de l'instantané (show/restore)" },
       dry_run: { type: "boolean", description: "restore : aperçu sans rien modifier" }, tool: { type: "string", description: "list : filtrer par outil d'origine" },
       limit: { type: "number", default: 30 } } } },
-  { name: "actor_sheet", description: "Fiche calculée d'un personnage/PNJ (niveau, maîtrise, caracs+mods, CA estimée, PV, compétences, DD/attaque de sort, emplacements, sorts, objets avec leurs _id).",
+  { name: "actor_sheet", description: "Fiche calculée d'un personnage/PNJ (niveau, maîtrise, caracs+mods, CA estimée, PV, vitesse, compétences, maîtrises d'armes, DD/attaque de sort, emplacements, sorts, objets et aptitudes avec leurs utilisations restantes/max et leurs _id).",
     inputSchema: { type: "object", required: ["actor"], properties: { actor: { type: "string", description: "Nom ou _id de l'acteur" } } } },
   { name: "roll", description: "Lance des dés et poste le résultat dans le chat Foundry. Formules : 1d20+5, 2d20kh1+3 (avantage), 2d20kl1 (désavantage), 8d6, 4d6kh3...",
     inputSchema: { type: "object", required: ["formula"], properties: {
@@ -163,7 +164,7 @@ export const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", required: ["actor", "item"], properties: {
       actor: { type: "string" }, item: { type: "string", description: "Nom ou _id de l'objet/sort sur l'acteur" },
       activity: { type: "string", description: "Nom ou _id de l'activité si l'objet en a plusieurs" },
-      slot_level: { type: "number", description: "Niveau d'emplacement (sort lancé à plus haut niveau)" },
+      slot_level: { type: "number", description: "Niveau d'emplacement (sort lancé à plus haut niveau, ou activité qui dépense un emplacement de sort)" },
       advantage: { type: "boolean" }, disadvantage: { type: "boolean" }, versatile: { type: "boolean", description: "Arme polyvalente à deux mains" },
       consume: { type: "boolean", default: true, description: "Consommer emplacement/utilisation/quantité" },
       target: { type: "string", description: "Cible (texte libre affiché dans le chat)" },
@@ -540,7 +541,11 @@ async function runTool(session, params, { rulesAudience } = {}) {
             for (const p of obj.pages || []) eachItem(p, fn);
           };
           for (const d of a.data) eachItem(d, x => changed.push(...sanitizeItemData(x)));
-          const r = await fs.doc("create", a.type, { data: a.data, modifiedTime: Date.now(), render: true, renderSheet: false, ...parentOpt(a.parent, a.pack) });
+          // _id fournis des documents principaux : conservés s'ils sont valides et libres (monde comme compendium)
+          const askedIds = a.data.map(d => d?._id).filter(id => typeof id === "string" && /^[A-Za-z0-9]{16}$/.test(id));
+          const taken = askedIds.length ? (await currentDocs(fs, { type: a.type, pack: a.pack, parent: a.parent }, askedIds)).map(d => d._id) : [];
+          const ids = planKeepIds(a.data, taken);
+          const r = await fs.doc("create", a.type, { data: a.data, ...(ids.keepId ? { keepId: true } : {}), modifiedTime: Date.now(), render: true, renderSheet: false, ...parentOpt(a.parent, a.pack) });
           // objets créés sans activité ni effet (typiquement écrits à la main) : proposer une source de compendium
           const warns = [];
           if (a.type === "Item" || a.type === "Actor") {
@@ -566,6 +571,7 @@ async function runTool(session, params, { rulesAudience } = {}) {
           }
           return out({ crees: r.map(d => ({ _id: d._id, name: d.name })),
             ...(changed.length ? { identifiants_corriges: [...new Set(changed)] } : {}),
+            ...(ids.dropped.length ? { _id_ignores: ids.dropped } : {}),
             ...(warns.length ? { a_verifier: warns } : {}) });
         }
         case "update_documents": {
@@ -823,11 +829,16 @@ async function runTool(session, params, { rulesAudience } = {}) {
           const tgts = [];
           for (const ref of (typeof a.targets === "string" ? [a.targets] : a.targets || [])) tgts.push(await resolveTarget(session, ref));   // erreurs avant toute consommation
           const res = useItem(actor, item, { activityId: a.activity, slotLevel: a.slot_level, advantage: a.advantage, disadvantage: a.disadvantage, consume: a.consume !== false, versatile: a.versatile });
+          // activité sur soi (portée/cible « soi ») avec effets : proposée à l'acteur lui-même, sans exiger targets
+          const selfTarget = !tgts.length && res.activity?.self && res.activity.effects.length;
+          if (selfTarget) tgts.push(await resolveTarget(session, `Actor.${actor._id}`));
           const prop = tgts.length ? await propose(session, { attacker: actor, item, res, targets: tgts, mode: a.mode }) : null;
           if (prop) { res.rolls.push(...prop.saveRolls); for (const r of prop.rows) res.lignes.push(`${r.cible} : ${[r.attaque, r.sauvegarde].filter(Boolean).join(" ; ") || "ciblé"}`); }
           if (Object.keys(res.actorUpdate).length) await fs.doc("update", "Actor", { updates: [{ _id: actor._id, ...res.actorUpdate }], diff: true, modifiedTime: Date.now() });
           if (res.deleteItem) await fs.doc("delete", "Item", { parentUuid: `Actor.${actor._id}`, ids: [item._id], modifiedTime: Date.now() });
           else if (Object.keys(res.itemUpdate).length) await fs.doc("update", "Item", { parentUuid: `Actor.${actor._id}`, updates: [{ _id: item._id, ...res.itemUpdate }], diff: true, modifiedTime: Date.now() });
+          if (res.extraItemUpdates?.length) await fs.doc("update", "Item", { parentUuid: `Actor.${actor._id}`, updates: res.extraItemUpdates, diff: true, modifiedTime: Date.now() });
+          if (res.deleteItems?.length) await fs.doc("delete", "Item", { parentUuid: `Actor.${actor._id}`, ids: res.deleteItems, modifiedTime: Date.now() });
           const desc = item.system?.description?.value || "";
           const card = `<div class="dnd5e2 chat-card"><h3><img src="${esc(item.img)}" width="32" height="32" style="vertical-align:middle;border:none"> ${esc(item.name)}${a.slot_level ? message(` (lvl. ${a.slot_level})`, ` (niv. ${a.slot_level})`) : ""}</h3>`
             + (a.target || tgts.length ? `<p><b>${message("Target:", "Cible :")}</b> ${esc([a.target, ...tgts.map(t => t.label)].filter(Boolean).join(", "))}</p>` : "")
@@ -835,7 +846,10 @@ async function runTool(session, params, { rulesAudience } = {}) {
             + (desc ? `<details><summary>${message("Description", "Description")}</summary>${desc}</details>` : "") + `</div>`;
           await postChat(fs, { actor, flavor: item.name, content: card, rolls: res.rolls, mode: a.mode });
           return out({ objet: item.name, resultats: res.lignes, ...(prop ? { proposition: prop.id, cibles: prop.rows,
-            validation: message(`Nothing has been applied to targets yet: apply_damage {proposal: "${prop.id}"} (use targets for a subset, overrides to adjust).`,
+            validation: selfTarget
+              ? message(`Self effect not applied yet: apply_damage {proposal: "${prop.id}"} applies it to ${actor.name}.`,
+                `Effet sur soi pas encore appliqué : apply_damage {proposal: "${prop.id}"} l'applique à ${actor.name}.`)
+              : message(`Nothing has been applied to targets yet: apply_damage {proposal: "${prop.id}"} (use targets for a subset, overrides to adjust).`,
               `Rien n'est encore appliqué aux cibles : apply_damage {proposal: "${prop.id}"} (option targets pour un sous-ensemble, overrides pour corriger).`) } : {}) });
         }
         case "rest": {
@@ -852,12 +866,17 @@ async function runTool(session, params, { rulesAudience } = {}) {
           }
           await fs.doc("update", "Actor", { updates: [{ _id: actor._id, ...upd }], diff: true, modifiedTime: Date.now() });
           const per = a.type === "long" ? ["lr", "sr", "day"] : ["sr"];
+          const rd = actorRollData(withEffects(actor));
           const iu = [];
           for (const i of actor.items || []) {
             const u = {};
-            if (i.system?.uses?.max && (i.system.uses.recovery || []).some(r => per.includes(r.period))) u["system.uses.spent"] = 0;
+            const spent = spentAfterRest(i.system?.uses, rd, per);
+            if (spent !== null) u["system.uses.spent"] = spent;
             if (i.type === "class" && a.type === "long") { const spent = Math.max(0, num0(i.system.hd?.spent) - Math.max(1, Math.floor(num0(i.system.levels) / 2))); u["system.hd.spent"] = spent; }
-            for (const [aid, act] of Object.entries(i.system?.activities || {})) if (act.uses?.max && (act.uses.recovery || []).some(r => per.includes(r.period))) u[`system.activities.${aid}.uses.spent`] = 0;
+            for (const [aid, act] of Object.entries(i.system?.activities || {})) {
+              const aSpent = spentAfterRest(act.uses, rd, per);
+              if (aSpent !== null) u[`system.activities.${aid}.uses.spent`] = aSpent;
+            }
             if (Object.keys(u).length) iu.push({ _id: i._id, ...u });
           }
           if (iu.length) { await fs.doc("update", "Item", { parentUuid: `Actor.${actor._id}`, updates: iu, diff: true, modifiedTime: Date.now() }); lines.push(message(`${iu.length} item(s)/feature(s) recharged`, `${iu.length} objet(s)/aptitude(s) rechargé(s)`)); }
