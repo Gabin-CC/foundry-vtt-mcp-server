@@ -159,3 +159,20 @@ test("rulesGlossary caches per pack list and never throws", async () => {
 });
 
 after(async () => { await rm(dir, { recursive: true, force: true }); });
+
+test("more than thirty private books preserve edition filtering and explicit overrides", async () => {
+  const { validateIndex, listRuleSources, searchRules, readRulePage } = await import("../src/rules/rules.mjs");
+  const private_sources = Array.from({ length: 42 }, (_, i) => ({
+    name: `Fixture ${i}.pdf`, sha256: "a".repeat(64), edition: i % 2 ? "2014" : "2024"
+  }));
+  const corpus = validateIndex({ version: "5.2.1", pdf_sha256: SOURCE_SHA256, private_sources,
+    pages: [{ source: "srd", page: 1, language: "en", text: "Public fixture" },
+      ...private_sources.map(({ name }) => ({ source: name, page: 1, language: "en", text: "Fictional shimmering lantern" }))] });
+  assert.equal(listRuleSources(corpus).length, 43);
+  const hits = searchRules(corpus, "shimmering lantern", { edition: "2024" }).results;
+  assert.ok(hits.length > 0);
+  assert.ok(hits.every(hit => hit.edition === "2024"));
+  assert.equal(readRulePage(corpus, 1, "Fixture 41.pdf").edition, "2014");
+  assert.equal(readRulePage(corpus, 1, "Fixture 41.pdf", { editions: { "Fixture 41.pdf": "2024" } }).edition, "2024");
+  assert.throws(() => validateIndex({ ...corpus, private_sources: [...private_sources, private_sources[0]] }));
+});
