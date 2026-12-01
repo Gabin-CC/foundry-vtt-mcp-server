@@ -11,6 +11,9 @@ const requestedChatCacheAge = Number(process.env.CHAT_CACHE_MAX_AGE_MS);
 const CHAT_CACHE_MAX_AGE_MS = Number.isFinite(requestedChatCacheAge) && requestedChatCacheAge >= 1000
   ? Math.min(requestedChatCacheAge, 120000) : 15000;
 
+const requestedWorldCache = Number(process.env.WORLD_CACHE_MS);
+const WORLD_CACHE_MS = Number.isFinite(requestedWorldCache) && requestedWorldCache >= 0 ? requestedWorldCache : 60000;
+
 function cookieFrom(res) {
   const sc = res.headers.getSetCookie?.() || [];
   const m = sc.map(c => c.match(/^session=([^;]+)/)).find(Boolean);
@@ -138,7 +141,31 @@ export class FoundrySession {
     }
     return r?.result ?? r?.results;
   }
-  async worldData() { return emit(this.socket, "world"); }
+  /**
+   * Données du monde (liste des compendiums…). Foundry ≥ 14.371 limite la fréquence de la requête « world » :
+   * un appel trop rapproché reçoit `{ retryAfter: <ms> }` au lieu des données, ce qui faisait croire qu'aucun
+   * compendium n'était installé. Réponse gardée en cache (WORLD_CACHE_MS) et requête rejouée après le délai demandé.
+   */
+  async worldData({ fresh = false } = {}) {
+    const now = Date.now();
+    if (!fresh && this._world && now - this._worldAt < WORLD_CACHE_MS) return this._world;
+    this._worldP ??= (async () => {
+      try {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const w = await emit(this.socket, "world");
+          const wait = Number(w?.retryAfter);
+          if (w && typeof w === "object" && !(Number.isFinite(wait) && wait > 0 && !w.packs)) {
+            this._world = w; this._worldAt = Date.now();
+            return w;
+          }
+          if (this._world) return this._world;   // limité : dernière réponse valide plutôt qu'un monde vide
+          await new Promise(r => setTimeout(r, Math.min(Math.max(wait || 1000, 250), 15000)));
+        }
+        throw new Error(message("Foundry world data unavailable (rate limited)", "Données du monde Foundry indisponibles (limitation de fréquence)"));
+      } finally { this._worldP = null; }
+    })();
+    return this._worldP;
+  }
   async files(data, options = {}) {
     const r = await emit(this.socket, "manageFiles", data, options);
     if (r?.error) throw new Error(r.error);
