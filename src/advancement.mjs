@@ -706,13 +706,18 @@ export async function apply(fs, actor, rootItemId, steps, { hpMode = "avg", isFi
   // advancementRoot (comme dnd5e : createItemData) : objet racine (classe, espèce, historique) de la chaîne
   // d'avancements ; la fiche s'en sert pour ranger l'aptitude (ex. « Ordre divin : Thaumaturge » sous Clerc).
   const rootOf = new Map((actor.items || []).map(i => [i._id, i.flags?.dnd5e?.advancementRoot]));
+  const known = new Map((actor.items || []).map(i => [i._id, i])); // owned + created during this run
   async function createItems(docs, originId, advId, spellCfg, abilityPick, originItem) {
     const origin = `${originId}.${fixId(advId)}`, root = rootOf.get(originId) ?? origin;
     // Spells granted directly by a class or subclass advancement belong to that
     // class (dnd5e derives the spellcasting ability and limits from sourceClass).
     // Feat/species/background grants keep no class: their advancementOrigin is
     // the attribution, never an invented class.
-    const owningClass = grantingClassIdentifier(originItem);
+    // A class feature (feat of type "class", e.g. a smite or steed feature)
+    // granting a spell belongs to the class at the root of its advancement chain.
+    const rootItem = known.get(String(rootOf.get(originId) || "").split(".")[0]);
+    const owningClass = grantingClassIdentifier(originItem) ??
+      (originItem?.type === "feat" && originItem.system?.type?.value === "class" ? grantingClassIdentifier(rootItem) : null);
     const data = docs.map(({ uuid, doc }) => {
       const d = structuredClone(doc);
       delete d._id; delete d.folder; delete d.sort; delete d.ownership; delete d.__pack;
@@ -749,7 +754,7 @@ export async function apply(fs, actor, rootItemId, steps, { hpMode = "avg", isFi
       }
       case "grant": {
         const res = await createItems(s.docs, originOf(s), s.adv._id, s.spell, s.spellAbility, s.item);
-        for (const r of res) { created.set(r.uuid, r.id); const src = s.docs.find(d => d.uuid === r.uuid).doc; src._id = r.id; }
+        for (const r of res) { created.set(r.uuid, r.id); const src = s.docs.find(d => d.uuid === r.uuid).doc; src._id = r.id; known.set(r.id, src); }
         const added = Object.fromEntries(res.map(r => [r.id, r.uuid]));
         if (s.item._id) setAdv(s.item._id, s.adv._id, s.choiceStore ? { [`value.added.${s.level}`]: added } : { "value.added": added });
         log.push(message(`${s.item.name} lvl. ${s.level} — ${s.adv.title || s.adv.type}: ${res.map(r => r.name).join(", ")}`, `${s.item.name} niv. ${s.level} — ${s.adv.title || s.adv.type} : ${res.map(r => r.name).join(", ")}`));
@@ -800,7 +805,7 @@ export async function apply(fs, actor, rootItemId, steps, { hpMode = "avg", isFi
       }
       case "subclass": {
         const res = await createItems([{ uuid: s.uuid, doc: s.doc }], originOf(s), s.adv._id);
-        created.set(s.uuid, res[0].id); s.doc._id = res[0].id;
+        created.set(s.uuid, res[0].id); s.doc._id = res[0].id; known.set(res[0].id, s.doc);
         if (s.item._id) setAdv(s.item._id, s.adv._id, { "value.document": res[0].id, "value.uuid": s.uuid });
         log.push(message(`${s.item.name} lvl. ${s.level} — Subclass: ${res[0].name}`, `${s.item.name} niv. ${s.level} — Sous-classe : ${res[0].name}`));
         break;
