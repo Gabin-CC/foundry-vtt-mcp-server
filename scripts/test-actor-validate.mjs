@@ -1565,3 +1565,36 @@ test("duplicate Fighting Style feature copies cannot borrow another item's saved
   assert.ok(!report.diagnostics.some(d => d.code === "feat_historical_prerequisite" && d.subject === f.style._id));
   assert.deepEqual(f.writes, []);
 });
+
+test("a feat grant recorded by advancementOrigin attributes a class-less spell; an unrecorded one does not", async () => {
+  const f = fixture();
+  const featItem = { _id: id("ownedInitiate"), name: "Fixture Initiate", type: "feat", flags: {},
+    _stats: { compendiumSource: featUuid("initiate") }, system: { source: { rules: "2024" }, advancement: [
+      { _id: id("cantripChoice"), type: "ItemChoice", configuration: { type: "spell" },
+        value: { added: { 0: { [id("grantedhand")]: spellUuid("magehand") } } } }] } };
+  const recorded = { ...makeSpell("magehand", 0, ""), _id: id("grantedhand"),
+    flags: { dnd5e: { advancementOrigin: `${featItem._id}.${id("cantripChoice")}` } } };
+  const forged = { ...makeSpell("detect", 0, ""), _id: id("forgedspell"),
+    flags: { dnd5e: { advancementOrigin: `${featItem._id}.${id("cantripChoice")}` } } };
+  f.actor.items.push(featItem, recorded, forged);
+  const report = await audit(f.fs);
+  assert.ok(!report.diagnostics.some(d => d.code === "unattributed_spell_origin" && d.subject === recorded._id),
+    "The owned feat's saved advancement proves where this spell came from");
+  assert.ok(report.diagnostics.some(d => d.code === "unattributed_spell_origin" && d.subject === forged._id),
+    "An origin flag the granting advancement does not record proves nothing");
+  assert.deepEqual(f.writes, []);
+});
+
+test("a subclass-granted spell without sourceClass stays unattributed even with an advancementOrigin", async () => {
+  const f = fixture();
+  const sub = { _id: id("ownedSub"), name: "Fixture Domain", type: "subclass", flags: {},
+    system: { identifier: "fixture-domain", classIdentifier: "sorcerer", source: { rules: "2024" }, advancement: [
+      { _id: id("domainGrant"), type: "ItemGrant", value: { added: { [id("domainspell")]: spellUuid("burning") } } }] } };
+  const granted = { ...makeSpell("burning", 2, ""), _id: id("domainspell"),
+    flags: { dnd5e: { advancementOrigin: `${sub._id}.${id("domainGrant")}` } } };
+  f.actor.items.push(sub, granted);
+  const report = await audit(f.fs);
+  assert.ok(report.diagnostics.some(d => d.code === "unattributed_spell_origin" && d.subject === granted._id),
+    "Class/subclass grants must carry their class: dnd5e derives the casting ability from sourceClass");
+  assert.deepEqual(f.writes, []);
+});

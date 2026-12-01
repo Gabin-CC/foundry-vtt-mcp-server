@@ -453,6 +453,8 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
         subSteps.push(...sub.steps); out.pending.push(...sub.pending); out.warnings.push(...sub.warnings);
       }
     }
+    const abilityNote = spellAbilityDefaultWarning(item, adv, `${key(adv, l)}:ability`, c.spell, choices, docs);
+    if (abilityNote) out.warnings.push(abilityNote);
     out.steps.push({ kind: "grant", item, adv, level: l, docs, spell: c.spell, choiceStore: true, spellAbility: choices[`${key(adv, l)}:ability`] }, ...subSteps);
     return out;
   }
@@ -621,6 +623,8 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
             subSteps.push(...sub.steps); pending.push(...sub.pending); warnings.push(...sub.warnings);
           }
         }
+        const abilityNote = spellAbilityDefaultWarning(item, adv, `${key(adv, l)}:ability`, c.spell, choices, docs);
+        if (abilityNote) warnings.push(abilityNote);
         steps.push({ kind: "grant", item, adv, level: l, docs, spell: c.spell, choiceStore: true, spellAbility: choices[`${key(adv, l)}:ability`] }, ...subSteps);
         break;
       }
@@ -654,9 +658,37 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
   }
   return { steps, pending, warnings };
 }
+/** A spell grant offering several casting abilities is a player choice: say when the first one is used by default. */
+function spellAbilityDefaultWarning(item, adv, k, spellCfg, choices, docs) {
+  const options = (Array.isArray(spellCfg?.ability) ? spellCfg.ability : []).filter(Boolean);
+  if (options.length < 2 || choices[k] || !docs.some(d => d.doc?.type === "spell")) return null;
+  return message(`${item.name} — ${adv.title || adv.type}: spellcasting ability defaults to ${options[0]}; pass "${k}" (${options.join("/")}) to choose.`,
+    `${item.name} — ${adv.title || adv.type} : caractéristique d'incantation par défaut ${options[0]} ; fournir "${k}" (${options.join("/")}) pour choisir.`);
+}
 const strip = h => String(h || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
 
 // ---------- application ----------
+/** Class identifier owning spells granted directly by this class or subclass item, else null. */
+export function grantingClassIdentifier(item) {
+  const id = item?.type === "class" ? item.system?.identifier : item?.type === "subclass" ? item.system?.classIdentifier : null;
+  return String(id || "").trim().toLowerCase() || null;
+}
+
+// dnd5e 5.x replaced system.preparation.mode with system.method/prepared. Raw
+// compendium sources read over the socket can still carry the legacy shape;
+// Foundry's own advancement creates spells from migrated documents, so do the
+// same here instead of leaving an empty casting method on the actor.
+const LEGACY_SPELL_MODES = { prepared: "spell", always: "spell", pact: "pact", atwill: "atwill", innate: "innate", ritual: "ritual" };
+export function normalizeLegacySpellPreparation(d) {
+  const sys = d.system ??= {};
+  const legacy = sys.preparation;
+  if (!String(sys.method || "").trim()) sys.method = LEGACY_SPELL_MODES[legacy?.mode] || "spell";
+  if (legacy && typeof legacy === "object" && sys.prepared == null)
+    sys.prepared = legacy.mode === "always" ? 2 : legacy.prepared ? 1 : 0;
+  if (legacy !== undefined) delete sys.preparation;
+  return d;
+}
+
 export async function apply(fs, actor, rootItemId, steps, { hpMode = "avg", isFirstClass }) {
   const A = `Actor.${actor._id}`;
   const actorUpd = {};
@@ -674,8 +706,13 @@ export async function apply(fs, actor, rootItemId, steps, { hpMode = "avg", isFi
   // advancementRoot (comme dnd5e : createItemData) : objet racine (classe, espèce, historique) de la chaîne
   // d'avancements ; la fiche s'en sert pour ranger l'aptitude (ex. « Ordre divin : Thaumaturge » sous Clerc).
   const rootOf = new Map((actor.items || []).map(i => [i._id, i.flags?.dnd5e?.advancementRoot]));
-  async function createItems(docs, originId, advId, spellCfg, abilityPick) {
+  async function createItems(docs, originId, advId, spellCfg, abilityPick, originItem) {
     const origin = `${originId}.${fixId(advId)}`, root = rootOf.get(originId) ?? origin;
+    // Spells granted directly by a class or subclass advancement belong to that
+    // class (dnd5e derives the spellcasting ability and limits from sourceClass).
+    // Feat/species/background grants keep no class: their advancementOrigin is
+    // the attribution, never an invented class.
+    const owningClass = grantingClassIdentifier(originItem);
     const data = docs.map(({ uuid, doc }) => {
       const d = structuredClone(doc);
       delete d._id; delete d.folder; delete d.sort; delete d.ownership; delete d.__pack;
@@ -684,6 +721,8 @@ export async function apply(fs, actor, rootItemId, steps, { hpMode = "avg", isFi
       sanitizeItemData(d);
       d._stats = { ...(d._stats || {}), compendiumSource: uuid };
       d.flags = { ...(d.flags || {}), dnd5e: { ...(d.flags?.dnd5e || {}), sourceId: uuid, ...(advId === "startingEquipment" ? {} : { advancementOrigin: origin, advancementRoot: root }) } };
+      if (d.type === "spell") normalizeLegacySpellPreparation(d);
+      if (d.type === "spell" && owningClass && !String(d.system?.sourceClass || "").trim()) d.system.sourceClass = owningClass;
       if (spellCfg && d.type === "spell") {
         const ab = abilityPick || (Array.isArray(spellCfg.ability) ? spellCfg.ability.filter(Boolean)[0] : spellCfg.ability);
         if (ab) d.system.ability = ab;
@@ -709,7 +748,7 @@ export async function apply(fs, actor, rootItemId, steps, { hpMode = "avg", isFi
         break;
       }
       case "grant": {
-        const res = await createItems(s.docs, originOf(s), s.adv._id, s.spell, s.spellAbility);
+        const res = await createItems(s.docs, originOf(s), s.adv._id, s.spell, s.spellAbility, s.item);
         for (const r of res) { created.set(r.uuid, r.id); const src = s.docs.find(d => d.uuid === r.uuid).doc; src._id = r.id; }
         const added = Object.fromEntries(res.map(r => [r.id, r.uuid]));
         if (s.item._id) setAdv(s.item._id, s.adv._id, s.choiceStore ? { [`value.added.${s.level}`]: added } : { "value.added": added });

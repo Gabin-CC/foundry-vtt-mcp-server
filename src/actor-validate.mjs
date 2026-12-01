@@ -411,6 +411,11 @@ export async function validateActor2024(fs, actor) {
   for (const spell of spells.filter(s => !String(s.system?.sourceClass || "").trim())) {
     if (Number(spell.system?.prepared) === 2 &&
         (provenSpells.has(sourceUuid(spell)) || declaredAlwaysPrepared.has(sourceUuid(spell)))) continue;
+    // A non-class grant (feat, species, background…) is attributed by its
+    // recorded advancement: the granting item must be on this actor and that
+    // exact advancement must list this spell as added. The granting item's own
+    // source and choice restrictions remain audited separately.
+    if (recordedGrantOrigin(items, spell)) continue;
     const source = sourceUuid(spell);
     check("unverified", "unattributed_spell_origin",
       `${spell.name}: no class is recorded for this spell; a feat, feature or other grant may explain its origin.`,
@@ -487,4 +492,20 @@ export async function validateActor2024(fs, actor) {
       "Recorded class, subclass, species and background choices are checked only against exact official advancements; historical ability scores, custom feats and HP rolls remain unverifiable.",
       "Unknown subclass sources, unverified feature grants, spell replacements and unusual magic items require case-by-case review."],
   };
+}
+
+/** Owned item whose saved advancement value records this spell as added through flags.dnd5e.advancementOrigin. */
+export function recordedGrantOrigin(items, spell) {
+  const origin = String(spell.flags?.dnd5e?.advancementOrigin || "");
+  const [parentId, advId, ...rest] = origin.split(".");
+  if (!parentId || !advId || rest.length || parentId === spell._id) return null;
+  const parent = items.find(i => i._id === parentId);
+  if (!parent || ["class", "subclass"].includes(parent.type)) return null;
+  const list = parent.system?.advancement;
+  const adv = Array.isArray(list) ? list.find(a => a?._id === advId) : list?.[advId];
+  if (!adv || !["ItemGrant", "ItemChoice"].includes(adv.type)) return null;
+  const added = adv.value?.added;
+  const flat = adv.type === "ItemChoice" ? Object.values(added || {}).flatMap(v => v && typeof v === "object" ? Object.keys(v) : [])
+    : Object.keys(added || {});
+  return flat.includes(spell._id) ? parent : null;
 }
