@@ -272,7 +272,7 @@ export function slotMax(actor) {
   return r;
 }
 
-export function sheet(actor) {
+export function sheet(actor, { defaultUnits } = {}) {
   actor = withEffects(actor);
   const d = derive(actor), s = actor.system, items = actor.items || [];
   const hp = s.attributes?.hp || {};
@@ -295,7 +295,7 @@ export function sheet(actor) {
       ? { carac: ABIL[d.scAbility], attaque: sign(d.spellAttack), dd: d.spellDC } : null,
     emplacements: (() => { const mx = slotMax(actor); return Object.fromEntries(Object.entries(mx).filter(([k]) => k !== "pactLevel").map(([k, m]) => [k === "pact" ? `pacte (niv. ${mx.pactLevel})` : k.replace("spell", "niv. "), `${num(s.spells?.[k]?.value)}/${m}`])); })(),
     sorts_par_niveau: spells,
-    vitesse: speedSummary(actor),
+    vitesse: speedSummary(actor, defaultUnits),
     maitrises_armes: weaponProficiencies(s),
     objets: items.filter(i => !["spell", "class", "subclass", "feat", "race", "background"].includes(i.type))
       .map(i => `${i.name}${num(i.system?.quantity) > 1 ? " ×" + i.system.quantity : ""}${i.system?.equipped ? message(" [equipped]", " [équipé]") : ""}${i.system?.attuned ? message(" [attuned]", " [harmonisé]") : ""}${usesLabel(i, rd)} (${i._id})`),
@@ -319,14 +319,16 @@ function usesLabel(item, rd) {
 
 const MOVES = { walk: ["walk", "marche"], fly: ["fly", "vol"], swim: ["swim", "nage"], climb: ["climb", "escalade"], burrow: ["burrow", "creusement"] };
 /** Vitesses avec unités (mouvement de l'acteur, sinon celui de l'espèce, + bonus de déplacement). */
-export function speedSummary(actor) {
+export function speedSummary(actor, defaultUnits = "ft") {
   const mv = actor.system?.attributes?.movement || {};
   const race = (actor.items || []).find(i => i.type === "race")?.system?.movement || {};
-  const units = mv.units || race.units || "ft";
+  // dnd5e 6 : vitesses de l'espèce dans movement.speeds ; acteur : clés à plat (ou speeds)
+  const speedOf = (m, k) => num(m.speeds?.[k] ?? m[k]);
+  const units = mv.units || race.units || defaultUnits;
   const bonus = evalBonus(mv.bonus, actor);
   const out = [];
   for (const [k, [en, fr]] of Object.entries(MOVES)) {
-    const base = num(mv[k]) || num(race[k]);
+    const base = speedOf(mv, k) || speedOf(race, k);
     if (!base) continue;
     out.push(`${message(en, fr)} ${base + bonus} ${units}`);
   }

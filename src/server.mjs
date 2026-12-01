@@ -616,7 +616,12 @@ async function runTool(session, params, { rulesAudience } = {}) {
           throw new Error(message(`Unknown action: ${a.action}`, `Action inconnue : ${a.action}`));
         }
 
-        case "actor_sheet": return out(sheet(await findActor(fs, a.actor)));
+        case "actor_sheet": {
+          // unités par défaut d'un acteur sans unités de mouvement : réglage « unités métriques » de dnd5e
+          const metric = await fs.doc("get", "Setting", { query: { key: "dnd5e.metricLengthUnits" } })
+            .then(r => { const v = r?.find(x => x.key === "dnd5e.metricLengthUnits")?.value; try { return JSON.parse(v); } catch { return v; } }).catch(() => null);
+          return out(sheet(await findActor(fs, a.actor), { defaultUnits: metric === true || metric === "true" ? "m" : "ft" }));
+        }
         case "validate_actor": return out(await validateActor2024(fs, await findActor(fs, a.actor)));
         case "migration_blueprint_2024": return out(await planActorMigration2024(fs, await findActor(fs, a.actor)));
         case "advancement_blueprint": return out(advancementBlueprint(await findActor(fs, a.actor)));
