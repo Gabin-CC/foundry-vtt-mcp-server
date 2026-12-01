@@ -53,7 +53,8 @@ export async function auditRecordedAdvancements(fs, actor, sources, check) {
         if (matched.length !== 1) continue;
         const origin = ["race", "background"].includes(embedded.type);
         const proof = { itemId: matched[0][0], at, lower: origin && at === 0 ? 1 : Math.max(1, at),
-          exact: origin && at === 0 ? 1 : oneClass ? Math.max(1, at) : null };
+          exact: origin && at === 0 ? 1 : oneClass ? Math.max(1, at) : null,
+          fromClass: ["class", "subclass"].includes(embedded.type) };
         if (!featFeatureGrants.has(grant.uuid)) featFeatureGrants.set(grant.uuid, []);
         featFeatureGrants.get(grant.uuid).push(proof);
       }
@@ -69,7 +70,24 @@ export async function auditRecordedAdvancements(fs, actor, sources, check) {
     const proofs = featFeatureGrants.get(sourceUuid(root)) || [];
     if (root.type !== "feat" || proofs.length !== 1 || proofs[0].itemId !== root._id) return null;
     const parent = proofs[0];
-    return milestone === 0 || milestone === parent.at ? parent : { lower: parent.lower, exact: null };
+    if (milestone === 0 || milestone === parent.at) return parent;
+    // A class feature's own advancement levels are class levels: for a
+    // single-class character its level-keyed choice dates the acquisition.
+    if (parent.fromClass && oneClass && milestone > parent.at) return { lower: milestone, exact: milestone, at: milestone };
+    return { lower: parent.lower, exact: null };
+  };
+
+  // A "feat:<identifier>" prerequisite chosen through the same feature at an
+  // earlier or equal dated level (e.g. a pact invocation before the
+  // invocations that require it) is proven by that saved choice.
+  const recordedEarlierInRoot = (root, value, level) => {
+    const m = /^(?:feat:)?([a-z0-9-]+)$/.exec(String(value || ""));
+    if (!m) return false;
+    return list(root).some(a => a.type === "ItemChoice" && entries(a.value?.added).some(([at, picks]) =>
+      /^\d+$/.test(at) && Number(at) < level && entries(picks).some(([itemId, uuid]) => {
+        const it = byId.get(itemId);
+        return it && sourceUuid(it) === uuid && String(it.system?.identifier || "").toLowerCase() === m[1];
+      })));
   };
 
   // A species never changes during play: a "race:<identifier>" prerequisite
@@ -131,6 +149,8 @@ export async function auditRecordedAdvancements(fs, actor, sources, check) {
       (featFeatureGrants.get(src) || []).length === 1 && featFeatureGrants.get(src)[0].itemId === root._id;
     if (Object.entries(prereqs).some(([key, val]) => !["level", "repeatable"].includes(key) && val !== "" && val !== false && val != null &&
         !(key === "items" && Array.isArray(val) && fightingStyleProven && val.every(v => v === "fighting-style")) &&
+        !(key === "items" && Array.isArray(val) && val.length && acquisition?.exact != null &&
+          val.every(v => recordedEarlierInRoot(root, v, acquisition.exact))) &&
         !(key === "items" && Array.isArray(val) && val.length && val.every(v => speciesPrerequisiteMet(v))) &&
         !(Array.isArray(val) && !val.length) && !(object(val) && !Object.keys(val).length)))
       check("unverified", "feat_historical_prerequisite", `${feat.name}: historical or conditional feat prerequisites cannot be certified from current attributes.`, root._id, [uuid]);
