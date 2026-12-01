@@ -186,6 +186,33 @@ async function feat(fs, raw) {
   return adv.length ? { advancement: adv } : null;
 }
 
+// ---- espèce ----
+const DAMAGE = ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"];
+/**
+ * Plutonium species carry their traits only as 5etools prose. Rebuild what
+ * dnd5e can apply natively and unambiguously: damage resistances (« You have
+ * Resistance to X damage and Y damage ») and known cantrips with their stated
+ * spellcasting ability (« You know the @spell[X] cantrip. Charisma is your
+ * spellcasting ability for it »). Other traits (activities, uses) are not
+ * guessed from prose.
+ */
+async function species(fs, raw) {
+  const html = raw.system?.description?.value || "";
+  const t = text(html);
+  const adv = [];
+  const res = [...t.matchAll(/You have (?:@variantrule\[)?Resistance(?:\|[^\]]*\])? to ([A-Za-z ,]+?) damage(?: and ([A-Za-z]+) damage)?\./gi)];
+  const dr = [...new Set(res.flatMap(m => `${m[1]} ${m[2] || ""}`.toLowerCase().split(/[ ,]+|\band\b/).filter(w => DAMAGE.includes(w))))];
+  if (dr.length) adv.push({ _id: sid(raw._id, "resist"), type: "Trait", level: 0, title: "Resistances",
+    configuration: { mode: "default", allowReplacements: false, grants: dr.map(d => `dr:${d}`), choices: [] }, value: {} });
+  for (const m of html.matchAll(/You know the (@spell\[[^\]]+\]) cantrip\.\s*(Intelligence|Wisdom|Charisma) is your spellcasting ability for it/gi)) {
+    const [ref] = refs(m[1], "spell");
+    const uuid = ref && await findByName(fs, ref.name, SPELL_PACKS, "spell");
+    if (uuid) adv.push(grant(sid(raw._id, "cantrip", ref.name), [uuid], 0,
+      { ability: [ABIL_EN[m[2].toLowerCase()]], method: "spell", prepared: 2, uses: { max: "", per: "", requireSlot: false } }, ref.name));
+  }
+  return adv.length ? { advancement: adv } : null;
+}
+
 // ---- sous-classe ----
 async function subclass(fs, raw) {
   let h = String(raw.flags?.plutonium?.hash || "");
@@ -371,7 +398,10 @@ export async function synthesize(fs, doc, raw = doc) {
   // sous-classe Plutonium avec seulement des valeurs d'échelle (ex. dés de supériorité) : aptitudes à reconstruire
   const grants = existing.filter(a => ["ItemGrant", "ItemChoice"].includes(a.type));
   // classe Plutonium : PV, sauvegardes, compétences et valeurs d'échelle seulement -> aptitudes à reconstruire
-  const merge = ["subclass", "class"].includes(doc.type) && existing.length && !grants.length;
+  // Plutonium species may only carry a Size choice: completed, unless it
+  // already has its own trait/grant advancements.
+  const merge = existing.length && !grants.length && (["subclass", "class"].includes(doc.type) ||
+    (doc.type === "race" && !existing.some(a => a.type === "Trait")));
   if (existing.length && !merge) return doc;
   let r = null;
   try {
@@ -379,6 +409,7 @@ export async function synthesize(fs, doc, raw = doc) {
     else if (doc.type === "feat") r = await feat(fs, raw);
     else if (doc.type === "subclass") r = await subclass(fs, raw);
     else if (doc.type === "class") r = await klass(fs, raw, existing);
+    else if (doc.type === "race") r = await species(fs, raw);
   } catch { r = null; }
   if (!r) return doc;
   doc.system.advancement = Object.fromEntries([...(merge ? existing : []), ...r.advancement].map(a => [a._id, a]));
