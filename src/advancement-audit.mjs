@@ -2,6 +2,8 @@
 import { fetchUuid, spellLists } from "./advancement.mjs";
 import { verifiedSource2024 } from "./book-sources.mjs";
 
+const ORIGINAL = /^Actor\.[A-Za-z0-9]{16}\.Item\.[A-Za-z0-9]{16}$/;
+
 const UUID = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/;
 const PACK = /^Compendium\.([^.]+\.[^.]+)\.Item\./;
 const ABILITIES = new Set(["str", "dex", "con", "int", "wis", "cha"]);
@@ -260,6 +262,17 @@ export async function auditRecordedAdvancements(fs, actor, sources, check) {
       else if (pairs.length < Number(rule.count))
         check("unverified", "incomplete_recorded_feat_choices", `${root.name}: not every feat choice at level ${at} is saved.`, root._id, [src]);
       for (const [recordedId, uuid] of pairs) {
+        // A class option (e.g. a maneuver) imported from its 2024 book only onto a world actor: the
+        // official pool names that original import; accept it when it is the 2024 option it claims to be.
+        if (ORIGINAL.test(uuid) && pool.includes(uuid)) {
+          let d = null;
+          try { d = await fetchUuid(fs, uuid); } catch { /* absent */ }
+          const want = config.restriction || {};
+          if (d?.type === "feat" && String(d.system?.source?.rules || "") === "2024" &&
+              (!want.subtype || d.system?.type?.subtype === want.subtype) && (!want.type || d.system?.type?.value === want.type)) continue;
+          check("unverified", "feat_choice_original_unverified", `${root.name}: the selected option's original 2024 import cannot be verified.`, recordedId, [src, uuid]);
+          continue;
+        }
         if (!UUID.test(uuid)) {
           check("error", "invalid_recorded_feat", `${root.name}: feat choice must record an exact compendium UUID.`, recordedId, [src]);
           continue;

@@ -7,7 +7,7 @@
 //     skill proficiency of a feature, missing invocations): asked, never guessed;
 //  4. features fuelled by a parent dice scale whose uses were left empty.
 import { plan as advPlan, apply as advApply, fetchUuid } from "./advancement.mjs";
-import { rebuiltAdvancements, scaleUsesFormula } from "./synth.mjs";
+import { rebuiltAdvancements, supplementAdvancements, scaleUsesFormula } from "./synth.mjs";
 import { planAccessibleClassSpells, applyAccessibleClassSpells, summarizeAccess } from "./class-spell-access.mjs";
 import { message } from "./i18n.mjs";
 
@@ -57,7 +57,12 @@ export async function planCompletion(fs, actor) {
     // 2. rebuilt Plutonium advancements (classes and subclasses only)
     if (["class", "subclass"].includes(item.type)) {
       const raw = await rawSource(fs, item);
-      for (const a of raw ? await rebuiltAdvancements(fs, item, raw) : []) {
+      // Same advancements as the synthesized source: everything for an uncurated Plutonium entry,
+      // only the supplement for a curated one (hand-written advancements are kept as they are).
+      const curated = raw && advList(raw).some(a => ["ItemGrant", "ItemChoice"].includes(a.type));
+      const rebuilt = !raw ? [] : curated ? await supplementAdvancements(fs, advList(raw), item, raw)
+        : await rebuiltAdvancements(fs, item, raw);
+      for (const a of rebuilt) {
         const mine = embedded.get(a._id);
         if (a.type === "ItemGrant") {
           if (Number(a.level || 0) > level) continue;
