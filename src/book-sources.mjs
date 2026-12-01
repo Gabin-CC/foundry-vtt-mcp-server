@@ -46,6 +46,19 @@ const systemPack = pack => /^dnd5e\.[a-z]+24$/.test(pack) || pack.startsWith("dn
  * 2024 system pack is the same publisher document.
  */
 export async function verifiedSource2024(fs, uuid) {
+  // An original import embedded on a world actor (the only place some
+  // imported traits exist) is judged by its book like any other carrier;
+  // a copy of another item is not an original source.
+  const a = /^Actor\.([A-Za-z0-9]{16})\.Item\.([A-Za-z0-9]{16})$/.exec(uuid || "");
+  if (a) {
+    let doc;
+    try { doc = await fetchUuid(fs, uuid); }
+    catch { return { ok: false, reason: `the recorded source ${uuid} cannot be read` }; }
+    const own = String(doc._stats?.compendiumSource || doc.flags?.dnd5e?.sourceId || "");
+    if (own && own !== uuid) return { ok: false, doc, reason: `${uuid} is itself a copy of ${own}` };
+    const book = book2024(doc);
+    return book.ok ? { ok: true, doc, book: book.book } : { ok: false, doc, reason: book.reason };
+  }
   const m = ITEM_UUID.exec(uuid || "");
   if (!m) return { ok: false, reason: "no exact compendium UUID is recorded" };
   let doc;

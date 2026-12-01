@@ -355,9 +355,14 @@ export async function validateActor2024(fs, actor) {
           `${spell.name}: its exact source is neither on the installed ${listClass} spell list nor a 2024 book spell declared for that class; a subclass, older book or variant could explain this.`, spell._id, [src]);
       else rulesSources.spells.push(src);
     }
-    if (id === "wizard")
+    // A spellbook that fits ordinary level-up learning (6 + 2 per Wizard
+    // level, each of a castable level) needs no copying to be explained.
+    const book = owned.filter(s => Number(s.system?.level) >= 1 && Number(s.system?.prepared) !== 2).map(s => Number(s.system.level));
+    const learnable = book.length <= 6 + 2 * (Math.max(1, level) - 1) &&
+      [2, 3, 4, 5, 6, 7, 8, 9].every(k => book.filter(l => l >= k).length <= Math.max(0, 2 * (level - 2 * k + 2)));
+    if (id === "wizard" && !learnable)
       check("unverified", "wizard_spellbook_provenance",
-        "Wizard spellbook entries may also be copied from other sources. Current items do not prove when or how every spell entered the book; there is no fixed spellbook maximum.", cls._id);
+        "The spellbook holds more spells, or higher-level spells, than level-up learning (6 + 2 per Wizard level) explains; the extra entries may have been copied from scrolls or books, which current items cannot prove.", cls._id);
     if (thirdCaster && cantripScale == null)
       check("unverified", "third_caster_cantrips_unknown",
         `${cls.name}: official subclass does not expose a verifiable cantrip progression.`, cls._id);

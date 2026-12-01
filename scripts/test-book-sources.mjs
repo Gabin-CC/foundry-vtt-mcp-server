@@ -123,3 +123,14 @@ test("strict 2024 fighting style choices accept a style imported from a 2024 boo
   assert.deepEqual(ok.pending, []);
   await assert.rejects(plan(fs, actor, cls, { fromLevel: 1, toLevel: 1, choices: { [key]: [`Compendium.world.dons.Item.${homebrew._id}`] }, isFirstClass: true }), /not a distinct, eligible/);
 });
+
+test("an original import embedded on an actor is a book source; a copy of another item is not", async () => {
+  const { verifiedSource2024 } = await import("../src/book-sources.mjs");
+  const original = { _id: id("origtrait"), name: "Trait", type: "feat", system: { source: { rules: "2024", book: "PHB 2024" } },
+    flags: { plutonium: { source: "XPHB" } }, _stats: { compendiumSource: null } };
+  const copy = { ...structuredClone(original), _id: id("copytrait"), _stats: { compendiumSource: `Actor.${id("other")}.Item.${id("x")}` } };
+  const fs = { async worldData() { return { packs: [] }; },
+    async doc(action, type, opts = {}) { return opts.parentUuid === `Actor.${id("holder")}` ? structuredClone([original, copy]) : []; } };
+  assert.equal((await verifiedSource2024(fs, `Actor.${id("holder")}.Item.${original._id}`)).ok, true);
+  assert.match((await verifiedSource2024(fs, `Actor.${id("holder")}.Item.${copy._id}`)).reason, /copy/);
+});

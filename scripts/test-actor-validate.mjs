@@ -1786,3 +1786,14 @@ test("multiclass: a class feature's choice groups use that class's level, and a 
     JSON.stringify(report.diagnostics.filter(d => (d.references || []).includes(advanced))));
   assert.deepEqual(f.writes, []);
 });
+
+test("a Wizard spellbook that fits level-up learning needs no copying explanation", async () => {
+  const f = fixture();
+  f.actor.system.abilities.int.value = 14;
+  f.actor.items.push(classItem("wizard", 1));
+  const book = ["shieldspell", "missile", "burning", "feather", "magearmor", "sleep"];
+  f.actor.items.push(...book.map((key, i) => ({ ...makeSpell(key, i < 4 ? 1 : 0, "wizard"), _id: id(`wizard${key}`) })));
+  const report = await audit(f.fs);
+  assert.ok(!report.diagnostics.some(d => d.code === "wizard_spellbook_provenance"), JSON.stringify(report.diagnostics));
+  assert.deepEqual(f.writes, []);
+});
