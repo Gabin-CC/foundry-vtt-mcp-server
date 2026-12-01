@@ -165,10 +165,13 @@ export async function planSelectedClassSpells(fs, actor, cls, level, choices = {
   const slots = slotMax(fake);
   const maxLvl = Math.max(0, Number(slots.pactLevel) || 0,
     ...Object.keys(slots).filter(k => /^spell\d$/.test(k)).map(k => Number(k.slice(5))));
-  const have = new Set((actor.items || []).filter(i => i.type === "spell")
-    .map(i => i._stats?.compendiumSource || i.flags?.dnd5e?.sourceId).filter(Boolean));
-  const haveKeys = new Set((actor.items || []).filter(i => i.type === "spell")
-    .map(i => norm(i.system?.identifier || i.name)));
+  // An unprepared spell of this class already on the sheet (e.g. the whole
+  // list of a class that prepares after a Long Rest) can still be selected as
+  // a prepared spell: applyClassSpells prepares it instead of duplicating it.
+  const counted = (actor.items || []).filter(i => i.type === "spell" && !(i.system?.sourceClass === id &&
+    Number(i.system?.level) >= 1 && Number(i.system?.prepared) === 0));
+  const have = new Set(counted.map(i => i._stats?.compendiumSource || i.flags?.dnd5e?.sourceId).filter(Boolean));
+  const haveKeys = new Set(counted.map(i => norm(i.system?.identifier || i.name)));
   for (const id of grantedIdentifiers) haveKeys.add(norm(id));
   const excluded = new Set([...have, ...grantedUuids]);
   const allowed = list.filter(s => eligibility.allowed.has(s.uuid) && s.rules === "2024" &&
@@ -257,9 +260,19 @@ export async function applyClassSpells(fs, actor, step, classItemId) {
   const itemKey = i => step.perClass ? spellKey(i.system?.identifier || i.name) : i.system?.identifier || norm(i.name);
   const selectionKey = s => step.perClass ? spellKey(s.key) : s.key;
   const have = new Set((actor.items || []).filter(own).map(itemKey));
+  // Same compendium source already owned for this class: prepare it in place, never duplicate it.
+  const bySource = new Map((actor.items || []).filter(own)
+    .map(i => [i._stats?.compendiumSource || i.flags?.dnd5e?.sourceId, i]).filter(([k]) => k));
+  const upd = [];
   step.cantrips = step.cantrips.filter(c => !have.has(selectionKey(c))).slice(0, classCantripsNeeded(actor, step.cls, id, step.level).need);
   const replacementKinds = new Map(replacements.map(r => [r.to.uuid, r.kind]));
   for (const s of [...step.cantrips, ...step.leveled, ...replacements.map(r => r.to)]) {
+    const existing = bySource.get(s.uuid);
+    if (existing) {
+      if (s.level >= 1 && Number(existing.system?.prepared) === 0 && (replacementKinds.get(s.uuid) === "prepared" ||
+          step.prepared.has(selectionKey(s)))) upd.push({ _id: existing._id, "system.prepared": 1 });
+      continue;
+    }
     if (have.has(selectionKey(s))) continue;
     let d;
     try { d = structuredClone(await fetchUuid(fs, s.uuid)); }
@@ -276,7 +289,8 @@ export async function applyClassSpells(fs, actor, step, classItemId) {
     data.push(d);
   }
   // préparation de sorts déjà présents (ex. relancer avec une nouvelle sélection)
-  const upd = (actor.items || []).filter(i => own(i) && step.prepared.has(itemKey(i)) && Number(i.system?.prepared) === 0).map(i => ({ _id: i._id, "system.prepared": 1 }));
+  for (const i of (actor.items || []).filter(i => own(i) && step.prepared.has(itemKey(i)) && Number(i.system?.prepared) === 0))
+    if (!upd.some(u => u._id === i._id)) upd.push({ _id: i._id, "system.prepared": 1 });
   if (data.length) await fs.doc("create", "Item", { parentUuid: `Actor.${actor._id}`, data, modifiedTime: Date.now() });
   if (upd.length) await fs.doc("update", "Item", { parentUuid: `Actor.${actor._id}`, updates: upd, modifiedTime: Date.now() });
   if (replacements.length) await fs.doc("delete", "Item", { parentUuid: `Actor.${actor._id}`,

@@ -7,6 +7,7 @@ import { verifySubclass, subclassAlwaysPrepared, classAlwaysPrepared, isOfficial
 import { auditRecordedAdvancements } from "./advancement-audit.mjs";
 import { verifiedSource2024 } from "./book-sources.mjs";
 import { eligible2024ClassSpells } from "./imported-2024-spells.mjs";
+import { planCompletion } from "./actor-complete.mjs";
 
 const UUID = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/;
 const attr = (actor, key) => Number(actor.system?.abilities?.[key]?.value);
@@ -445,6 +446,20 @@ export async function validateActor2024(fs, actor) {
       spell._id, UUID.test(source || "") ? [source] : []);
   }
   rulesSources.feats.push(...await auditRecordedAdvancements(fs, actor, verifiedAdvancements, check));
+  // What the rules grant at the current levels and the sheet lacks (complete_actor fixes it).
+  try {
+    const completion = await planCompletion(fs, actor);
+    for (const m of completion.missing) {
+      const what = m.type === "class_spell_list"
+        ? `${m.objet}: ${m.nombre} class spell(s) of an unlocked level are missing; this class prepares from its whole list after a Long Rest, so the list belongs on the sheet (unprepared).`
+        : m.type === "uses" ? `${m.objet}: its uses are empty although its feature dice scale gives ${m.formule}.`
+        : m.type === "feature" ? `${m.objet}: ${m.elements.length} feature(s) due at level ${m.niveau} are absent.`
+        : `${m.objet}: the choice "${m.titre}" due at this level is not (fully) made.`;
+      check("warning", "missing_entitlement", `${what} Run complete_actor to add it.`);
+    }
+  } catch (e) {
+    check("unverified", "missing_entitlement_unchecked", `Completeness could not be checked: ${e.message}`);
+  }
   const worn = items.filter(i => ["weapon", "equipment"].includes(i.type) && i.system?.equipped);
   const armor = worn.filter(i => i.type === "equipment" && equipmentKind(i) && equipmentKind(i) !== "shl");
   const shields = worn.filter(i => i.type === "equipment" && equipmentKind(i) === "shl");

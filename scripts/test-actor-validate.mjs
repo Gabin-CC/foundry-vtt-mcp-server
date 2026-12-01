@@ -45,6 +45,9 @@ function fixture() {
     items: [classItem("paladin", 8), classItem("sorcerer", 1),
       ...["acid", "light", "magehand", "firebolt"].map(k => makeSpell(k, 0)),
       makeSpell("shieldspell", 1), makeSpell("missile", 1),
+      // A 2024 Paladin prepares from the whole Paladin list after a Long Rest:
+      // the complete list is on the sheet, unprepared.
+      { ...makeSpell("cure", 0, "paladin"), _id: id("listcure") },
       { _id: id("armor"), name: "Plate", type: "equipment",
         system: { type: { value: "heavy" }, equipped: true } },
       { _id: id("shieldgear"), name: "Shield", type: "equipment",
@@ -122,6 +125,8 @@ function classSpellGrantFixture() {
   f.actor.items[0].system.advancement.push(structuredClone(choice));
   f.actor.items.push({ _id: id("ownedMagicFeature"), name: "Official Magic Feature", type: "feat",
     _stats: { compendiumSource: feature }, system: { source: { rules: "2024" } } });
+  // The feature grants Cure Wounds permanently: no separate unprepared list copy.
+  f.actor.items = f.actor.items.filter(i => i._id !== id("listcure"));
   f.actor.items.push(makeSpell("cure", 2, ""));
   const oldDoc = f.fs.doc.bind(f.fs);
   f.fs.doc = async (action, type, opts = {}) => {
@@ -338,7 +343,7 @@ test("validate_actor is registered, read-only and distinguishes scoped success f
   assert.equal(report.expected_spell_slots.spell3, 2, "Paladin 8/Sorcerer 1 has shared 3rd-level slots");
   assert.equal(report.official_base_spell_slots.spell3, 2, "Verified official classes prove the base slots");
   assert.deepEqual(report.verified_sources.classes.sort(), [classUuid("paladin"), classUuid("sorcerer")].sort());
-  assert.equal(report.verified_sources.spells.length, 6);
+  assert.equal(report.verified_sources.spells.length, 7, "includes the unprepared Paladin list spell");
   assert.match(report.limits.join(" "), /not full D&D 2024 legality/);
   assert.deepEqual(f.writes, []);
 });
@@ -424,13 +429,13 @@ test("official spell lists are scoped to each Foundry session, not certified acr
 
   const first = await audit(worldA.fs);
   assert.equal(first.status, "passed_scoped_checks", JSON.stringify(first.diagnostics));
-  assert.equal(first.verified_sources.spells.length, 6);
+  assert.equal(first.verified_sources.spells.length, 7);
   const firstChoices = await classSpellList(worldA.fs, worldA.actor.items[1]);
   assert.ok(firstChoices.length > 1);
 
   const second = await audit(worldB.fs);
   assert.equal(second.status, "incomplete", JSON.stringify(second.diagnostics));
-  assert.deepEqual(second.verified_sources.spells, [spellUuid("shieldspell")],
+  assert.deepEqual(second.verified_sources.spells.sort(), [spellUuid("cure"), spellUuid("shieldspell")].sort(),
     "An unrelated world's official list cannot certify class spell sources");
   assert.ok(second.diagnostics.some(d => d.code === "spell_class_list_unconfirmed"));
   const secondChoices = await classSpellList(worldB.fs, worldB.actor.items[1]);
@@ -655,7 +660,8 @@ test("official class spell levels use one pack index lookup per audit", async ()
   };
   const report = await audit(f.fs);
   assert.equal(report.status, "passed_scoped_checks", JSON.stringify(report.diagnostics));
-  assert.equal(lookups, 1, "The audit should not fetch every owned spell as a full document");
+  // One index for owned spell levels, one for the class list used by the completeness check.
+  assert.ok(lookups <= 2, "The audit should not fetch every owned spell as a full document");
   assert.deepEqual(f.writes, []);
 });
 
@@ -1008,6 +1014,7 @@ test("official subclass ItemGrant chains prove always-prepared spells without co
   const f = subclassFixture();
   f.actor.items.push({ _id: id("oathOwned"), type: "subclass", name: "Official Oath",
     _stats: { compendiumSource: f.source }, system: { identifier: "test-oath", classIdentifier: "paladin", source: { rules: "2024" } } });
+  f.actor.items = f.actor.items.filter(i => i._id !== id("listcure"));
   f.actor.items.push(makeSpell("cure", 2, "paladin"));
   f.actor.items.push(makeSpell("feather", 2, "paladin"));
   const report = await audit(f.fs);
@@ -1115,6 +1122,8 @@ test("known but unverified subclass spell grants do not duplicate missing-class 
   f.actor.items.push({ _id: id("oathOwned"), type: "subclass", name: "Official Oath",
     _stats: { compendiumSource: f.source }, system: {
       identifier: "test-oath", classIdentifier: "paladin", source: { rules: "2024" } } });
+  // The feature grants Cure Wounds permanently: no separate unprepared list copy.
+  f.actor.items = f.actor.items.filter(i => i._id !== id("listcure"));
   f.actor.items.push(makeSpell("cure", 2, ""));
   f.actor.items.push(makeSpell("feather", 2, ""));
   const report = await audit(f.fs);

@@ -245,8 +245,12 @@ test("selected-spell build imports only the chosen spells and equips legal start
   assert.equal(f.actors.length, 1);
   const actor = f.actors[0];
   const spells = actor.items.filter(i => i.type === "spell");
-  assert.deepEqual(spells.map(i => i.name).sort(), ["Bless", "Cure Wounds"]);
-  assert.deepEqual(spells.map(i => i.system.prepared), [1, 1]);
+  // Exactly the chosen spells are prepared; a Paladin swaps prepared spells from its whole
+  // list after a Long Rest, so the rest of the accessible list is present unprepared.
+  assert.deepEqual(spells.filter(i => i.system.prepared === 1).map(i => i.name).sort(), ["Bless", "Cure Wounds"]);
+  assert.deepEqual(spells.filter(i => i.system.prepared !== 1).map(i => [i.name, i.system.prepared, i.system.sourceClass]),
+    [["Command", 0, "paladin"]]);
+  assert.equal(new Set(spells.map(i => i.name)).size, spells.length, "no duplicate of a prepared spell");
   const equipped = actor.items.filter(i => i.system?.equipped).map(i => i.name).sort();
   assert.deepEqual(equipped, ["Chain Mail", "Longsword", "Shield"]);
   assert.equal(actor.items.find(i => i.name === "Greatsword").system.equipped, false);

@@ -36,6 +36,9 @@ import { captureActorState, summarizeLevelPlan } from "./actor-progress.mjs";
 import { rulesQuery, rulesGlossary } from "./rules-api.mjs";
 import { planMulticlass } from "./actor-multiclass.mjs";
 import { planMulticlassSpells } from "./actor-multiclass-spells.mjs";
+import { serverInstructions } from "./instructions.mjs";
+import { planAccessibleClassSpells, applyAccessibleClassSpells } from "./class-spell-access.mjs";
+import { planCompletion, stepsOf, applyCompletion, describeCompletion } from "./actor-complete.mjs";
 import { planActorEdits } from "./actor-edit.mjs";
 import { validateActor2024 } from "./actor-validate.mjs";
 import { planActorMigration2024 } from "./actor-migration-2024.mjs";
@@ -195,7 +198,7 @@ export const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", required: ["pack", "id"], properties: { pack: { type: "string" }, id: { type: "string" }, path: { type: "string" } } } },
   { name: "rules_list_sources", description: "Liste les livres de règles D&D indexés (en anglais) et accessibles, avec leur édition (2024, 2014, 2014-compatible ou unknown) : SRD 5.2.1 officiel (2024) pour tous, PDF privés autorisés suivant le rôle. Aucun document privé n'est chargé dans le contexte.",
     inputSchema: { type: "object", properties: {} } },
-  { name: "rules_search", description: "Recherche BM25 de passages précis dans le corpus anglais (SRD 5.2.1 et PDF indexés accessibles, livres 2014 et 2024 mélangés). Les noms français (sorts, aptitudes, dons, objets, espèces, états, compétences…) sont convertis en noms anglais d'après les traductions installées : la réponse donne query_en et, par résultat, l'édition du livre et les correspondances FR (fr_terms). Pour valider des règles 2024, passer edition=\"2024\". Aucune invention de référence.",
+  { name: "rules_search", description: "Recherche BM25 de passages précis dans le corpus anglais (SRD 5.2.1 et PDF indexés accessibles, livres 2014 et 2024 mélangés). Les noms français (sorts, aptitudes, dons, objets, espèces, états, compétences…) sont convertis en noms anglais d'après les traductions installées : la réponse donne query_en et, par résultat, l'édition du livre et les correspondances FR (fr_terms). Pour valider des règles 2024, passer edition=\"2024\". Aucune invention de référence. Le livre 2024 fait foi : requête en anglais, edition=\"2024\" ; le contenu importé par Plutonium est le texte officiel.",
     inputSchema: { type: "object", required: ["query"], properties: {
       query: { type: "string", minLength: 2, maxLength: 500, description: "Termes à rechercher, en anglais ou en français (convertis en anglais)" },
       edition: { type: "string", default: "all", description: "Filtre d'édition des livres : 2024, 2014, 2014-compatible, unknown, plusieurs séparées par des virgules, ou all (défaut). Pour valider des règles 2024 : 2024" },
@@ -238,7 +241,7 @@ export const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", required: ["content"], properties: {
       content: { type: "string" }, actor: { type: "string", description: "Parler au nom de ce personnage" },
       whisper_to: { type: "array", items: { type: "string" }, description: "Noms d'utilisateurs destinataires (chuchotement)" } } } },
-  { name: "advance", description: "Montée de niveau / import avec l'assistant d'avancement de dnd5e (comme dans Foundry) : importe une classe, sous-classe, espèce, historique ou don depuis un compendium (source) ou fait monter une classe déjà présente (item) jusqu'à 'level'. Applique automatiquement aptitudes accordées, maîtrises, PV, sorts de domaine, sous-classe… Si des choix sont nécessaires, renvoie 'choix_requis' (id + options) : rappelle l'outil avec choices = { \"<id>\": valeur }. Valeurs : Trait → [\"skills:ins\", ...] ; AbilityScoreImprovement → {\"wis\":2} ou {\"feat\":\"<uuid>\"} ; ItemChoice → [\"<uuid>\", ...] (+ \"<id>:ability\": \"wis\" pour les sorts) ; Subclass → \"<uuid>\" ; Size → \"med\".",
+  { name: "advance", description: "Montée de niveau / import avec l'assistant d'avancement de dnd5e (comme dans Foundry) : importe une classe, sous-classe, espèce, historique ou don depuis un compendium (source) ou fait monter une classe déjà présente (item) jusqu'à 'level'. Applique automatiquement aptitudes accordées, maîtrises, PV, sorts de domaine, sous-classe… Si des choix sont nécessaires, renvoie 'choix_requis' (id + options) : rappelle l'outil avec choices = { \"<id>\": valeur }. Valeurs : Trait → [\"skills:ins\", ...] ; AbilityScoreImprovement → {\"wis\":2} ou {\"feat\":\"<uuid>\"} ; ItemChoice → [\"<uuid>\", ...] (+ \"<id>:ability\": \"wis\" pour les sorts) ; Subclass → \"<uuid>\" ; Size → \"med\". Par défaut, une classe qui prépare ses sorts après un repos long (Clerc, Druide, Paladin, Rôdeur 2024) reçoit toute sa liste de sorts accessible en non préparé. Les choix du joueur sont toujours demandés, jamais remplis au hasard ; lancer validate_actor ensuite.",
     inputSchema: { type: "object", required: ["actor"], properties: {
       actor: { type: "string" },
       source: { type: "object", description: "Objet à importer : {pack, id}, {pack, name} ou {uuid} (y compris objets du monde \"Item.<id>\")", properties: { pack: { type: "string" }, id: { type: "string" }, name: { type: "string" }, uuid: { type: "string" } } },
@@ -248,7 +251,8 @@ export const TOOL_DEFINITIONS = [
       skip_starting_equipment: { type: "boolean", description: "Ne pas ajouter l'équipement de départ de l'avancement ; réservé à une reconstruction qui réimporte ensuite l'inventaire source." },
       choices: { type: "object" }, hp: { type: "string", enum: ["avg", "max"], default: "avg" },
       apply: { type: "boolean", default: true, description: "false : simulation strictement sans écriture, y compris pour les réparations d'anciens marqueurs ; le comportement historique applique par défaut" },
-      spells: { type: "string", enum: ["none", "all"], default: "none", description: "'all' : ajoute tous les sorts de la classe accessibles (liste construite depuis tous les compendiums installés) et demande sorts mineurs (choices['spells:cantrips']) et sorts préparés (choices['spells:prepared'])" } } } },
+      spells: { type: "string", enum: ["none", "all"], default: "none", description: "'all' : ajoute tous les sorts de la classe accessibles (liste construite depuis tous les compendiums installés) et demande sorts mineurs (choices['spells:cantrips']) et sorts préparés (choices['spells:prepared'])" },
+      class_spell_list: { type: "boolean", default: true, description: "Par défaut (true) : Clerc, Druide, Paladin et Rôdeur 2024 reçoivent toute leur liste de sorts de classe accessible en non préparé (ils changent leurs sorts préparés après un repos long, PHB 2024) ; false seulement pour une étape intermédiaire" } } } },
   { name: "progress_actor", description: "Fait progresser une classe D&D 2024 déjà présente sur un personnage : aperçu sans écriture par défaut, choix explicites, sauvegarde récupérable avant apply=true, contrôle du niveau après application. Ne crée pas de nouveau personnage et ne touche pas aux sorts préparés manuellement.",
     inputSchema: { type: "object", required: ["actor", "level"], properties: {
       actor: { type: "string", description: "Identifiant ou nom exact du personnage existant" },
@@ -257,7 +261,7 @@ export const TOOL_DEFINITIONS = [
       hp: { type: "string", enum: ["avg", "max"], default: "avg" },
       apply: { type: "boolean", default: false, description: "Appliquer à la fiche existante uniquement une fois tous les choix vérifiés" }
     } } },
-  { name: "multiclass_actor", description: "Ajoute une classe secondaire D&D 2024 ou fait progresser l'une des classes existantes d'un personnage multiclasse : vérifie les prérequis (13+), les éditions et la limite de niveau 20. Un niveau par appel, simulation sans écriture par défaut, choix explicites et instantané récupérable avant application. spells=selected vérifie les sorts de classe 2024, y compris ceux d'une sous-classe lanceuse tierce officielle déjà présente et leurs remplacements explicites.",
+  { name: "multiclass_actor", description: "Ajoute une classe secondaire D&D 2024 ou fait progresser l'une des classes existantes d'un personnage multiclasse : vérifie les prérequis (13+), les éditions et la limite de niveau 20. Un niveau par appel, simulation sans écriture par défaut, choix explicites et instantané récupérable avant application. spells=selected vérifie les sorts de classe 2024, y compris ceux d'une sous-classe lanceuse tierce officielle déjà présente et leurs remplacements explicites. La classe qui progresse reçoit aussi, si elle prépare après un repos long (Clerc, Druide, Paladin, Rôdeur), toute sa liste accessible en non préparé (niveau de sort limité aux emplacements de CETTE classe).",
     inputSchema: { type: "object", required: ["actor"], properties: {
       actor: { type: "string", description: "Personnage existant, nom ou identifiant" },
       class_source: { type: "string", description: "UUID exact d'une nouvelle classe de compendium D&D 2024 ; exclusif avec item" },
@@ -275,9 +279,15 @@ export const TOOL_DEFINITIONS = [
       prepared_spells: { type: "object", description: "Sort possédé par _id vers true=préparer / false=ne plus préparer ; les sorts accordés en permanence ne sont pas modifiables" , additionalProperties: { type: "boolean" } },
       apply: { type: "boolean", default: false, description: "false par défaut : simulation ; true : appliquer avec instantané de récupération" }
     } } },
-  { name: "validate_actor", description: "Audite une fiche D&D 2024 sans aucune écriture : niveaux, provenance officielle, limites de sorts, sorts de sous-classe, choix de progression (classes, sous-classes, espèces, historiques, dons, niveau d'obtention vérifiable et grants obligatoires) et conflits d'équipement. Distingue erreurs prouvées, avertissements et éléments historiques non vérifiables ; ne certifie pas la conformité globale.",
+  { name: "validate_actor", description: "Audite une fiche D&D 2024 sans aucune écriture : niveaux, provenance officielle, limites de sorts, sorts de sous-classe, choix de progression (classes, sous-classes, espèces, historiques, dons, niveau d'obtention vérifiable et grants obligatoires) et conflits d'équipement. Distingue erreurs prouvées, avertissements et éléments historiques non vérifiables ; ne certifie pas la conformité globale. Signale aussi ce qui MANQUE (missing_entitlement : aptitude, ressource, choix ou liste de sorts dus et absents) ; complete_actor le corrige.",
     inputSchema: { type: "object", required: ["actor"], properties: {
       actor: { type: "string", description: "Nom ou identifiant de la fiche à examiner (lecture seule)" }
+    } } },
+  { name: "complete_actor", description: "Complète une fiche D&D 2024 existante avec tout ce que les règles lui accordent à son niveau et qui manque : liste complète des sorts de classe en non préparé (Clerc, Druide, Paladin, Rôdeur), aptitudes de classe/sous-classe dues et absentes, choix dus non faits (manœuvres, manifestations, maîtrises d'outil ou de compétence…), utilisations liées à un dé de ressource. Simulation sans écriture par défaut ; les choix du joueur sont demandés (choix_requis), jamais inventés ; apply=true crée un instantané récupérable.",
+    inputSchema: { type: "object", required: ["actor"], properties: {
+      actor: { type: "string", description: "Nom ou identifiant de la fiche" },
+      choices: { type: "object", description: "Choix demandés pendant la simulation (identifiant → valeur)" },
+      apply: { type: "boolean", default: false, description: "false : simulation ; true : appliquer avec instantané" }
     } } },
   { name: "migration_blueprint_2024", description: "Prépare sans écriture la conversion d'une fiche 2014, 2024 ou mixte vers D&D 2024, y compris multiclassée. Propose les UUID des classes, sous-classes, espèces et historiques officiels 2024 par identité ; distingue les imports du monde non certifiés, les changements d'édition attendus et les décisions d'avancement, sorts et équipement à reprendre. Ne crée aucune fiche.",
     inputSchema: { type: "object", required: ["actor"], properties: {
@@ -296,7 +306,7 @@ export const TOOL_DEFINITIONS = [
       hp: { type: "string", enum: ["avg", "max"], description: "Mode de PV si non enregistré sur la source" },
       folder: { type: "string", description: "Dossier cible optionnel, sinon même dossier que l'acteur source" }
     } } },
-  { name: "build_actor", description: "Crée un personnage D&D 2024 sans fiche source : simulation des avancements et choix obligatoires, puis création séparée avec équipement de départ porté. spells=selected exige les UUID exacts des sorts de classe autorisés ; spells=all conserve l'import exhaustif historique (sans garantie de conformité).",
+  { name: "build_actor", description: "Crée un personnage D&D 2024 sans fiche source : simulation des avancements et choix obligatoires, puis création séparée avec équipement de départ porté. spells=selected exige les UUID exacts des sorts de classe autorisés ; spells=all conserve l'import exhaustif historique (sans garantie de conformité). La fiche créée reçoit tout ce que les règles accordent (aptitudes, ressources, choix demandés, et liste complète de sorts de classe en non préparé pour Clerc, Druide, Paladin, Rôdeur) ; lancer validate_actor ensuite.",
     inputSchema: { type: "object", required: ["name"], properties: {
       name: { type: "string", description: "Nom unique de la nouvelle fiche" },
       class_source: { type: "string", description: "UUID Compendium de la classe 2024" },
@@ -432,8 +442,9 @@ const randomId = () => { const c = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqr
 const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 const setPath = setSafePath;
 
-function makeServer(fs, rulesAudience) {
-  const server = new Server({ name: "foundry-vtt", version: "1.0.0" }, { capabilities: { tools: {} } });
+export function makeServer(fs, rulesAudience) {
+  const server = new Server({ name: "foundry-vtt", version: "1.0.0" },
+    { capabilities: { tools: {} }, instructions: serverInstructions() });
   const isGM = (Number(fs.user?.role) || 0) >= GM_ROLE;
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS.filter(t => !t.gm || isGM).map(({ gm, ...t }) => t) }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => handleTool(fs, params, { rulesAudience }));
@@ -623,6 +634,30 @@ async function runTool(session, params, { rulesAudience } = {}) {
           return out(sheet(await findActor(fs, a.actor), { defaultUnits: metric === true || metric === "true" ? "m" : "ft" }));
         }
         case "validate_actor": return out(await validateActor2024(fs, await findActor(fs, a.actor)));
+        case "complete_actor": {
+          const actor = await findActor(fs, a.actor);
+          if (actor.type !== "character") throw new Error("complete_actor requires a character.");
+          const completion = await planCompletion(fs, actor);
+          const planned = await stepsOf(fs, actor, completion, a.choices || {});
+          const preview = { simulation: true, acteur: { id: actor._id, name: actor.name }, ...describeCompletion(completion),
+            choix_requis: planned.pending, avertissements: planned.warnings.length ? planned.warnings : undefined,
+            pret: planned.pending.length === 0,
+            rappel: message("Pass the requested choices, then apply=true. Choices belong to the player: never pick at random.",
+              "Fournis les choix demandés, puis apply=true. Les choix appartiennent au joueur : ne jamais choisir au hasard.") };
+          if (!a.apply || planned.pending.length) return out(preview);
+          if (!completion.missing.length) return out({ ...preview, note: message("Nothing is missing; no snapshot was created.", "Rien ne manque ; aucun instantané créé.") });
+          const before = captureActorState(actor);
+          const snapshot = await saveSnapshot(fs, "complete_actor", `${actor.name}: completion`,
+            [{ action: "actor_state", type: "Actor", actor_id: actor._id, before }]);
+          let log = [];
+          try { log = await applyCompletion(fs, actor, completion, planned, { findActor }); }
+          finally { await finalizeActorSnapshot(snapshot, actor._id, captureActorState(await findActor(fs, actor._id))); }
+          const fresh = await findActor(fs, actor._id);
+          const remaining = await planCompletion(fs, fresh);
+          return out({ simulation: false, acteur: { id: actor._id, name: actor.name }, applique: log,
+            manques_restants: remaining.missing, instantane: snapshot,
+            rappel: message("Run validate_actor to confirm.", "Lance validate_actor pour confirmer.") });
+        }
         case "migration_blueprint_2024": return out(await planActorMigration2024(fs, await findActor(fs, a.actor)));
         case "advancement_blueprint": return out(advancementBlueprint(await findActor(fs, a.actor)));
         case "compare_actors": {
@@ -1527,6 +1562,11 @@ async function runTool(session, params, { rulesAudience } = {}) {
           }
           const log = await advApply(fs, actor, root._id, steps, { hpMode: a.hp || blueprint?.hp_mode || "avg", isFirstClass });
           if (spellPlan) log.push(message("Spells — ", "Sorts — ") + await applyClassSpells(fs, await findActor(fs, actor._id), spellPlan.step, root._id));
+          // Classes preparing after a Long Rest get their whole accessible class list, unprepared (default).
+          if (isClass && a.class_spell_list !== false) {
+            const access = (await planAccessibleClassSpells(fs, await findActor(fs, actor._id))).filter(e => e.missing.length);
+            if (access.length) log.push(...await applyAccessibleClassSpells(fs, await findActor(fs, actor._id), access));
+          }
           const castNew = await ensureCastSpells(fs, actor._id);   // sorts des activités « Lancer un sort » (comme Foundry)
           if (castNew.length) log.push(message("Feature spells: ", "Sorts d'aptitude : ") + castNew.join(", "));
           const fresh = await findActor(fs, actor._id);

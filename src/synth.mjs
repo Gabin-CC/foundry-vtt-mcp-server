@@ -247,7 +247,8 @@ async function actorOriginals(fs, page) {
       if (it.type !== "feat" || it.flags?.plutonium?.page !== page || !it.flags?.plutonium?.hash) continue;
       const copied = String(it._stats?.compendiumSource || it.flags?.dnd5e?.sourceId || "");
       if (copied && copied !== `Actor.${actor._id}.Item.${it._id}`) continue; // a copy, not the original import
-      out.push({ uuid: `Actor.${actor._id}.Item.${it._id}`, name: it.name, hash: decode(it.flags.plutonium.hash), page });
+      out.push({ uuid: `Actor.${actor._id}.Item.${it._id}`, name: it.name, hash: decode(it.flags.plutonium.hash), page,
+        description: it.system?.description?.value || "" });
     }
   return out;
 }
@@ -279,6 +280,10 @@ async function subclass(fs, raw) {
   }
   for (const [lv, list] of Object.entries(byLevel))
     adv.push(grant(sid(raw._id, "feat", lv), list.map(x => x.uuid), Number(lv), null, "Features"));
+  // Choices stated by the sub-features (e.g. "You learn three maneuvers of your choice", a tool or
+  // class-skill proficiency of your choice): rebuilt as dnd5e choices so they are asked, never skipped.
+  for (const [lv, list] of Object.entries(byLevel))
+    for (const x of list) adv.push(...await featureChoices(fs, raw, cls, Number(lv), x));
   // sorts de sous-classe : table « <Classe> Level | Spells » de la description (« 3 » ou « 3rd »)
   const html = raw.system?.description?.value || "";
   for (const row of html.matchAll(/<tr[^>]*>\s*<td[^>]*>\s*(\d+)(?:st|nd|rd|th)?\s*<\/td>\s*<td[^>]*>(.*?)<\/td>\s*<\/tr>/gis)) {
@@ -289,6 +294,105 @@ async function subclass(fs, raw) {
     if (uuids.length) adv.push(grant(sid(raw._id, "spells", row[1]), uuids, Number(row[1]), ALWAYS, "Subclass Spells"));
   }
   return adv.length ? { advancement: adv } : null;
+}
+
+// ---- choix énoncés par une aptitude de sous-classe ----
+const COUNT = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
+const num = w => COUNT[String(w).toLowerCase()] ?? (Number(w) || 0);
+async function featureText(fs, x) {
+  if (x.description != null) return x.description;
+  const m = /^Compendium\.([^.]+\.[^.]+)\.Item\.([A-Za-z0-9]{16})$/.exec(x.uuid || "");
+  if (!m) return "";
+  const d = (await fs.doc("get", "Item", { pack: m[1], query: { _id: m[2] } }).catch(() => [])).find(i => i._id === m[2]);
+  return d?.system?.description?.value || "";
+}
+/** 2024 class options of a feat subtype (e.g. "maneuver") that exist in this world: world compendiums, then original imports on actors. */
+async function optionPool(fs, subtype) {
+  const out = new Map(); // normalized name -> uuid
+  const ok = e => e.type === "feat" && e.system?.type?.subtype === subtype && String(e.system?.source?.rules || "") === "2024";
+  for (const p of (await packsOf(fs)).filter(p => p.type === "Item" && String(p.id || "").startsWith("world.")))
+    for (const x of await packIndex(fs, p.id, ["system.type.subtype", "system.source.rules"]))
+      if (ok(x) && !out.has(norm(x.name))) out.set(norm(x.name), `Compendium.${p.id}.Item.${x._id}`);
+  fs._synActors ??= (async () => { try { return await fs.doc("get", "Actor", { query: {} }); } catch { return []; } })();
+  for (const actor of await fs._synActors || [])
+    for (const it of actor.items || []) {
+      if (!ok(it)) continue;
+      const copied = String(it._stats?.compendiumSource || it.flags?.dnd5e?.sourceId || "");
+      if (copied && copied !== `Actor.${actor._id}.Item.${it._id}`) continue;
+      if (!out.has(norm(it.name))) out.set(norm(it.name), `Actor.${actor._id}.Item.${it._id}`);
+    }
+  return [...out.values()];
+}
+async function classSkillPool(fs, cls) {
+  for (const p of (await packsOf(fs)).filter(p => p.type === "Item" && String(p.id || "").startsWith("dnd5e."))) {
+    const hit = (await packIndex(fs, p.id, ["system.identifier", "system.source.rules"]))
+      .find(x => x.type === "class" && x.system?.identifier === cls && String(x.system?.source?.rules || "") === "2024");
+    if (!hit) continue;
+    const d = (await fs.doc("get", "Item", { pack: p.id, query: { _id: hit._id } }).catch(() => [])).find(i => i._id === hit._id);
+    for (const a of advOf(d)) {
+      if (a.type !== "Trait" || Number(a.level || 0) > 1 || a.classRestriction === "secondary") continue;
+      const pool = (a.configuration?.choices || []).flatMap(c => c.pool || []);
+      if (pool.length && pool.every(k => k.startsWith("skills:"))) return pool;
+    }
+  }
+  return [];
+}
+/** Choices a subclass feature states in the regular 5etools wording. Exported for tests. */
+export async function featureChoices(fs, raw, cls, level, feature) {
+  const t = text(await featureText(fs, feature));
+  const adv = [];
+  const learn = /You learn (one|two|three|four|five|six|\d+) ([a-z]+?)s? of your choice from the\W+([^"]+?) Options/i.exec(t);
+  if (learn) {
+    const subtype = camel(learn[2]);
+    const pool = await optionPool(fs, subtype);
+    const choices = { [level]: { count: num(learn[1]), replacement: false } };
+    const more = new RegExp(`learn (one|two|three|four|\\d+) additional ${learn[2]}s? of your choice when you reach \\w+ levels? ([\\d ,]+(?:and|or)? ?\\d+)`, "i").exec(t);
+    if (more) for (const l of more[2].match(/\d+/g)) choices[Number(l)] = { count: num(more[1]), replacement: true };
+    adv.push({ _id: sid(raw._id, "options", subtype), type: "ItemChoice", title: cap(learn[2]) + "s",
+      hint: `${learn[3]} options`, configuration: { allowDrops: true, type: "feat", pool: pool.map(uuid => ({ uuid })),
+        choices, restriction: { type: "class", subtype, list: [] }, spell: null }, value: { added: {}, replaced: {} } });
+  }
+  const traitChoices = [];
+  const tool = /proficiency with one type of (Artisan's Tools|Musical Instrument|Gaming Set) of your choice/i.exec(t);
+  if (tool) traitChoices.push({ count: 1, pool: [`tool:${{ "artisan's tools": "art", "musical instrument": "music", "gaming set": "game" }[norm(tool[1])]}:*`] });
+  const skill = /proficiency in (one|two) skills? of your choice from the skills available to ([A-Z][a-z]+)s at level 1/i.exec(t);
+  if (skill && norm(skill[2]) === norm(cls)) {
+    const pool = await classSkillPool(fs, norm(cls));
+    if (pool.length) traitChoices.push({ count: num(skill[1]), pool });
+  }
+  if (traitChoices.length) adv.push({ _id: sid(raw._id, "trait", level, feature.name), type: "Trait", level, title: feature.name,
+    configuration: { mode: "default", allowReplacements: false, grants: [], choices: traitChoices }, value: {} });
+  return adv;
+}
+const cap = s => String(s).charAt(0).toUpperCase() + String(s).slice(1);
+
+/**
+ * A granted feature that recovers uses but states no maximum, while its parent class/subclass has a
+ * dice ScaleValue named in its text (e.g. "Superiority Dice"): its uses are that scale's number of dice.
+ * Returns the formula, or null.
+ */
+export function scaleUsesFormula(feature, parent) {
+  const u = feature?.system?.uses;
+  if (!u || String(u.max ?? "").trim() || !(u.recovery || []).length) return null;
+  const id = parent?.system?.identifier;
+  if (!id) return null;
+  const t = text(feature.system?.description?.value).toLowerCase();
+  for (const a of advOf(parent)) {
+    if (a.type !== "ScaleValue" || a.configuration?.type !== "dice" || !a.configuration?.identifier) continue;
+    const title = String(a.title || "").toLowerCase().trim();
+    if (title && t.includes(title)) return `@scale.${id}.${a.configuration.identifier}.number`;
+  }
+  return null;
+}
+
+/** Advancements rebuilt from Plutonium data even when the item already has some (completion of an existing sheet). */
+export async function rebuiltAdvancements(fs, doc, raw) {
+  if (!raw?.flags?.plutonium) return [];
+  try {
+    if (doc.type === "subclass") return (await subclass(fs, raw))?.advancement || [];
+    if (doc.type === "class") return (await klass(fs, raw, advOf(doc)))?.advancement || [];
+  } catch { /* données illisibles */ }
+  return [];
 }
 
 // ---- aptitudes Plutonium des compendiums du monde ----
