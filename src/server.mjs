@@ -33,7 +33,7 @@ import { TABLE_TOOLS, CARD_TOOLS, handleTable, handleCards } from "./tables.mjs"
 import { resolveTarget, propose, applyDamage } from "./targets.mjs";
 import { diffUpdates, saveSnapshot, finalizeActorSnapshot, currentDocs, listSnapshots, showSnapshot, restoreSnapshot } from "./snapshots.mjs";
 import { captureActorState, summarizeLevelPlan } from "./actor-progress.mjs";
-import { rulesQuery } from "./rules-api.mjs";
+import { rulesQuery, rulesGlossary } from "./rules-api.mjs";
 import { planMulticlass } from "./actor-multiclass.mjs";
 import { planMulticlassSpells } from "./actor-multiclass-spells.mjs";
 import { planActorEdits } from "./actor-edit.mjs";
@@ -192,11 +192,12 @@ export const TOOL_DEFINITIONS = [
       level: { type: "number", description: "Niveau de sort" }, limit: { type: "number", default: 25 } } } },
   { name: "get_compendium_entry", description: "Lit une entrée de compendium (traduite en FR si possible).",
     inputSchema: { type: "object", required: ["pack", "id"], properties: { pack: { type: "string" }, id: { type: "string" }, path: { type: "string" } } } },
-  { name: "rules_list_sources", description: "Liste les livres de règles D&D 2024 indexés et accessibles : SRD officiel pour tous, PDF privés autorisés suivant le rôle. Aucun document privé n'est chargé dans le contexte.",
+  { name: "rules_list_sources", description: "Liste les livres de règles D&D indexés (en anglais) et accessibles, avec leur édition (2024, 2014, 2014-compatible ou unknown) : SRD 5.2.1 officiel (2024) pour tous, PDF privés autorisés suivant le rôle. Aucun document privé n'est chargé dans le contexte.",
     inputSchema: { type: "object", properties: {} } },
-  { name: "rules_search", description: "Recherche BM25 de passages précis dans le SRD 5.2.1 et les PDF indexés accessibles à l'utilisateur. Renvoie le livre, la page PDF, un extrait borné et l'URL officielle du SRD seulement ; aucune invention de référence.",
+  { name: "rules_search", description: "Recherche BM25 de passages précis dans le corpus anglais (SRD 5.2.1 et PDF indexés accessibles, livres 2014 et 2024 mélangés). Les noms français (sorts, aptitudes, dons, objets, espèces, états, compétences…) sont convertis en noms anglais d'après les traductions installées : la réponse donne query_en et, par résultat, l'édition du livre et les correspondances FR (fr_terms). Pour valider des règles 2024, passer edition=\"2024\". Aucune invention de référence.",
     inputSchema: { type: "object", required: ["query"], properties: {
-      query: { type: "string", minLength: 2, maxLength: 500, description: "Termes anglais à rechercher dans les règles" },
+      query: { type: "string", minLength: 2, maxLength: 500, description: "Termes à rechercher, en anglais ou en français (convertis en anglais)" },
+      edition: { type: "string", default: "all", description: "Filtre d'édition des livres : 2024, 2014, 2014-compatible, unknown, plusieurs séparées par des virgules, ou all (défaut). Pour valider des règles 2024 : 2024" },
       source: { type: "string", default: "all", description: "all, srd, ou ID de livre renvoyé par rules_list_sources" },
       limit: { type: "integer", minimum: 1, maximum: 8, default: 4, description: "Nombre maximal de passages renvoyés (1–8)" } } } },
   { name: "rules_read_page", description: "Lit une page PDF réellement indexée, par fenêtre de 6000 caractères et sans exposer les livres réservés au MJ aux joueurs.",
@@ -457,7 +458,10 @@ async function runTool(session, params, { rulesAudience } = {}) {
         case "rules_list_sources":
         case "rules_search":
         case "rules_read_page": {
-          try { return out(await rulesQuery(params.name, a, { foundryRole: fs.user?.role, audience: rulesAudience })); }
+          // French terms are mapped to English names from the installed translation modules.
+          const glossary = params.name === "rules_search"
+            ? async () => rulesGlossary((await packsOf(fs).catch(() => [])).map(p => p.id)) : undefined;
+          try { return out(await rulesQuery(params.name, a, { foundryRole: fs.user?.role, audience: rulesAudience, glossary })); }
           catch (error) {
             console.error(`[rules-mcp] ${params.name} failed: ${error.message}`);
             return { isError: true, content: [{ type: "text", text:
