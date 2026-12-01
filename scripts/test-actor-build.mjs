@@ -685,3 +685,29 @@ test("a cantrip chosen through a class feature counts toward the raised class ca
   assert.deepEqual(f.writes, []);
   void bless;
 });
+
+test("permanently granted class cantrips only fill an effect bonus, never ordinary picks", async () => {
+  for (const [withEffect, expected] of [[true, 2], [false, 2]]) {
+    const f = fixture();
+    withSelectedSpellsAndGear(f);
+    const clsId = f.sources[0].system.identifier;
+    f.sources[0].system.spellcasting = { progression: "full", ability: "wis" };
+    f.sources[0].system.advancement.push({ _id: id("cantripScale"), type: "ScaleValue",
+      configuration: { identifier: "cantrips-known", scale: { 1: { value: 2 } } } });
+    const wispUuid = source("dnd5e.spells24", "wispCantrip");
+    f.sources.push({ _id: id("wispCantrip"), name: "Wisp", type: "spell", _stats: { compendiumSource: wispUuid },
+      system: { source: { rules: "2024" }, advancement: [], level: 0, identifier: "wisp", method: "spell" } });
+    const featUuid = source("dnd5e.classes24", "grantFeature");
+    f.sources.push({ _id: id("grantFeature"), name: "Fixture Grant", type: "feat", _stats: { compendiumSource: featUuid },
+      effects: withEffect ? [{ _id: id("grantEffect"), name: "Grant", disabled: false,
+        system: { changes: [{ key: `system.scale.${clsId}.cantrips-known.value`, type: "add", value: 1 }] } }] : [],
+      system: { source: { rules: "2024" }, type: { value: "class" }, advancement: [{ _id: id("wispGrant"), type: "ItemGrant", level: 0,
+        configuration: { items: [{ uuid: wispUuid }], spell: { method: "spell", prepared: 2 } } }] } });
+    f.sources[0].system.advancement.push({ _id: id("featureGrant"), type: "ItemGrant", level: 1,
+      configuration: { items: [{ uuid: featUuid }] } });
+    const p = await planActorBuild(f.session, request({ spells: "selected" }));
+    const cantrips = p.choix_requis.find(x => x.id === "spells:cantrips");
+    assert.equal(cantrips?.nombre, expected, `effect=${withEffect}: ${JSON.stringify(p.choix_requis.map(x => [x.id, x.nombre]))}`);
+    assert.deepEqual(f.writes, []);
+  }
+});
