@@ -185,3 +185,25 @@ test("actor_sheet : utilisations restantes/max, maîtrises d'armes et vitesse av
   assert.match(s.vitesse, /12 m/);
   assert.match(s.vitesse, /9 m/);
 });
+
+test("actor_sheet : vitesses de l'espèce dnd5e 6 (movement.speeds) et unités par défaut du réglage métrique", async () => {
+  const actor = hero([wizardClass, { _id: id("species"), name: "Folk", type: "race",
+    system: { movement: { units: null, speeds: { walk: 9, fly: "", swim: "" } } } }]);
+  actor.system.attributes.movement = { units: null, hover: false };
+  const { session } = fakeWorld({ docs: { Actor: [actor] } });
+  const metric = await call({ ...session, async doc(action, type, op) {
+    if (type === "Setting") return [{ key: "dnd5e.metricLengthUnits", value: "true" }];
+    return session.doc(action, type, op);
+  } }, "actor_sheet", { actor: ACTOR });
+  assert.equal(metric.error, undefined, metric.text);
+  assert.match(metric.body.vitesse, /\b9 m\b/);
+});
+
+test("@scale : identifiant d'échelle vide déduit du titre, comme dnd5e", async () => {
+  const uses = await import("../src/uses.mjs");
+  const cls = { _id: id("classtitle"), name: "Brute", type: "class", system: { identifier: "brute", levels: 3,
+    advancement: { [id("advtitle")]: { _id: id("advtitle"), type: "ScaleValue", name: "Furies",
+      configuration: { identifier: "", type: "number", scale: { 1: { value: 2 }, 3: { value: 3 } } } } } } };
+  assert.equal(uses.usesMax({ max: "@scale.brute.furies" }, uses.actorRollData(hero([cls]))), 3);
+});
+

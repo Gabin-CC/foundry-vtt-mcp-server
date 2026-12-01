@@ -68,9 +68,12 @@ export function actorRollData(actor) {
       if (data.classes[item.system?.classIdentifier]) data.classes[item.system.classIdentifier].subclass = data.subclasses[id];
     }
     for (const adv of advancementList(item)) {
-      if (adv?.type !== "ScaleValue" || !adv.configuration?.identifier) continue;
+      if (adv?.type !== "ScaleValue") continue;
+      // identifiant vide : dnd5e le déduit du titre (« Rages » → @scale.barbarian.rages)
+      const key = adv.configuration?.identifier || slug(adv.title || adv.name);
+      if (!key) continue;
       const v = scaleValue(adv, lvl);
-      if (v) (data.scale[id] ??= {})[adv.configuration.identifier] = v;
+      if (v) (data.scale[id] ??= {})[key] = v;
     }
   }
   return data;
