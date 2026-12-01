@@ -1,5 +1,5 @@
 /** Read-only verification of recorded D&D 2024 advancement decisions. */
-import { fetchUuid } from "./advancement.mjs";
+import { fetchUuid, spellLists } from "./advancement.mjs";
 import { isOfficial2024Uuid } from "./subclass-spells.mjs";
 
 const UUID = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/;
@@ -142,8 +142,75 @@ export async function auditRecordedAdvancements(fs, actor, sources, check) {
     await verifyFeatChoice(root, pairs[0][0], pairs[0][1], src, null, acquisitionForStep(root, milestone));
   }
 
+  // Spell choices (e.g. a feat granting spells from class lists) are proven by
+  // the exact official spell source: its 2024 level and its presence on one
+  // of the restricted official class spell lists. Anything unreadable stays
+  // unverified; only a proven violation is an error.
+  async function checkSpellChoice(root, saved, config, level, src) {
+    const groups = entries(config.choices);
+    const added = saved.value?.added || {};
+    if (!groups.length || groups.some(([at, rule]) => !/^\d+$/.test(at) || !Number.isInteger(Number(rule?.count)) || Number(rule.count) < 0) ||
+        entries(added).some(([at, value]) => !/^\d+$/.test(at) || !object(value))) {
+      check("unverified", "spell_choice_configuration_unreadable", `${root.name}: official spell choice counts or saved choices cannot be read reliably.`, root._id, [src]);
+      return;
+    }
+    const configured = new Map(groups);
+    for (const [at, value] of entries(added)) if (!configured.has(at) && entries(value).length)
+      check("unverified", "unknown_spell_choice_group", `${root.name}: a saved spell choice group is absent from the official source.`, root._id, [src]);
+    const restriction = config.restriction || {};
+    const classLists = (restriction.list || []).filter(Boolean);
+    const wantedLevel = /^\d+$/.test(String(restriction.level ?? "")) ? Number(restriction.level) : null;
+    if ((restriction.level ?? "") !== "" && wantedLevel == null)
+      check("unverified", "spell_choice_level_rule_unverified", `${root.name}: the spell level restriction "${restriction.level}" cannot be checked from a fixed level.`, root._id, [src]);
+    if ((restriction.school || []).length || classLists.some(k => !/^class:[a-z0-9-]+$/.test(k)))
+      check("unverified", "spell_choice_extra_restriction", `${root.name}: additional official spell restrictions require separate review.`, root._id, [src]);
+    const lists = classLists.length ? await spellLists(fs) : new Map();
+    for (const [at, rule] of groups) {
+      const pairs = entries(added[at]).filter(([, uuid]) => !!uuid);
+      if (Number(at) > level) {
+        if (pairs.length) check("error", "future_spell_choice_recorded", `${root.name}: a spell is selected at future level ${at}.`, root._id, [src]);
+        continue;
+      }
+      if (pairs.length > Number(rule.count))
+        check("error", "too_many_recorded_spell_choices", `${root.name}: saved spell choices exceed the ${rule.count} official options at level ${at}.`, root._id, [src]);
+      else if (pairs.length < Number(rule.count))
+        check("unverified", "incomplete_recorded_spell_choices", `${root.name}: not every spell choice at level ${at} is saved.`, root._id, [src]);
+      for (const [recordedId, uuid] of pairs) {
+        const owned = byId.get(recordedId);
+        if (!owned || owned.type !== "spell" || sourceUuid(owned) !== uuid) {
+          check("unverified", "stale_spell_choice_item_id", `${root.name}: a saved spell choice no longer identifies an owned spell with that source.`, recordedId, [src, uuid]);
+          continue;
+        }
+        if (!isOfficial2024Uuid(uuid)) {
+          check("unverified", "spell_choice_source_unverified", `${owned.name}: chosen spell source is not a verified official 2024 compendium.`, recordedId, [src, uuid]);
+          continue;
+        }
+        let spell;
+        try { spell = await fetchUuid(fs, uuid); }
+        catch { check("unverified", "spell_choice_source_unavailable", `${owned.name}: the official spell source cannot be loaded.`, recordedId, [src, uuid]); continue; }
+        if (spell.__pack !== PACK.exec(uuid)?.[1] || spell.type !== "spell" || spell.system?.source?.rules !== "2024") {
+          check("unverified", "spell_choice_source_unverified", `${owned.name}: chosen spell source is not an exact official 2024 spell.`, recordedId, [src, uuid]);
+          continue;
+        }
+        if (wantedLevel != null && Number(spell.system?.level) !== wantedLevel) {
+          check("error", "spell_choice_level_mismatch", `${owned.name}: official level ${spell.system?.level} violates the level ${wantedLevel} restriction.`, recordedId, [src, uuid]);
+          continue;
+        }
+        if (classLists.length) {
+          const known = classLists.filter(k => lists.get(k)?.size);
+          if (known.some(k => lists.get(k).has(uuid))) continue;
+          if (known.length === classLists.length)
+            check("error", "spell_choice_list_mismatch", `${owned.name}: absent from every allowed official spell list (${classLists.join(", ")}).`, recordedId, [src, uuid]);
+          else
+            check("unverified", "spell_choice_list_unavailable", `${owned.name}: some allowed official spell lists are not installed (${classLists.filter(k => !known.includes(k)).join(", ")}).`, recordedId, [src, uuid]);
+        }
+      }
+    }
+  }
+
   async function checkItemChoice(root, saved, official, level, src) {
     const config = official.configuration || {};
+    if (config.type === "spell") { await checkSpellChoice(root, saved, config, level, src); return; }
     if (config.type !== "feat") {
       check("unverified", "item_choice_type_unverified", `${root.name}: this official ItemChoice is not a feat selection.`, root._id, [src]);
       return;

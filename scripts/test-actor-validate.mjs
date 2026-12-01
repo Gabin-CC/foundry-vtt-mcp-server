@@ -1598,3 +1598,35 @@ test("a subclass-granted spell without sourceClass stays unattributed even with 
     "Class/subclass grants must carry their class: dnd5e derives the casting ability from sourceClass");
   assert.deepEqual(f.writes, []);
 });
+
+function spellChoiceFixture(chosen) {
+  const f = nestedFeatChoiceFixture();
+  const advId = id("spellItemChoice");
+  const config = { type: "spell", allowDrops: true, pool: [], choices: { "0": { count: chosen.length, replacement: false } },
+    restriction: { list: ["class:wizard", "class:paladin"], level: "0" }, spell: { ability: ["int"], method: "", prepared: 0 } };
+  f.featDocs.push({ _id: id("initiate"), name: "Fixture Initiate", type: "feat", system: {
+    source: { rules: "2024" }, type: { value: "feat", subtype: "origin" }, prerequisites: { level: null, repeatable: false },
+    advancement: { [advId]: { _id: advId, type: "ItemChoice", configuration: config, value: {} } } } });
+  const owned = chosen.map(key => ({ ...makeSpell(key, 0, ""), _id: id(`chosen${key}`),
+    flags: { dnd5e: { advancementOrigin: `${id("ownedInitiate")}.${advId}` } } }));
+  f.actor.items.push({ _id: id("ownedInitiate"), name: "Fixture Initiate", type: "feat",
+    _stats: { compendiumSource: featUuid("initiate") }, system: { source: { rules: "2024" },
+      advancement: { [advId]: { _id: advId, type: "ItemChoice", configuration: structuredClone(config),
+        value: { added: { "0": Object.fromEntries(owned.map(s => [s._id, s._stats.compendiumSource])) } } } } } }, ...owned);
+  return { ...f, owned };
+}
+
+test("spell ItemChoice grants are verified against the official level and class lists", async () => {
+  const ok = spellChoiceFixture(["magehand", "light"]);
+  const good = await audit(ok.fs);
+  assert.ok(!good.diagnostics.some(d => d.subject === id("ownedInitiate") && d.code === "item_choice_type_unverified"),
+    "A spell ItemChoice is checked, not left as an unsupported choice type");
+  assert.ok(!good.diagnostics.some(d => /^spell_choice_/.test(d.code)), JSON.stringify(good.diagnostics.filter(d => /spell_choice/.test(d.code))));
+  const wrongLevel = spellChoiceFixture(["magehand", "fireball"]);
+  const level = await audit(wrongLevel.fs);
+  assert.ok(level.diagnostics.some(d => d.code === "spell_choice_level_mismatch" && d.severity === "error" && d.subject === id("chosenfireball")));
+  const offList = spellChoiceFixture(["acid"]);
+  const list = await audit(offList.fs);
+  assert.ok(list.diagnostics.some(d => d.code === "spell_choice_list_mismatch" && d.severity === "error" && d.subject === id("chosenacid")));
+  assert.deepEqual(ok.writes, []);
+});
