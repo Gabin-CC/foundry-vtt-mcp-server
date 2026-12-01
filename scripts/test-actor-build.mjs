@@ -697,6 +697,8 @@ test("permanently granted class cantrips only fill an effect bonus, never ordina
     const wispUuid = source("dnd5e.spells24", "wispCantrip");
     f.sources.push({ _id: id("wispCantrip"), name: "Wisp", type: "spell", _stats: { compendiumSource: wispUuid },
       system: { source: { rules: "2024" }, advancement: [], level: 0, identifier: "wisp", method: "spell" } });
+    // An ordinary class cantrip whose compendium data stores prepared = 2 is still an ordinary pick.
+    f.sources.at(-1).system.prepared = 2;
     const featUuid = source("dnd5e.classes24", "grantFeature");
     f.sources.push({ _id: id("grantFeature"), name: "Fixture Grant", type: "feat", _stats: { compendiumSource: featUuid },
       effects: withEffect ? [{ _id: id("grantEffect"), name: "Grant", disabled: false,
@@ -710,4 +712,13 @@ test("permanently granted class cantrips only fill an effect bonus, never ordina
     assert.equal(cantrips?.nombre, expected, `effect=${withEffect}: ${JSON.stringify(p.choix_requis.map(x => [x.id, x.nombre]))}`);
     assert.deepEqual(f.writes, []);
   }
+});
+
+test("an ordinary class cantrip with a stored always-prepared flag still consumes a pick on an existing actor", async () => {
+  const { classCantripsNeeded } = await import("../src/spells.mjs");
+  const cls = { system: { advancement: [{ type: "ScaleValue", configuration: { identifier: "cantrips-known", scale: { 1: { value: 3 } } } }] } };
+  const actor = { items: [
+    { type: "spell", system: { level: 0, sourceClass: "druid", prepared: 2 } },
+    { type: "spell", system: { level: 0, sourceClass: "druid", prepared: 2 }, flags: { dnd5e: { advancementOrigin: "sub.grant" } } }] };
+  assert.equal(classCantripsNeeded(actor, cls, "druid", 1).need, 2, "the stored flag is not a grant; the advancement-made one is");
 });

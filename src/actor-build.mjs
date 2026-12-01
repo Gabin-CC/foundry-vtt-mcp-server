@@ -83,6 +83,7 @@ export async function planActorBuild(fs, input = {}) {
         const owner = s.item?.type === "class" || s.item?.type === "subclass" ||
           (s.item?.type === "feat" && s.item.system?.type?.value === "class");
         if (root.type === "class" && owner) plannedClassSpells.push({ type: "spell", name: d.doc.name,
+          flags: { dnd5e: { advancementOrigin: `planned.${s.adv?._id || "grant"}` } },
           system: { level: Number(d.doc.system?.level) || 0, sourceClass: doc.system?.identifier,
             prepared: Number(s.spell?.prepared ?? d.doc.system?.prepared) || 0 } });
       } else if (d.doc) plannedFeatures.push(d.doc);
