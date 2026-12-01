@@ -234,15 +234,22 @@ async function speciesFeatures(fs, raw) {
   for (const p of (await packsOf(fs)).filter(p => p.type === "Item" && String(p.id || "").startsWith("world.")))
     for (const x of await packIndex(fs, p.id, ["flags.plutonium.hash", "flags.plutonium.page"]))
       if (x.type === "feat") consider(x.flags?.plutonium?.hash, x.flags?.plutonium?.page, `Compendium.${p.id}.Item.${x._id}`);
+  for (const x of await actorOriginals(fs, "raceFeature")) consider(x.hash, x.page, x.uuid);
+  return [...found.values()];
+}
+
+/** Original Plutonium imports embedded on world actors (copies excluded), by Plutonium page. */
+async function actorOriginals(fs, page) {
   fs._synActors ??= (async () => { try { return await fs.doc("get", "Actor", { query: {} }); } catch { return []; } })();
+  const out = [];
   for (const actor of await fs._synActors || [])
     for (const it of actor.items || []) {
-      if (it.type !== "feat") continue;
+      if (it.type !== "feat" || it.flags?.plutonium?.page !== page || !it.flags?.plutonium?.hash) continue;
       const copied = String(it._stats?.compendiumSource || it.flags?.dnd5e?.sourceId || "");
       if (copied && copied !== `Actor.${actor._id}.Item.${it._id}`) continue; // a copy, not the original import
-      consider(it.flags?.plutonium?.hash, it.flags?.plutonium?.page, `Actor.${actor._id}.Item.${it._id}`);
+      out.push({ uuid: `Actor.${actor._id}.Item.${it._id}`, name: it.name, hash: decode(it.flags.plutonium.hash), page });
     }
-  return [...found.values()];
+  return out;
 }
 
 // ---- sous-classe ----
@@ -258,9 +265,17 @@ async function subclass(fs, raw) {
   const adv = [];
   // aptitudes : compendiums du monde (aptitudes Plutonium), rangées par niveau
   const byLevel = {};
+  const seen = new Set();
   for (const x of await pluFeatures(fs)) {
     const lm = re.exec(x.hash);
-    if (lm) (byLevel[lm[1]] ??= []).push(x);
+    if (lm) { (byLevel[lm[1]] ??= []).push(x); seen.add(x.hash.toLowerCase()); }
+  }
+  // Sub-features Plutonium only imported onto a character (absent from every
+  // compendium) still exist in this world: use the original embedded import
+  // (never a copy), as for species traits.
+  for (const x of await actorOriginals(fs, "subclassFeature")) {
+    const lm = re.exec(x.hash);
+    if (lm && !seen.has(x.hash.toLowerCase())) { (byLevel[lm[1]] ??= []).push(x); seen.add(x.hash.toLowerCase()); }
   }
   for (const [lv, list] of Object.entries(byLevel))
     adv.push(grant(sid(raw._id, "feat", lv), list.map(x => x.uuid), Number(lv), null, "Features"));
