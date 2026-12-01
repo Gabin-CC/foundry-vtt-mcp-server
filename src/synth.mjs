@@ -282,8 +282,11 @@ async function subclass(fs, raw) {
     adv.push(grant(sid(raw._id, "feat", lv), list.map(x => x.uuid), Number(lv), null, "Features"));
   // Choices stated by the sub-features (e.g. "You learn three maneuvers of your choice", a tool or
   // class-skill proficiency of your choice): rebuilt as dnd5e choices so they are asked, never skipped.
+  // An umbrella feature and its sub-feature may state the same choice: keep it once.
+  const seenChoice = new Set();
   for (const [lv, list] of Object.entries(byLevel))
-    for (const x of list) adv.push(...await featureChoices(fs, raw, cls, Number(lv), x));
+    for (const x of list) for (const a of await featureChoices(fs, raw, cls, Number(lv), x))
+      if (!seenChoice.has(a._id)) { seenChoice.add(a._id); adv.push(a); }
   // sorts de sous-classe : table « <Classe> Level | Spells » de la description (« 3 » ou « 3rd »)
   const html = raw.system?.description?.value || "";
   for (const row of html.matchAll(/<tr[^>]*>\s*<td[^>]*>\s*(\d+)(?:st|nd|rd|th)?\s*<\/td>\s*<td[^>]*>(.*?)<\/td>\s*<\/tr>/gis)) {
@@ -360,7 +363,7 @@ export async function featureChoices(fs, raw, cls, level, feature) {
     const pool = await classSkillPool(fs, norm(cls));
     if (pool.length) traitChoices.push({ count: num(skill[1]), pool });
   }
-  if (traitChoices.length) adv.push({ _id: sid(raw._id, "trait", level, feature.name), type: "Trait", level, title: feature.name,
+  if (traitChoices.length) adv.push({ _id: sid(raw._id, "trait", level, JSON.stringify(traitChoices)), type: "Trait", level, title: feature.name,
     configuration: { mode: "default", allowReplacements: false, grants: [], choices: traitChoices }, value: {} });
   return adv;
 }
