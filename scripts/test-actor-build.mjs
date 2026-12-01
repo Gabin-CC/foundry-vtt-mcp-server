@@ -610,3 +610,24 @@ test("duplicate target names are rejected before applying any changes", async ()
   assert.equal(res.isError, true);
   assert.deepEqual(f.writes, []);
 });
+
+test("preflight counts cantrip bonuses from granted features (e.g. Thaumaturge) like the created actor", async () => {
+  const f = fixture();
+  withSelectedSpellsAndGear(f);
+  f.sources[0].system.spellcasting = { progression: "full", ability: "wis" };
+  f.sources[0].system.advancement.push({ _id: id("cantripScale"), type: "ScaleValue",
+    configuration: { identifier: "cantrips-known", scale: { 1: { value: 1 } } } });
+  const featUuid = source("dnd5e.classes24", "thaumaturge");
+  f.sources.push({ _id: id("thaumaturge"), name: "Divine Order: Thaumaturge", type: "feat",
+    _stats: { compendiumSource: featUuid },
+    effects: [{ _id: id("thaumEffect"), name: "Thaumaturge", disabled: false,
+      system: { changes: [{ key: `system.scale.${f.sources[0].system.identifier}.cantrips-known.value`, type: "add", value: 1 }] } }],
+    system: { source: { rules: "2024" }, advancement: [] } });
+  f.sources[0].system.advancement.push({ _id: id("thaumGrant"), type: "ItemGrant", level: 1,
+    configuration: { items: [{ uuid: featUuid }] } });
+  const p = await planActorBuild(f.session, request({ spells: "selected" }));
+  const cantrips = p.choix_requis.find(x => x.id === "spells:cantrips");
+  assert.ok(cantrips, JSON.stringify(p.choix_requis.map(x => x.id)));
+  assert.equal(cantrips.nombre, 2);
+  assert.deepEqual(f.writes, []);
+});
