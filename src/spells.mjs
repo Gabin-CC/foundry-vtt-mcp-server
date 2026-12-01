@@ -27,6 +27,21 @@ export function scaleBonus(actor, clsId, identifier) {
   return b;
 }
 
+/**
+ * Class cantrips still to choose. A feature that raises the cantrip scale
+ * through an effect *and* grants its own cantrip (e.g. an order granting an
+ * extra cantrip) fills that bonus with the granted spell; other permanently
+ * granted cantrips (e.g. a subclass list) do not consume ordinary picks.
+ */
+export function classCantripsNeeded(actor, cls, id, level) {
+  const bonus = scaleBonus(actor, id, "cantrips-known");
+  const max = (scaleAt(cls, "cantrips-known", level) ?? 0) + bonus;
+  const own = (actor.items || []).filter(i => i.type === "spell" && Number(i.system?.level) === 0 && i.system?.sourceClass === id);
+  const granted = own.filter(i => Number(i.system?.prepared) === 2).length;
+  const chosen = own.length - granted;
+  return { max, chosen, need: Math.max(0, max - Math.min(bonus, granted) - chosen) };
+}
+
 /** Nom anglais normalisé, sans le possessif d'un sorcier célèbre en tête (« Tenser's », « Mordenkainen’s »…). */
 // (seulement s'il reste au moins deux mots : « Hunter's Mark » reste tel quel)
 export const spellKey = name => {
@@ -105,10 +120,8 @@ export async function planClassSpells(fs, actor, cls, level, choices) {
   };
 
   // sorts mineurs
-  const cantripMax = (scaleAt(cls, "cantrips-known", level) ?? 0) + scaleBonus(actor, id, "cantrips-known");
-  const ownCantrips = (actor.items || []).filter(i => i.type === "spell" && Number(i.system?.level) === 0 && i.system?.sourceClass === id).length;
   const cantripPool = list.filter(s => s.level === 0 && !have.has(s.key));
-  const needC = Math.max(0, cantripMax - ownCantrips);
+  const needC = classCantripsNeeded(actor, cls, id, level).need;
   let cantrips = [];
   if (needC) {
     cantrips = await pickAny(choices["spells:cantrips"], cantripPool, l => l === 0);
@@ -157,15 +170,14 @@ export async function planSelectedClassSpells(fs, actor, cls, level, choices = {
   const excluded = new Set([...have, ...grantedUuids]);
   const allowed = list.filter(s => eligibility.allowed.has(s.uuid) && s.rules === "2024" &&
     !excluded.has(s.uuid) && !haveKeys.has(norm(s.key)));
-  const cantripMax = (scaleAt(cls, "cantrips-known", level) ?? 0) + scaleBonus(actor, id, "cantrips-known");
-  const alreadyCantrips = (actor.items || []).filter(i => i.type === "spell" &&
-    Number(i.system?.level) === 0 && i.system?.sourceClass === id).length;
+  const cantripPlan = classCantripsNeeded(actor, cls, id, level);
+  const cantripMax = cantripPlan.max;
   const preparedMax = scaleAt(cls, "max-prepared", level);
   if (preparedMax == null && cantripMax === 0)
     throw new Error(`${cls.name}: no supported 2024 prepared-spell progression; use spells=none.`);
   const alreadyPrepared = (actor.items || []).filter(i => i.type === "spell" &&
     Number(i.system?.prepared) === 1 && i.system?.sourceClass === id).length;
-  const needCantrips = Math.max(0, cantripMax - alreadyCantrips);
+  const needCantrips = cantripPlan.need;
   const needPrepared = Math.max(0, (preparedMax || 0) - alreadyPrepared);
   const pending = [];
 
@@ -242,9 +254,7 @@ export async function applyClassSpells(fs, actor, step, classItemId) {
   const itemKey = i => step.perClass ? spellKey(i.system?.identifier || i.name) : i.system?.identifier || norm(i.name);
   const selectionKey = s => step.perClass ? spellKey(s.key) : s.key;
   const have = new Set((actor.items || []).filter(own).map(itemKey));
-  const cMax = (scaleAt(step.cls, "cantrips-known", step.level) ?? 0) + scaleBonus(actor, id, "cantrips-known");
-  const cOwn = (actor.items || []).filter(i => i.type === "spell" && Number(i.system?.level) === 0 && i.system?.sourceClass === id).length;
-  step.cantrips = step.cantrips.filter(c => !have.has(selectionKey(c))).slice(0, Math.max(0, cMax - cOwn));
+  step.cantrips = step.cantrips.filter(c => !have.has(selectionKey(c))).slice(0, classCantripsNeeded(actor, step.cls, id, step.level).need);
   const replacementKinds = new Map(replacements.map(r => [r.to.uuid, r.kind]));
   for (const s of [...step.cantrips, ...step.leveled, ...replacements.map(r => r.to)]) {
     if (have.has(selectionKey(s))) continue;
