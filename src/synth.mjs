@@ -399,6 +399,34 @@ export async function rebuiltAdvancements(fs, doc, raw) {
   return [];
 }
 
+/**
+ * A Plutonium subclass whose world-compendium entry was given hand-written advancements may still
+ * lack sub-features or stated choices its book grants. Return only what those advancements do not
+ * already cover: granted items absent from every existing grant, choices of a kind not yet present.
+ */
+export async function supplementAdvancements(fs, existing, doc, raw) {
+  if (doc?.type !== "subclass") return [];
+  const covered = new Set(existing.filter(a => a.type === "ItemGrant")
+    .flatMap(a => (a.configuration?.items || []).map(i => typeof i === "string" ? i : i.uuid)));
+  const has = new Set(existing.map(a => a._id));
+  const out = [];
+  for (const a of await rebuiltAdvancements(fs, doc, raw)) {
+    if (has.has(a._id)) continue;
+    if (a.type === "ItemGrant") {
+      // spell tables are curated separately (translated or patched spells): only sub-features are supplemented
+      if (a.configuration?.spell) continue;
+      const items = (a.configuration?.items || []).filter(i => !covered.has(i.uuid));
+      if (items.length) out.push({ ...a, configuration: { ...a.configuration, items } });
+    } else if (a.type === "ItemChoice") {
+      const sub = a.configuration?.restriction?.subtype;
+      if (!existing.some(e => e.type === "ItemChoice" && e.configuration?.restriction?.subtype === sub)) out.push(a);
+    } else if (a.type === "Trait") {
+      if (!existing.some(e => e.type === "Trait" && Number(e.level || 0) === Number(a.level || 0))) out.push(a);
+    }
+  }
+  return out;
+}
+
 // ---- aptitudes Plutonium des compendiums du monde ----
 const decode = h => { try { return decodeURIComponent(String(h || "")); } catch { return String(h || ""); } };
 const esc = x => String(x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -557,7 +585,15 @@ export async function synthesize(fs, doc, raw = doc) {
   // already has its own trait/grant advancements.
   const merge = existing.length && !grants.length && (["subclass", "class"].includes(doc.type) ||
     (doc.type === "race" && !existing.some(a => a.type === "Trait")));
-  if (existing.length && !merge) return doc;
+  if (existing.length && !merge) {
+    // Curated Plutonium subclass: keep its advancements, add only what the book grants and they lack.
+    let extra = [];
+    try { extra = await supplementAdvancements(fs, existing, doc, raw); } catch { extra = []; }
+    if (!extra.length) return doc;
+    doc.system.advancement = Object.fromEntries([...existing, ...extra].map(a => [a._id, a]));
+    doc.flags = { ...(doc.flags || {}), mcp: { ...(doc.flags?.mcp || {}), synthesizedAdvancement: true } };
+    return doc;
+  }
   let r = null;
   try {
     if (doc.type === "background") r = await background(fs, raw);

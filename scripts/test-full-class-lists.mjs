@@ -197,3 +197,47 @@ test("an artisan's-tools proficiency choice lists the installed 2024 artisan too
   const done = await plan(fs, { items: [], system: {} }, item, { fromLevel: 1, toLevel: 3, choices: { [`${id("tr")}@3`]: ["tool:art:alchemist"] } });
   assert.deepEqual(done.pending, []);
 });
+
+test("a curated Plutonium subclass keeps its advancements and gains only the missing sub-features", async () => {
+  const { synthesize } = await import("../src/synth.mjs");
+  const sf = (itemId, hash) => ({ _id: itemId, name: itemId, type: "feat", system: { description: { value: "" } },
+    flags: { plutonium: { page: "subclassFeature", hash } }, _stats: { compendiumSource: `Actor.${id("orig2")}.Item.${itemId}` } });
+  const actors = [{ _id: id("orig2"), items: [sf(id("flare"), "flare_cleric_xphb_fix_xphb_3_xphb")] }];
+  const curatedUuid = "Compendium.world.fixture.Item.curatedUmbrella0";
+  const fs = { async worldData() { return { packs: [{ id: "world.fixture", type: "Item" }] }; },
+    async doc(action, type, opts = {}) {
+      if (type === "Actor") return structuredClone(actors);
+      if (opts.pack === "world.fixture") return [{ _id: "curatedUmbrella0", name: "Umbrella", type: "feat",
+        flags: { plutonium: { page: "subclassFeature", hash: "umbrella_cleric_xphb_fix_xphb_3_xphb" } } }];
+      return [];
+    } };
+  const sub = { _id: id("curatedSub"), name: "Curated", type: "subclass",
+    flags: { plutonium: { hash: "cleric_xphb,state:sub_fix_xphb=b1" } },
+    system: { description: { value: "" }, advancement: { handMade3: { _id: "handMade3", type: "ItemGrant", level: 3,
+      configuration: { items: [{ uuid: curatedUuid }] }, value: {} } } } };
+  const doc = await synthesize(fs, structuredClone(sub), structuredClone(sub));
+  const adv = Object.values(doc.system.advancement);
+  assert.ok(adv.some(a => a._id === "handMade3"), "hand-written advancement kept");
+  const extra = adv.filter(a => a._id !== "handMade3");
+  assert.deepEqual(extra.flatMap(a => a.configuration.items.map(i => i.uuid)), [`Actor.${id("orig2")}.Item.${id("flare")}`],
+    "only the sub-feature missing from the curated grants is added");
+});
+
+test("a feat choice may record the original 2024 import of an option named by the official pool", async () => {
+  const { auditRecordedAdvancements } = await import("../src/advancement-audit.mjs");
+  const original = `Actor.${id("orig3")}.Item.${id("option")}`;
+  const option = { _id: id("option"), name: "Option", type: "feat", system: { type: { value: "class", subtype: "maneuver" }, source: { rules: "2024" } } };
+  const fs = { async worldData() { return { packs: [] }; },
+    async doc(action, type, opts = {}) { return type === "Item" && opts.parentUuid === `Actor.${id("orig3")}` ? [structuredClone(option)] : []; } };
+  const choice = { _id: id("chooseOpt"), type: "ItemChoice", configuration: { type: "feat", allowDrops: true,
+    pool: [{ uuid: original }], choices: { 3: { count: 1 } }, restriction: { type: "class", subtype: "maneuver" } } };
+  const embedded = { _id: id("subEmb"), name: "Sub", type: "subclass",
+    system: { advancement: [{ ...choice, value: { added: { 3: { [id("ownOpt")]: original } } } }] } };
+  const actor = { items: [{ _id: id("clsF"), type: "class", system: { levels: 3 } }, embedded,
+    { _id: id("ownOpt"), type: "feat", name: "Option", _stats: { compendiumSource: original } }] };
+  const found = [];
+  await auditRecordedAdvancements(fs, actor, [{ embedded, official: { system: { advancement: [choice] } }, level: 3,
+    uuid: "Compendium.world.fixture.Item.subSource000000" }], (severity, code) => found.push(`${severity}:${code}`));
+  assert.ok(!found.some(c => c.includes("invalid_recorded_feat")), found.join(","));
+  assert.ok(!found.some(c => c.startsWith("error")), found.join(","));
+});
