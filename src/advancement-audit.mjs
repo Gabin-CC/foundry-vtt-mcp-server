@@ -72,6 +72,13 @@ export async function auditRecordedAdvancements(fs, actor, sources, check) {
     return milestone === 0 || milestone === parent.at ? parent : { lower: parent.lower, exact: null };
   };
 
+  // A species never changes during play: a "race:<identifier>" prerequisite
+  // (e.g. a lineage limited to one species) is proven by the owned species.
+  const speciesPrerequisiteMet = value => {
+    const m = /^race:([a-z0-9-]+)$/.exec(String(value || ""));
+    return !!m && owned.some(i => i.type === "race" && String(i.system?.identifier || "").toLowerCase() === m[1]);
+  };
+
   async function verifyFeatChoice(root, recordedId, uuid, src, restriction = null, acquisition = null) {
     const matching = owned.filter(item => item.type === "feat" && sourceUuid(item) === uuid);
     const direct = byId.get(recordedId);
@@ -129,6 +136,7 @@ export async function auditRecordedAdvancements(fs, actor, sources, check) {
       (featFeatureGrants.get(src) || []).length === 1 && featFeatureGrants.get(src)[0].itemId === root._id;
     if (Object.entries(prereqs).some(([key, val]) => !["level", "repeatable"].includes(key) && val !== "" && val !== false && val != null &&
         !(key === "items" && Array.isArray(val) && fightingStyleProven && val.every(v => v === "fighting-style")) &&
+        !(key === "items" && Array.isArray(val) && val.length && val.every(v => speciesPrerequisiteMet(v))) &&
         !(Array.isArray(val) && !val.length) && !(object(val) && !Object.keys(val).length)))
       check("unverified", "feat_historical_prerequisite", `${feat.name}: historical or conditional feat prerequisites cannot be certified from current attributes.`, root._id, [uuid]);
   }
@@ -366,7 +374,11 @@ export async function auditRecordedAdvancements(fs, actor, sources, check) {
       } else if (a.type === "Trait" && ["race", "background"].includes(root.type)) {
         const chosen = saved.value?.chosen;
         const grants = Array.isArray(a.configuration?.grants) ? a.configuration.grants : [];
-        const choices = Array.isArray(a.configuration?.choices) ? a.configuration.choices : [];
+        // A choice group with an explicitly empty option pool is a source data
+        // defect: Foundry cannot offer it and the planner skips it, so it is
+        // not a missing decision.
+        const choices = (Array.isArray(a.configuration?.choices) ? a.configuration.choices : [])
+          .filter(c => !(Array.isArray(c?.pool) && c.pool.length === 0));
         if (!Array.isArray(chosen)) {
           check("unverified", "origin_trait_choice_missing", `${root.name}: no trait choices were saved.`, root._id, [src]);
           continue;

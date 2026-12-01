@@ -1630,3 +1630,28 @@ test("spell ItemChoice grants are verified against the official level and class 
   assert.ok(list.diagnostics.some(d => d.code === "spell_choice_list_mismatch" && d.severity === "error" && d.subject === id("chosenacid")));
   assert.deepEqual(ok.writes, []);
 });
+
+test("an official origin trait choice with an empty option pool is not reported as an incomplete decision", async () => {
+  const f = originFixture();
+  const config = f.official[1].system.advancement[f.ids.bgTrait].configuration;
+  config.grants = [...(config.grants || []), ...f.background.system.advancement[f.ids.bgTrait].value.chosen];
+  config.choices = [{ count: 1, pool: [] }];
+  const report = await audit(f.fs);
+  assert.ok(!report.diagnostics.some(d => d.code === "origin_trait_choice_incomplete"),
+    "Foundry cannot offer a choice without options; the planner ignores it too");
+  assert.ok(!report.diagnostics.some(d => d.code === "invalid_origin_trait_choice"));
+  assert.deepEqual(f.writes, []);
+});
+
+test("a species-only feat prerequisite is proven by the owned species, never by another one", async () => {
+  const ok = nestedFeatChoiceFixture();
+  ok.featDocs[1].system.prerequisites.items = ["race:human"];
+  const proven = await audit(ok.fs);
+  assert.ok(!proven.diagnostics.some(d => d.code === "feat_historical_prerequisite" && d.references?.includes(ok.sources.alert)),
+    JSON.stringify(proven.diagnostics.filter(d => d.code === "feat_historical_prerequisite")));
+  const other = nestedFeatChoiceFixture();
+  other.featDocs[1].system.prerequisites.items = ["race:elf"];
+  const unproven = await audit(other.fs);
+  assert.ok(unproven.diagnostics.some(d => d.code === "feat_historical_prerequisite" && d.references?.includes(other.sources.alert)));
+  assert.deepEqual(ok.writes, []);
+});
