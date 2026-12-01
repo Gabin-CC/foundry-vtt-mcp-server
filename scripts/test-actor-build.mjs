@@ -631,3 +631,29 @@ test("preflight counts cantrip bonuses from granted features (e.g. Thaumaturge) 
   assert.equal(cantrips.nombre, 2);
   assert.deepEqual(f.writes, []);
 });
+
+test("a Wizard build applies unprepared spellbook entries without failing the selected-spell check", async () => {
+  const f = fixture();
+  const { bless, cure, command } = withSelectedSpellsAndGear(f);
+  const cls = f.sources[0];
+  cls.system.identifier = "wizard";
+  cls.system.spellcasting = { progression: "full", ability: "int" };
+  cls.system.advancement.find(a => a._id === id("preparedScale")).configuration.scale = { 1: { value: 2 } };
+  const extra = ["bookOne", "bookTwo", "bookThree"].map(n => source("dnd5e.spells24", n));
+  for (const [n, uuid] of extra.entries())
+    f.sources.push({ _id: uuid.split(".").at(-1), _stats: { compendiumSource: uuid }, name: `Book ${n}`, type: "spell",
+      system: { source: { rules: "2024" }, advancement: [], level: 1, identifier: `book-${n}`, method: "spell" } });
+  const oldDoc = f.session.doc.bind(f.session);
+  f.session.doc = async (action, type, opts = {}) => action === "get" && type === "JournalEntry" && opts.pack === "dnd5e.content24"
+    ? [{ pages: [{ type: "spells", system: { type: "class", identifier: "wizard", spells: [bless, cure, command, ...extra] } }] }]
+    : oldDoc(action, type, opts);
+  const { handleTool } = await import("../src/server.mjs");
+  const response = await handleTool(f.session, { name: "build_actor", arguments: request({ level: 1,
+    spells: "selected", choices: { ...CHOICES, "spells:prepared": [bless, cure], "spells:spellbook": [command, ...extra] }, apply: true }) });
+  const result = JSON.parse(response.content[0].text);
+  assert.equal(result.simulation, false, JSON.stringify(result));
+  const spells = f.actors[0].items.filter(i => i.type === "spell");
+  assert.equal(spells.length, 6);
+  assert.equal(spells.filter(i => i.system.prepared === 1).length, 2);
+  assert.equal(spells.filter(i => i.system.prepared === 0).length, 4);
+});

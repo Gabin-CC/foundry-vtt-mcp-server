@@ -678,11 +678,15 @@ async function runTool(session, params, { rulesAudience } = {}) {
               const detail = await applyClassSpells(fs, progressed, selected.step, cls._id);
               exactSpellUuids = [...selected.step.cantrips, ...selected.step.leveled].map(s => s.uuid);
               const after = await findActor(fs, created._id);
-              const selectedSources = new Set((after.items || []).filter(i => i.type === "spell" &&
-                i.system?.sourceClass === cls.system?.identifier &&
-                (Number(i.system?.level) === 0 || Number(i.system?.prepared) === 1))
-                .map(i => i._stats?.compendiumSource || i.flags?.dnd5e?.sourceId));
-              if (exactSpellUuids.some(uuid => !selectedSources.has(uuid)))
+              // Prepared selections must be prepared; Wizard spellbook entries
+              // (selected but not prepared) only need to be present.
+              const mustPrepare = new Set(selected.step.leveled.filter(s => selected.step.prepared.has(s.key)).map(s => s.uuid));
+              const ownSelected = (after.items || []).filter(i => i.type === "spell" &&
+                i.system?.sourceClass === cls.system?.identifier);
+              const srcOf = i => i._stats?.compendiumSource || i.flags?.dnd5e?.sourceId;
+              const present = new Set(ownSelected.map(srcOf));
+              const ready = new Set(ownSelected.filter(i => Number(i.system?.level) === 0 || Number(i.system?.prepared) === 1).map(srcOf));
+              if (exactSpellUuids.some(uuid => !present.has(uuid) || (mustPrepare.has(uuid) && !ready.has(uuid))))
                 throw new Error("One or more selected class spells were not imported and (where applicable) prepared; review the partial actor.");
               log.push({ type: "spells", nom: cls.name, applique: [detail] });
             }
