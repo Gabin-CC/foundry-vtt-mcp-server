@@ -210,7 +210,39 @@ async function species(fs, raw) {
     if (uuid) adv.push(grant(sid(raw._id, "cantrip", ref.name), [uuid], 0,
       { ability: [ABIL_EN[m[2].toLowerCase()]], method: "spell", prepared: 2, uses: { max: "", per: "", requireSlot: false } }, ref.name));
   }
+  // Species traits imported as items (Plutonium "raceFeature", hash
+  // "<trait>_<species hash>_<source>") keep their activities, uses and
+  // effects. Use them wherever they already exist in this Foundry world:
+  // world Item compendiums first, else an original import embedded on a
+  // world actor (never a copy made from another actor).
+  const features = await speciesFeatures(fs, raw);
+  if (features.length) adv.push(grant(sid(raw._id, "traits"), features, 0, null, "Species Traits"));
   return adv.length ? { advancement: adv } : null;
+}
+
+async function speciesFeatures(fs, raw) {
+  const raceHash = decode(raw.flags?.plutonium?.hash).toLowerCase();
+  const src = String(raw.flags?.plutonium?.source || "").toLowerCase();
+  if (!raceHash || !src) return [];
+  const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`^(.+)_${esc(raceHash)}_${esc(src)}$`);
+  const found = new Map(); // trait name -> uuid
+  const consider = (hash, page, uuid) => {
+    const m = re.exec(decode(hash).toLowerCase());
+    if (m && (!page || page === "raceFeature") && !found.has(m[1])) found.set(m[1], uuid);
+  };
+  for (const p of (await packsOf(fs)).filter(p => p.type === "Item" && String(p.id || "").startsWith("world.")))
+    for (const x of await packIndex(fs, p.id, ["flags.plutonium.hash", "flags.plutonium.page"]))
+      if (x.type === "feat") consider(x.flags?.plutonium?.hash, x.flags?.plutonium?.page, `Compendium.${p.id}.Item.${x._id}`);
+  fs._synActors ??= (async () => { try { return await fs.doc("get", "Actor", { query: {} }); } catch { return []; } })();
+  for (const actor of await fs._synActors || [])
+    for (const it of actor.items || []) {
+      if (it.type !== "feat") continue;
+      const copied = String(it._stats?.compendiumSource || it.flags?.dnd5e?.sourceId || "");
+      if (copied && copied !== `Actor.${actor._id}.Item.${it._id}`) continue; // a copy, not the original import
+      consider(it.flags?.plutonium?.hash, it.flags?.plutonium?.page, `Actor.${actor._id}.Item.${it._id}`);
+    }
+  return [...found.values()];
 }
 
 // ---- sous-classe ----
