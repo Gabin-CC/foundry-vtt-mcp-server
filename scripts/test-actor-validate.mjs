@@ -1692,3 +1692,32 @@ test("an official half caster without a cantrip scale and without class cantrips
     JSON.stringify(report.diagnostics.filter(d => d.subject === owned._id)));
   assert.deepEqual(f.writes, []);
 });
+
+test("a normally chosen class cantrip stored as always prepared counts as an ordinary cantrip", async () => {
+  const f = fixture();
+  const cantrip = makeSpell("acid", 2);
+  cantrip._id = id("storedPrepCantrip");
+  f.actor.items = f.actor.items.filter(i => !(i.type === "spell" && Number(i.system.level) === 0));
+  f.actor.items.push(cantrip);
+  const report = await audit(f.fs);
+  assert.ok(!report.diagnostics.some(d => d.code === "always_prepared_origin_unverified" && d.subject === cantrip._id),
+    JSON.stringify(report.diagnostics.filter(d => d.subject === cantrip._id)));
+  assert.deepEqual(f.writes, []);
+});
+
+test("an owned feature's recorded always-prepared grant explains a permanent spell", async () => {
+  const f = fixture();
+  const feature = { _id: id("ownedFeatureAP"), name: "Fixture Feature", type: "feat", flags: {},
+    system: { advancement: [{ _id: id("featureAPGrant"), type: "ItemGrant",
+      configuration: { spell: { prepared: 2 } }, value: { added: { [id("grantedburn")]: spellUuid("burning") } } }] } };
+  const granted = { ...makeSpell("burning", 2), _id: id("grantedburn"),
+    flags: { dnd5e: { advancementOrigin: `${feature._id}.${id("featureAPGrant")}` } } };
+  const forged = { ...makeSpell("sleep", 2), _id: id("forgedsleep"),
+    flags: { dnd5e: { advancementOrigin: `${feature._id}.${id("featureAPGrant")}` } } };
+  f.actor.items.push(feature, granted, forged);
+  const report = await audit(f.fs);
+  assert.ok(!report.diagnostics.some(d => d.code === "always_prepared_origin_unverified" && d.subject === granted._id));
+  assert.ok(report.diagnostics.some(d => d.code === "always_prepared_origin_unverified" && d.subject === forged._id),
+    "A spell absent from the recorded grant is still unproven");
+  assert.deepEqual(f.writes, []);
+});

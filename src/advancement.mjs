@@ -740,7 +740,16 @@ export async function apply(fs, actor, rootItemId, steps, { hpMode = "avg", isFi
     if (!data.length) return [];
     const r = await fs.doc("create", "Item", { parentUuid: A, data, modifiedTime: Date.now() });
     if (advId !== "startingEquipment") r.forEach(x => rootOf.set(x._id, root));
-    return r.map((x, i) => ({ id: x._id, name: x.name, uuid: docs[i].uuid }));
+    // Foundry does not guarantee that created documents come back in request
+    // order: pair each created item with its own recorded source, so
+    // value.added never maps an item ID to another grant's UUID.
+    const pending = docs.map(d => d.uuid);
+    return r.map((x, i) => {
+      const own = x._stats?.compendiumSource || x.flags?.dnd5e?.sourceId;
+      const at = own && pending.includes(own) ? pending.indexOf(own) : pending.indexOf(docs[i]?.uuid) >= 0 ? pending.indexOf(docs[i].uuid) : 0;
+      const [uuid] = pending.splice(at, 1);
+      return { id: x._id, name: x.name, uuid };
+    });
   }
 
   const originOf = s => s.item._id || rootItemId;

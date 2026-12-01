@@ -114,6 +114,11 @@ export async function validateActor2024(fs, actor) {
         .filter(p => p.type === "Item").map(p => p.id)); }
       catch { return { status: "unavailable" }; }
     }
+    // dnd5e 2024 class data references the PHB module; when it is not
+    // installed, the same publisher document lives under the same ID in the
+    // dnd5e 2024 spell pack (see book-sources).
+    if (!installedItemPacks.has(pack) && pack.startsWith("dnd-players-handbook.") && installedItemPacks.has("dnd5e.spells24"))
+      return officialSpellEntry(`Compendium.dnd5e.spells24.Item.${itemId}`);
     if (!installedItemPacks.has(pack)) return { status: "unavailable" };
     if (!spellIndexes.has(pack)) {
       try {
@@ -280,7 +285,10 @@ export async function validateActor2024(fs, actor) {
     try { allowed = (await eligible2024ClassSpells(fs, listClass)).allowed; } catch { /* keep the journal list */ }
     // Only official class-list spells can *prove* a class-preparation violation.
     // Subclass/feat spells can be prepared in addition to the class limit.
-    const ordinary = owned.filter(s => allowed?.has(sourceUuid(s)) && Number(s.system?.prepared) !== 2);
+    // Cantrips: a normally chosen class cantrip counts even when its
+    // compendium data stores prepared = 2; advancement-granted ones do not.
+    const ordinary = owned.filter(s => allowed?.has(sourceUuid(s)) && (Number(s.system?.level) === 0
+      ? !s.flags?.dnd5e?.advancementOrigin : Number(s.system?.prepared) !== 2));
     const prepared = ordinary.filter(s => Number(s.system?.level) >= 1 && Number(s.system?.prepared) === 1);
     const cantrips = ordinary.filter(s => Number(s.system?.level) === 0);
     if (preparedScale == null)
@@ -360,6 +368,12 @@ export async function validateActor2024(fs, actor) {
   // Only flag unknown grants once the class/subclass grant roots were traced
   // without gaps. Otherwise existing source/ItemGrant uncertainty covers them.
   for (const spell of spells.filter(s => Number(s.system?.prepared) === 2)) {
+    // Compendium cantrips are commonly stored as always prepared; a class
+    // cantrip chosen normally (no advancement origin) is not a feature grant.
+    if (Number(spell.system?.level) === 0 && !spell.flags?.dnd5e?.advancementOrigin) continue;
+    // An owned feature whose saved advancement records this spell, configured
+    // as always prepared, explains the permanent preparation.
+    if (recordedGrantOrigin(items, spell, { alwaysPrepared: true })) continue;
     const owner = String(spell.system?.sourceClass || "").trim().toLowerCase();
     if (!verifiedClassGrantRoots.has(owner) || incompleteGrantTraces.has(owner) ||
         subclasses.some(s => String(s.system?.classIdentifier || "").toLowerCase() === owner &&
@@ -499,15 +513,17 @@ export async function validateActor2024(fs, actor) {
 }
 
 /** Owned item whose saved advancement value records this spell as added through flags.dnd5e.advancementOrigin. */
-export function recordedGrantOrigin(items, spell) {
+export function recordedGrantOrigin(items, spell, { alwaysPrepared = false } = {}) {
   const origin = String(spell.flags?.dnd5e?.advancementOrigin || "");
   const [parentId, advId, ...rest] = origin.split(".");
   if (!parentId || !advId || rest.length || parentId === spell._id) return null;
   const parent = items.find(i => i._id === parentId);
-  if (!parent || ["class", "subclass"].includes(parent.type)) return null;
+  // Attribution: class/subclass grants must carry sourceClass instead.
+  if (!parent || (!alwaysPrepared && ["class", "subclass"].includes(parent.type))) return null;
   const list = parent.system?.advancement;
   const adv = Array.isArray(list) ? list.find(a => a?._id === advId) : list?.[advId];
   if (!adv || !["ItemGrant", "ItemChoice"].includes(adv.type)) return null;
+  if (alwaysPrepared && Number(adv.configuration?.spell?.prepared) !== 2) return null;
   const added = adv.value?.added;
   const flat = adv.type === "ItemChoice" ? Object.values(added || {}).flatMap(v => v && typeof v === "object" ? Object.keys(v) : [])
     : Object.keys(added || {});
