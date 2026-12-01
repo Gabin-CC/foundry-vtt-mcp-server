@@ -307,7 +307,7 @@ export const TOOL_DEFINITIONS = [
       } },
       choices: { type: "object", description: "Choix des avancements et de l'équipement (identifiant vers valeur)" },
       hp: { type: "string", enum: ["avg", "max"], default: "avg" },
-      spells: { type: "string", enum: ["none", "selected", "all"], default: "none", description: "none = aucun sort de classe sélectionné ; selected = sélectionner exactement les UUID officiels 2024 dans choices['spells:prepared'] et choices['spells:cantrips'] ; all = importer toute la liste historique" },
+      spells: { type: "string", enum: ["none", "selected", "all"], default: "none", description: "none = aucun sort de classe sélectionné ; selected = sélectionner exactement les UUID officiels 2024 dans choices['spells:prepared'] et choices['spells:cantrips'] (Magicien : aussi choices['spells:spellbook'], sorts appris non préparés du grimoire) ; all = importer toute la liste historique" },
       auto_equip: { type: "boolean", default: true, description: "Équiper automatiquement une armure, un bouclier compatible et une arme principale parmi les objets de départ" },
       folder: { type: "string", description: "Dossier cible optionnel" },
       apply: { type: "boolean", default: false, description: "Créer la fiche uniquement si tous les paramètres et choix sont résolus" }
