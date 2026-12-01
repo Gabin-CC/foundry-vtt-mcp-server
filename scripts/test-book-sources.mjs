@@ -104,3 +104,22 @@ test("validate_actor class lists include 2024 book spells declared for the class
   assert.ok(report.verified_sources.spells.includes(`Compendium.world.sors.Item.${imported._id}`));
   assert.deepEqual(writes, []);
 });
+
+test("strict 2024 fighting style choices accept a style imported from a 2024 book, not one without a book", async () => {
+  const { plan } = await import("../src/advancement.mjs");
+  const official = { _id: id("offdefense"), name: "Defense", type: "feat", system: { source: { rules: "2024" }, type: { value: "feat", subtype: "fightingStyle" }, prerequisites: {} } };
+  const booked = { _id: id("bookduel"), name: "Dueling", type: "feat", system: { source: { rules: "2024", book: "PHB 2024" }, type: { value: "feat", subtype: "fightingStyle" }, prerequisites: {} },
+    flags: { plutonium: { source: "XPHB" } } };
+  const homebrew = { _id: id("homestyle"), name: "Home Style", type: "feat", system: { source: { rules: "2024", book: "" }, type: { value: "feat", subtype: "fightingStyle" }, prerequisites: {} } };
+  const packs = { "dnd5e.feats24": [official], "world.dons": [booked, homebrew] };
+  const fs = { async worldData() { return { packs: Object.keys(packs).map(p => ({ id: p, type: "Item", packageName: p.split(".")[0] })) }; },
+    async doc(action, type, opts = {}) { return structuredClone((packs[opts.pack] || []).filter(d => opts.index || !opts.query?._id || d._id === opts.query._id)); } };
+  const cls = { _id: id("fighterOwned"), name: "Fighter", type: "class", system: { identifier: "fighter", levels: 1, source: { rules: "2024" },
+    advancement: [{ _id: id("styleChoice"), type: "ItemChoice", level: 1, configuration: { type: "feat", choices: { 1: { count: 1 } }, pool: [],
+      allowDrops: true, restriction: { type: "feat", subtype: "fightingStyle" } } }] } };
+  const actor = { _id: id("actorfs"), items: [cls], system: { abilities: {}, traits: {} } };
+  const key = `${id("styleChoice")}@1`;
+  const ok = await plan(fs, actor, cls, { fromLevel: 1, toLevel: 1, choices: { [key]: [`Compendium.world.dons.Item.${booked._id}`] }, isFirstClass: true });
+  assert.deepEqual(ok.pending, []);
+  await assert.rejects(plan(fs, actor, cls, { fromLevel: 1, toLevel: 1, choices: { [key]: [`Compendium.world.dons.Item.${homebrew._id}`] }, isFirstClass: true }), /not a distinct, eligible/);
+});
