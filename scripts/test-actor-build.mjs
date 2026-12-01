@@ -657,3 +657,31 @@ test("a Wizard build applies unprepared spellbook entries without failing the se
   assert.equal(spells.filter(i => i.system.prepared === 1).length, 2);
   assert.equal(spells.filter(i => i.system.prepared === 0).length, 4);
 });
+
+test("a cantrip chosen through a class feature counts toward the raised class cantrip limit", async () => {
+  const f = fixture();
+  const { bless } = withSelectedSpellsAndGear(f);
+  const clsId = f.sources[0].system.identifier;
+  f.sources[0].system.spellcasting = { progression: "full", ability: "wis" };
+  f.sources[0].system.advancement.push({ _id: id("cantripScale"), type: "ScaleValue",
+    configuration: { identifier: "cantrips-known", scale: { 1: { value: 2 } } } });
+  const sparkUuid = source("dnd5e.spells24", "sparkCantrip");
+  f.sources.push({ _id: id("sparkCantrip"), name: "Spark", type: "spell", _stats: { compendiumSource: sparkUuid },
+    system: { source: { rules: "2024" }, advancement: [], level: 0, identifier: "spark", method: "spell" } });
+  const featUuid = source("dnd5e.classes24", "orderMagician");
+  const choiceId = id("magicianChoice");
+  f.sources.push({ _id: id("orderMagician"), name: "Fixture Order", type: "feat", _stats: { compendiumSource: featUuid },
+    effects: [{ _id: id("orderEffect"), name: "Order", disabled: false,
+      system: { changes: [{ key: `system.scale.${clsId}.cantrips-known.value`, type: "add", value: 1 }] } }],
+    system: { source: { rules: "2024" }, type: { value: "class" }, advancement: [{ _id: choiceId, type: "ItemChoice", level: 0,
+      configuration: { type: "spell", choices: { 0: { count: 1 } }, pool: [{ uuid: sparkUuid }], allowDrops: false,
+        restriction: { level: "0" }, spell: { method: "spell", prepared: 0 } } }] } });
+  f.sources[0].system.advancement.push({ _id: id("orderGrant"), type: "ItemGrant", level: 1,
+    configuration: { items: [{ uuid: featUuid }] } });
+  const p = await planActorBuild(f.session, request({ spells: "selected", choices: { ...CHOICES, [choiceId]: [sparkUuid] } }));
+  const cantrips = p.choix_requis.find(x => x.id === "spells:cantrips");
+  assert.ok(cantrips, JSON.stringify(p.choix_requis.map(x => x.id)));
+  assert.equal(cantrips.nombre, 2, "2 base + 1 from the effect, minus the 1 already chosen through the feature");
+  assert.deepEqual(f.writes, []);
+  void bless;
+});
