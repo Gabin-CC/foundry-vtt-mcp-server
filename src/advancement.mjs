@@ -6,7 +6,7 @@ import { message } from "./i18n.mjs";
 import { fixId, sanitizeItemData } from "./repair.mjs";
 import { applyPatches } from "./patches.mjs";
 import { book2024 } from "./book-sources.mjs";
-import { synthesize, officialEquivalent, grantsFeatures } from "./synth.mjs";
+import { synthesize, officialEquivalent, grantsFeatures, scaleUsesFormula, rebuiltAdvancements } from "./synth.mjs";
 import { eligible2024AdvancementSpells, verifyExactSpellSource } from "./imported-2024-spells.mjs";
 
 const advList = item => {
@@ -741,6 +741,11 @@ export async function apply(fs, actor, rootItemId, steps, { hpMode = "avg", isFi
       d._stats = { ...(d._stats || {}), compendiumSource: uuid };
       d.flags = { ...(d.flags || {}), dnd5e: { ...(d.flags?.dnd5e || {}), sourceId: uuid, ...(advId === "startingEquipment" ? {} : { advancementOrigin: origin, advancementRoot: root }) } };
       if (d.type === "spell") normalizeLegacySpellPreparation(d);
+      // A newly gained feature starts with all its uses (an original import may carry spent uses),
+      // and a feature fuelled by its parent's dice (e.g. superiority dice) gets that pool as its uses.
+      if (d.system?.uses && Number(d.system.uses.spent)) d.system.uses.spent = 0;
+      const scaled = d.type === "feat" && originItem ? scaleUsesFormula(d, originItem) : null;
+      if (scaled) d.system.uses.max = scaled;
       if (d.type === "spell" && owningClass && !String(d.system?.sourceClass || "").trim()) d.system.sourceClass = owningClass;
       if (spellCfg && d.type === "spell") {
         const ab = abilityPick || (Array.isArray(spellCfg.ability) ? spellCfg.ability.filter(Boolean)[0] : spellCfg.ability);

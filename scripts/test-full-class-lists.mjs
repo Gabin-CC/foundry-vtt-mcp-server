@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+process.env.NO_LISTEN = "1";
+const { makeServer, handleTool } = await import("../src/server.mjs");
+const { serverInstructions } = await import("../src/instructions.mjs");
+const { planAccessibleClassSpells, applyAccessibleClassSpells, LONG_REST_FULL_LIST } = await import("../src/class-spell-access.mjs");
+const { featureChoices, scaleUsesFormula } = await import("../src/synth.mjs");
+const { planCompletion } = await import("../src/actor-complete.mjs");
+const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+
+// Fictitious fixtures only: no book text, no campaign data.
+const id = name => (name + "0000000000000000").slice(0, 16);
+const spellUuid = key => `Compendium.dnd5e.spells24.Item.${id(key)}`;
+const SPELLS = [
+  ["alpha", "Alpha Ward", 1], ["beta", "Beta Bolt", 1], ["gamma", "Gamma Glow", 2],
+  ["delta", "Delta Dome", 3], ["omega", "Omega Storm", 9], ["zeta", "Zeta Hex", 1]
+];
+const LISTS = { cleric: ["alpha", "beta", "gamma", "delta", "omega"], paladin: ["alpha", "gamma", "delta"],
+  wizard: ["beta", "gamma"], warlock: ["zeta"] };
+const compendium = SPELLS.map(([key, name, level]) => ({ _id: id(key), name, type: "spell", flags: {},
+  system: { identifier: name.toLowerCase().replace(/ /g, "-"), level, source: { rules: "2024" } } }));
+const cls = (identifier, levels, progression = "full") => ({ _id: id(`cls${identifier}`), name: identifier, type: "class",
+  system: { identifier, levels, source: { rules: "2024" }, spellcasting: { progression }, advancement: [] } });
+const owned = (key, prepared, sourceClass) => {
+  const s = compendium.find(x => x._id === id(key));
+  return { ...structuredClone(s), _id: id(`own${key}`), _stats: { compendiumSource: spellUuid(key) },
+    system: { ...s.system, prepared, sourceClass } };
+};
+function session(actor) {
+  const writes = [];
+  const fs = { user: { role: 4 }, userId: id("gm"),
+    async worldData() { return { packs: [{ id: "dnd5e.spells24", type: "Item", packageName: "dnd5e" },
+      { id: "dnd5e.content24", type: "JournalEntry", packageName: "dnd5e" }] }; },
+    async doc(action, type, opts = {}) {
+      if (action === "create") { writes.push(...opts.data); actor.items.push(...opts.data.map((d, i) => ({ ...d, _id: id(`new${writes.length}${i}`) }))); return opts.data; }
+      if (action !== "get") { writes.push({ action }); return []; }
+      if (type === "Setting") return [];
+      if (type === "Actor") return [structuredClone(actor)];
+      if (type === "JournalEntry") return [{ pages: Object.entries(LISTS).map(([identifier, keys]) =>
+        ({ type: "spells", system: { type: "class", identifier, spells: keys.map(spellUuid) } })) }];
+      if (type === "Item" && opts.pack === "dnd5e.spells24")
+        return structuredClone(compendium.filter(c => !opts.query?._id || opts.query._id === c._id));
+      return [];
+    } };
+  return { fs, writes };
+}
+
+test("initialize carries normative server instructions in French and English", async () => {
+  for (const [locale, pattern] of [["fr", /fait foi[\s\S]*rien de moins, rien de plus[\s\S]*validate_actor/],
+    ["en", /authoritative[\s\S]*nothing less and nothing more[\s\S]*validate_actor/]]) {
+    const old = process.env.MCP_LOCALE;
+    process.env.MCP_LOCALE = locale;
+    try {
+      const server = makeServer({ user: { role: 4 } });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await server.connect(a);
+      const client = new Client({ name: "test", version: "1.0.0" });
+      await client.connect(b);
+      const text = client.getInstructions();
+      assert.match(text, pattern);
+      assert.match(text, /edition="2024"/);
+      assert.match(text, /apply=false/);
+      assert.equal(text, serverInstructions());
+      await client.close();
+    } finally { if (old === undefined) delete process.env.MCP_LOCALE; else process.env.MCP_LOCALE = old; }
+  }
+});
+
+test("only classes preparing after a Long Rest receive their whole accessible list", () => {
+  assert.deepEqual(Object.keys(LONG_REST_FULL_LIST).sort(), ["cleric", "druid", "paladin", "ranger"]);
+});
+
+test("a Cleric gets every list spell of an unlocked level, unprepared, without duplicating owned or granted spells", async () => {
+  const actor = { _id: id("actorA"), type: "character", system: {},
+    items: [cls("cleric", 5), owned("alpha", 1, "cleric"), owned("gamma", 2, "cleric")] };
+  const { fs, writes } = session(actor);
+  const plan = await planAccessibleClassSpells(fs, actor);
+  assert.equal(plan.length, 1);
+  assert.equal(plan[0].maxLvl, 3);
+  assert.deepEqual(plan[0].missing.map(s => s.uuid).sort(), [spellUuid("beta"), spellUuid("delta")].sort(),
+    "level 9 is locked; prepared and always-prepared spells are not duplicated");
+  await applyAccessibleClassSpells(fs, actor, plan);
+  assert.deepEqual(writes.map(w => [w.system.prepared, w.system.sourceClass, w.flags.mcp.classSpellList]),
+    [[0, "cleric", "cleric"], [0, "cleric", "cleric"]]);
+  assert.equal((await planAccessibleClassSpells(fs, actor))[0].missing.length, 0, "idempotent");
+});
+
+test("Wizard and Warlock never receive the whole list; a multiclass Paladin is limited by its own slots", async () => {
+  const actor = { _id: id("actorB"), type: "character", system: {},
+    items: [cls("wizard", 9), cls("warlock", 9, "pact"), cls("paladin", 3, "half")] };
+  const { fs } = session(actor);
+  const plan = await planAccessibleClassSpells(fs, actor);
+  assert.deepEqual(plan.map(p => p.id), ["paladin"]);
+  assert.equal(plan[0].maxLvl, 1);
+  assert.deepEqual(plan[0].missing.map(s => s.uuid), [spellUuid("alpha")]);
+});
+
+test("validate_actor reports a missing class list as missing_entitlement and accepts the unprepared list", async () => {
+  const actor = { _id: id("actorC"), name: "Fixture", type: "character", system: { abilities: {} },
+    items: [cls("cleric", 5)] };
+  const { fs } = session(actor);
+  const before = await planCompletion(fs, actor);
+  assert.ok(before.missing.some(m => m.type === "class_spell_list" && m.nombre === 4));
+  const plan = await planAccessibleClassSpells(fs, actor);
+  await applyAccessibleClassSpells(fs, actor, plan);
+  const after = await planCompletion(fs, actor);
+  assert.deepEqual(after.missing, []);
+  const res = await handleTool(fs, { name: "validate_actor", arguments: { actor: actor._id } });
+  const report = JSON.parse(res.content[0].text);
+  assert.ok(!report.diagnostics.some(d => d.code === "missing_entitlement"), JSON.stringify(report.diagnostics));
+  assert.ok(!report.diagnostics.some(d => d.code === "too_many_prepared"));
+});
+
+test("an owed choice not made is reported as missing", async () => {
+  const feature = { _id: id("featInvoc"), name: "Fixture Options", type: "feat",
+    flags: { dnd5e: { advancementOrigin: `${id("clswarlock")}.x` } },
+    system: { advancement: [{ _id: id("choiceA"), type: "ItemChoice", configuration: { type: "feat",
+      choices: { 1: { count: 1 }, 2: { count: 2 }, 5: { count: 2 } } },
+      value: { added: { 1: { a: "u1" }, 2: { b: "u2" } } } }] } };
+  const actor = { _id: id("actorD"), type: "character", system: {}, items: [cls("warlock", 5, "pact"), feature] };
+  const { fs } = session(actor);
+  const plan = await planCompletion(fs, actor);
+  const miss = plan.missing.find(m => m.type === "choice");
+  assert.deepEqual(miss?.niveaux, [2, 5]);
+});
+
+test("subclass feature prose yields maneuver and proficiency choices; dice-fuelled uses are linked", async () => {
+  const actors = [{ _id: id("origin"), items: [
+    { _id: id("optA"), name: "Option A", type: "feat", system: { type: { value: "class", subtype: "maneuver" }, source: { rules: "2024" } } },
+    { _id: id("optB"), name: "Option B", type: "feat", system: { type: { value: "class", subtype: "maneuver" }, source: { rules: "2024" } } },
+    { _id: id("optOld"), name: "Option Old", type: "feat", system: { type: { value: "class", subtype: "maneuver" }, source: { rules: "2014" } } }
+  ] }];
+  const fixtureClass = { _id: id("officialFtr"), type: "class", name: "F", system: { identifier: "fighter", source: { rules: "2024" },
+    advancement: [{ type: "Trait", level: 1, configuration: { choices: [{ count: 2, pool: ["skills:ath", "skills:prc"] }] } }] } };
+  const fs = { _packs2: [{ id: "dnd5e.classes24", type: "Item" }],
+    async worldData() { return { packs: [{ id: "dnd5e.classes24", type: "Item" }] }; },
+    async doc(action, type, opts = {}) {
+      if (type === "Actor") return structuredClone(actors);
+      if (opts.pack === "dnd5e.classes24") return [structuredClone(fixtureClass)];
+      return [];
+    } };
+  const feature = { uuid: "Actor.x.Item.y", name: "Fixture Training", description:
+    "<p>You learn three widgets... no.</p><p>You learn three maneuvers of your choice from the \"<a>Maneuvers Options</a>\" section. " +
+    "You learn two additional maneuvers of your choice when you reach Fighter levels 7, 10, and 15.</p>" +
+    "<p>You gain proficiency with one type of Artisan's Tools of your choice, and you gain proficiency in one skill of your choice from the skills available to Fighters at level 1.</p>" };
+  const adv = await featureChoices(fs, { _id: id("subRaw") }, "fighter", 3, feature);
+  const choice = adv.find(a => a.type === "ItemChoice");
+  assert.equal(choice.configuration.restriction.subtype, "maneuver");
+  assert.deepEqual(Object.fromEntries(Object.entries(choice.configuration.choices).map(([l, c]) => [l, c.count])),
+    { 3: 3, 7: 2, 10: 2, 15: 2 });
+  assert.deepEqual(choice.configuration.pool.map(p => p.uuid).sort(),
+    [`Actor.${id("origin")}.Item.${id("optA")}`, `Actor.${id("origin")}.Item.${id("optB")}`].sort(), "2024 options only");
+  const trait = adv.find(a => a.type === "Trait");
+  assert.deepEqual(trait.configuration.choices, [{ count: 1, pool: ["tool:art:*"] }, { count: 1, pool: ["skills:ath", "skills:prc"] }]);
+
+  const parent = { system: { identifier: "fixture-sub", advancement: [{ type: "ScaleValue", title: "Fixture Dice",
+    configuration: { identifier: "dice", type: "dice" } }] } };
+  const fed = { system: { uses: { max: "", recovery: [{ period: "sr" }] }, description: { value: "You have four Fixture Dice." } } };
+  assert.equal(scaleUsesFormula(fed, parent), "@scale.fixture-sub.dice.number");
+  assert.equal(scaleUsesFormula({ system: { ...fed.system, uses: { max: "2", recovery: [{ period: "sr" }] } } }, parent), null);
+});
