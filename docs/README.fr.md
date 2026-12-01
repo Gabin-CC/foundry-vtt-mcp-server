@@ -254,11 +254,14 @@ Variables d'environnement :
 | `TRANSLATION_SOURCES` | `dnd5e_fr-FR/compendium_fr` | Dossiers de traductions Babele (`module/dossier`, séparés par des virgules, par priorité). Chaque dossier contient `<id du compendium>.json`, ex. `world.sors.json` |
 | `RULES_INDEX_PATH` | `.rules/rules-index.json` | Chemin de l'index **déjà généré** par foundry-ai-agent, accompagné de `search-v1.json` dans le même dossier |
 | `RULES_ACCESS_FILE` | `rules-private/access.json` | Politique facultative des livres accessibles à tous ; les autres PDF restent réservés aux MJ |
+| `RULES_EDITIONS_FILE` | `editions.json` à côté de `RULES_ACCESS_FILE` | Édition de règles de chaque PDF privé, sur le serveur et hors Git : `{"version":1,"editions":{"Livre.pdf":"2024"}}` ; valeurs `2024`, `2014`, `2014-compatible` ou `unknown` (défaut). Le SRD 5.2.1 est toujours `2024` |
 | `RULES_SEARCH_METRICS` | désactivé | `1` pour journaliser le temps de recherche sans les extraits |
 
 ### Recherche dans les livres indexés
 
 Trois outils MCP unifient la recherche documentaire : `rules_list_sources` (sources autorisées), `rules_search` (passages BM25 courts, au maximum 8) et `rules_read_page` (page exacte par fenêtres de 6 000 caractères). Aucun chargement massif des 7 446 pages dans le contexte et aucune ré-extraction des PDF : le MCP lit l'index existant et son index de recherche optimisé.
+
+Le corpus est en anglais et mélange livres 2014 et 2024 : chaque source et chaque résultat indique son `edition`, et `rules_search` accepte un filtre `edition` (**obligatoire, `"2024"`, pour valider des règles 2024** ; côté code : `rulesSearch2024()` de `src/rules-api.mjs`). Les requêtes en français sont converties en anglais grâce à un glossaire nom FR → nom EN construit à l'exécution depuis les modules de traduction installés (fichiers Babele, libellés FR de dnd5e) ; la réponse donne `query_en`, les `translations` et, par résultat, les `fr_terms`.
 
 Sur un hôte commun, renseigner le chemin de l'index et de la politique depuis le service MCP, par exemple :
 

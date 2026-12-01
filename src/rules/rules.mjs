@@ -1,10 +1,50 @@
-// Offline, read-only retrieval for the complete D&D 2024 book corpus.
-// The official SRD 5.2.1 is pinned; private books retain their own source
-// identities so citations point to the PDF that supplied each passage.
+// Offline, read-only retrieval for the indexed D&D rules corpus (English).
+// The corpus mixes rules editions: the official SRD 5.2.1 is 2024, private
+// books are classified by a server-side editions file (default "unknown").
+// Private books retain their own source identities so citations point to the
+// PDF that supplied each passage.
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { buildSearchData, isSearchDataShape, rankSearchData } from "./rules-search.mjs";
+import { frenchTermsIn, translateQuery } from "./rules-glossary.mjs";
+
+/** Rules edition of a source: 2024, 2014, 2014-compatible (pre-2024, meant to work with 2024) or unknown. */
+export const EDITIONS = Object.freeze(["2024", "2014", "2014-compatible", "unknown"]);
+export const SRD_EDITION = "2024";
+
+/** Server-side classification of private PDFs: {version:1, editions:{"Book.pdf":"2014"}}. */
+export function validateEditions(config) {
+  if (!config || config.version !== 1 || !config.editions || typeof config.editions !== "object" ||
+      Array.isArray(config.editions) ||
+      Object.keys(config).some(key => !["version", "editions", "notes"].includes(key))) {
+    throw new Error("Invalid rules editions file: expected {version:1, editions:{PDF filename: edition}}");
+  }
+  const editions = {};
+  for (const [name, edition] of Object.entries(config.editions)) {
+    const id = /\.pdf$/i.test(name) ? name : `${name}.pdf`;
+    if (!validPdfName(id) || !EDITIONS.includes(edition)) {
+      throw new Error(`Invalid rules edition for ${name}: expected one of ${EDITIONS.join(", ")}`);
+    }
+    editions[id] = edition;
+  }
+  return editions;
+}
+
+export function sourceEdition(source, editions = {}) {
+  if (source === "srd") return SRD_EDITION;
+  return Object.hasOwn(editions, source) ? editions[source] : "unknown";
+}
+
+/** Normalize an edition filter: "2024", ["2014", "2014-compatible"], or "all"/undefined. */
+export function parseEditionFilter(edition) {
+  if (edition === undefined || edition === null || edition === "all" || edition === "") return null;
+  const list = Array.isArray(edition) ? edition : String(edition).split(",").map(item => item.trim());
+  if (!list.length || list.length > EDITIONS.length || !list.every(item => EDITIONS.includes(item))) {
+    throw new RangeError(`Invalid edition filter: use ${EDITIONS.join(", ")} or a list of them`);
+  }
+  return new Set(list);
+}
 
 export const SOURCE = "https://media.dndbeyond.com/compendium-images/srd/5.2/SRD_CC_v5.2.1.pdf";
 // SHA-256 of the official May 2025 PDF. A different source must be reviewed
@@ -57,22 +97,23 @@ export function validPdfName(name) {
     /^[^/\\\x00-\x1f]+\.pdf$/i.test(name) && name[0] !== ".";
 }
 
-export function listRuleSources(index) {
+export function listRuleSources(index, { editions = {} } = {}) {
   validateIndex(index);
   return [
-    { id: "srd", name: "SRD 5.2.1 EN", kind: "official", url: SOURCE },
+    { id: "srd", name: "SRD 5.2.1 EN", kind: "official", edition: SRD_EDITION, url: SOURCE },
     ...(index.private_sources || []).map(item => ({
-      id: item.name, name: item.name, kind: "user-provided PDF (not independently verified)", url: null
+      id: item.name, name: item.name, kind: "user-provided PDF (not independently verified)",
+      edition: sourceEdition(item.name, editions), url: null
     }))
   ];
 }
 
-function reference(source, page, text) {
+function reference(source, page, text, editions) {
   return source === "srd"
-    ? { source_id: "srd", source: "SRD 5.2.1 EN", kind: "official", page,
+    ? { source_id: "srd", source: "SRD 5.2.1 EN", kind: "official", edition: SRD_EDITION, page,
         url: `${SOURCE}#page=${page}`, text }
     : { source_id: source, source: source, kind: "user-provided PDF (not independently verified)",
-        page, url: null, text };
+        edition: sourceEdition(source, editions), page, url: null, text };
 }
 
 export async function loadRules(path) {
@@ -171,28 +212,46 @@ export function passages(index, size = 1300, overlap = 200) {
   return results;
 }
 
+/**
+ * BM25 search. Returns { query, query_en, translations, edition, results }.
+ * With a glossary, French terms are replaced by their English names first.
+ * `edition` restricts sources (for 2024 rules validation: edition "2024").
+ */
 export function searchRules(index, query, { limit = 4, source = "all",
-  preferredSources = [] } = {}) {
+  preferredSources = [], editions = {}, edition, glossary } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 10) {
     throw new RangeError("Invalid rules search options");
   }
-  if (source !== "all" && !listRuleSources(index).some(item => item.id === source)) {
+  const sources = listRuleSources(index, { editions });
+  if (source !== "all" && !sources.some(item => item.id === source)) {
     throw new RangeError("Unknown rule source; call list_rule_sources");
   }
-  const terms = [...new Set(tokens(query))];
-  if (!terms.length) return [];
+  const filter = parseEditionFilter(edition);
   const { data, pageText, headingBoost } = getSearchCache(index);
-  const allowedSources = new Set(["srd", ...(index.private_sources || []).map(item => item.name)]);
-  const preferred = new Set(preferredSources);
-  return rankSearchData(data, terms, { source, limit, allowedSources,
-    preferredSources: preferred,
-    pageText, headingBoost })
-    .map(item => reference(item.source, item.page, item.text));
+  const translation = translateQuery(query, glossary, {
+    isEnglishWord: word => Object.hasOwn(data.postings, word)
+  });
+  const response = { query: String(query), query_en: translation.query_en,
+    ...(translation.matches.length ? { translations: translation.matches } : {}),
+    edition: filter ? [...filter] : "all", results: [] };
+  const terms = [...new Set(tokens(translation.query_en))];
+  if (!terms.length) return response;
+  const allowedSources = new Set(sources
+    .filter(item => !filter || filter.has(item.edition)).map(item => item.id));
+  const phrases = translation.matches.map(match => tokens(match.en)).filter(words => words.length);
+  response.results = rankSearchData(data, terms, { source, limit, allowedSources,
+    preferredSources: new Set(preferredSources), pageText, headingBoost, phrases, tokenize: tokens })
+    .map(item => {
+      const result = reference(item.source, item.page, item.text, editions);
+      const french = frenchTermsIn(item.text, translation.matches);
+      return french.length ? { ...result, fr_terms: french } : result;
+    });
+  return response;
 }
 
-export function readRulePage(index, page, source = "srd") {
+export function readRulePage(index, page, source = "srd", { editions = {} } = {}) {
   validateIndex(index);
   if (!Number.isSafeInteger(page) || page < 1) return null;
   const found = index.pages.find(item => item.source === source && item.page === page);
-  return found ? reference(source, page, found.text) : null;
+  return found ? reference(source, page, found.text, editions) : null;
 }

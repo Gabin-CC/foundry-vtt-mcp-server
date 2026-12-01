@@ -18,8 +18,8 @@ const DESCRIPTIONS = {
   diagnose_2024_sources: "Read-only diagnosis of exact 2024 PHB class spell-list journal data, parsed spell lists and installed compendium owner metadata; never modifies an actor.",
   search_compendium: "Search installed compendiums by French or English name, type and spell level.",
   get_compendium_entry: "Read a compendium entry, using an available French translation when configured.",
-  rules_list_sources: "List indexed official SRD 5.2.1 and permitted private D&D rulebook sources; GM-only campaign books are never listed to players.",
-  rules_search: "Search compact BM25 rule passages in the shared indexed D&D 2024 corpus. Return the actual source, PDF page, excerpt and official SRD URL where applicable. Requires a verified passage for a confident rules answer.",
+  rules_list_sources: "List indexed official SRD 5.2.1 and permitted private D&D rulebook sources (English text) with each book's rules edition: 2024, 2014, 2014-compatible or unknown. GM-only campaign books are never listed to players.",
+  rules_search: "Search compact BM25 rule passages in the shared English D&D corpus, which mixes 2014 and 2024 books. French names (spells, features, feats, items, species, conditions, skills...) are mapped to English names from the installed translations; the reply gives query_en and, per result, the book edition and the matching French terms (fr_terms). Use edition=\"2024\" when validating 2024 rules. Return the actual source, PDF page, excerpt and official SRD URL where applicable. Requires a verified passage for a confident rules answer.",
   rules_read_page: "Read an exact permitted indexed PDF page in bounded 6,000-character windows. Continue using next_offset. Never invent page numbers or public URLs for private PDF books.",
   localize_actor: "Reapply available French Babele translations to an actor's items and convert supported units when dnd5e metric mode is enabled.",
   add_from_compendium: "Import spells, equipment, classes, species, backgrounds or other compendium entries into an actor or the world. Supports 2014/2024 rules selection.",
@@ -142,7 +142,8 @@ const FIELDS = {
 };
 
 const SPECIAL_FIELDS = {
-  rules_search: { query: "English rule-search terms, 2 to 500 characters.",
+  rules_search: { query: "Rule-search terms in English or French (converted to English), 2 to 500 characters.",
+    edition: "Book edition filter: 2024, 2014, 2014-compatible, unknown, a comma-separated list, or all (default). Use 2024 to validate 2024 rules.",
     source: "all (default), srd, or an exact PDF source ID returned by rules_list_sources.",
     limit: "Number of compact excerpts to return, 1 to 8 (default 4)." },
   rules_read_page: { source: "Exact permitted PDF source ID from rules_search; defaults to srd.",
