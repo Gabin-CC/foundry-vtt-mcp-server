@@ -1,10 +1,11 @@
 /**
- * Optional PHB 2024 material imported into this world's Plutonium spell pack.
- * Its source metadata is useful evidence of a candidate, but it does not turn
- * a world compendium into a publisher-certified compendium. Audit keeps that
- * distinction explicit.
+ * 2024 book material imported into this world's spell pack (e.g. by
+ * Plutonium). The book is the reference, not the carrying compendium: a spell
+ * whose import identifies a 2024 book and declares a class belongs to that
+ * class list, completing the (incomplete) installed dnd5e journal lists.
  */
 import { spellLists } from "./advancement.mjs";
+import { book2024 } from "./book-sources.mjs";
 
 const WORLD_PACK = "world.sors";
 const ID = /^[A-Za-z0-9]{16}$/;
@@ -17,12 +18,11 @@ const uuidPack = uuid => /^Compendium\.([^.]+\.[^.]+)\.Item\.[A-Za-z0-9]{16}$/.e
 
 export function isImportedPhb2024Spell(entry, classIdentifier) {
   if (!entry || entry.type !== "spell" || !ID.test(entry._id || "") ||
-      entry.system?.source?.rules !== "2024" ||
-      !/^phb\s*2024$/i.test(String(entry.system?.source?.book || "").trim()) ||
+      !book2024(entry).ok ||
       !/^\d+$/.test(String(entry.system?.source?.page || "")) ||
       !(Number(entry.system?.level) >= 0 && Number(entry.system?.level) <= 9 && Number.isInteger(Number(entry.system.level))) ||
-      simple(entry.flags?.plutonium?.source) !== "xphb" ||
-      !String(entry.flags?.plutonium?.hash || "").toLowerCase().endsWith("_xphb")) return false;
+      !simple(entry.flags?.plutonium?.source) ||
+      !String(entry.flags?.plutonium?.hash || "").toLowerCase().endsWith(`_${simple(entry.flags?.plutonium?.source)}`)) return false;
   const classes = entry.flags?.plutonium?.spellClassNames;
   return Array.isArray(classes) && classes.some(c => simple(c) === simple(classIdentifier));
 }

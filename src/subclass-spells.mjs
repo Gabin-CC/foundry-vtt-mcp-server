@@ -1,5 +1,6 @@
 /** Source-bounded evidence for D&D 2024 subclass spells. Never parse rules prose. */
 import { fetchUuid } from "./advancement.mjs";
+import { verifiedSource2024 } from "./book-sources.mjs";
 
 const ITEM_UUID = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/;
 const PACK = /^Compendium\.([^.]+\.[^.]+)\.Item\./;
@@ -26,17 +27,15 @@ export function isOfficial2024ClassUuid(uuid) {
 /** Verify an embedded subclass against its exact installed official source. */
 export async function verifySubclass(fs, sub, parent) {
   const uuid = sourceUuid(sub);
-  if (!isOfficial2024ClassUuid(uuid)) return { reason: "An exact official D&D 2024 subclass compendium UUID is unavailable." };
-  let doc;
-  try { doc = await fetchUuid(fs, uuid); }
-  catch { return { reason: "The recorded official subclass source cannot be read." }; }
-  if (doc.__pack !== PACK.exec(uuid)?.[1])
-    return { source: uuid, reason: "The recorded subclass source resolved through a different compendium, not the exact official pack." };
+  const evidence = await verifiedSource2024(fs, uuid);
+  if (!evidence.ok)
+    return { ...(ITEM_UUID.test(uuid || "") ? { source: uuid } : {}), reason: `No verifiable 2024 book source: ${evidence.reason}.` };
+  const doc = evidence.doc;
   if (doc.type !== "subclass" || doc.system?.source?.rules !== "2024" ||
       String(doc.system?.classIdentifier || "").toLowerCase() !== String(parent.system?.identifier || "").toLowerCase() ||
       String(doc.system?.identifier || "").toLowerCase() !== String(sub.system?.identifier || "").toLowerCase())
     return { mismatch: true, source: uuid, reason: "The recorded subclass source disagrees with its class, identifier or edition." };
-  return { source: uuid, doc };
+  return { source: uuid, doc, book: evidence.book };
 }
 
 /**
@@ -67,17 +66,13 @@ async function traceAlwaysPrepared(fs, officialRoot, level, kind, onlySpellRoots
         const uuid = grant.uuid;
         if (always && /^Compendium\.(?:dnd5e\.spells24|dnd-players-handbook\.spells)\.Item\./.test(uuid || "") &&
             isOfficial2024Uuid(uuid)) declared.add(uuid);
-        if (!isOfficial2024Uuid(uuid)) {
-          unresolved.push(`A required ${kind} grant has no verified official source: ${String(uuid)}`);
+        const evidence = await verifiedSource2024(fs, uuid);
+        if (!evidence.ok) {
+          unresolved.push(`A required ${kind} grant has no verifiable 2024 book source (${evidence.reason}): ${String(uuid)}`);
           continue;
         }
-        let source;
-        try { source = await fetchUuid(fs, uuid); }
-        catch { unresolved.push(`Required ${kind} grant cannot be loaded: ${uuid}`); continue; }
-        if (source.__pack !== PACK.exec(uuid)?.[1]) {
-          unresolved.push(`Required ${kind} grant resolved from a different compendium: ${uuid}`);
-          continue;
-        }
+        const source = evidence.doc;
+        if (always && source.type === "spell") declared.add(uuid);
         if (source.system?.source?.rules !== "2024") {
           unresolved.push(`Required ${kind} grant does not declare 2024 rules: ${uuid}`);
           continue;

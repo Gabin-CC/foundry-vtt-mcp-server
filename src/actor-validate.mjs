@@ -5,6 +5,8 @@ import { PRIMARY } from "./actor-multiclass.mjs";
 import { scaleBonus } from "./spells.mjs";
 import { verifySubclass, subclassAlwaysPrepared, classAlwaysPrepared, isOfficial2024ClassUuid, THIRD_CASTER_WIZARD_LIST } from "./subclass-spells.mjs";
 import { auditRecordedAdvancements } from "./advancement-audit.mjs";
+import { verifiedSource2024 } from "./book-sources.mjs";
+import { eligible2024ClassSpells } from "./imported-2024-spells.mjs";
 
 const UUID = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/;
 const attr = (actor, key) => Number(actor.system?.abilities?.[key]?.value);
@@ -127,26 +129,20 @@ export async function validateActor2024(fs, actor) {
   }
   for (const origin of items.filter(i => ["race", "background"].includes(i.type))) {
     const uuid = sourceUuid(origin);
-    const pack = /^Compendium\.([^.]+\.[^.]+)\.Item\./.exec(uuid || "")?.[1];
-    if (!UUID.test(uuid || "") || !(pack === "dnd5e.origins24" || pack?.startsWith("dnd-players-handbook."))) {
-      check("unverified", "origin_source_unverified", `${origin.name}: no exact official 2024 species/background source is available.`, origin._id);
+    const evidence = await verifiedSource2024(fs, uuid);
+    if (!evidence.ok) {
+      check("unverified", "origin_source_unverified", `${origin.name}: no verifiable 2024 book source (${evidence.reason}).`, origin._id, UUID.test(uuid || "") ? [uuid] : []);
       continue;
     }
-    try {
-      const official = await fetchUuid(fs, uuid);
-      if (official.__pack !== pack) {
-        check("unverified", "origin_source_unavailable", `${origin.name}: its source was resolved through a different compendium, not the recorded one.`, origin._id, [uuid]);
-      } else if (official.type !== origin.type || official.system?.source?.rules !== "2024" ||
-          (origin.system?.source?.rules && origin.system.source.rules !== "2024") ||
-          (official.system?.identifier && origin.system?.identifier &&
-            String(official.system.identifier).toLowerCase() !== String(origin.system.identifier).toLowerCase())) {
-        check("error", "origin_source_mismatch", `${origin.name}: recorded species/background contradicts its official 2024 source.`, origin._id, [uuid]);
-      } else {
-        rulesSources[origin.type === "race" ? "species" : "backgrounds"].push(uuid);
-        verifiedAdvancements.push({ embedded: origin, official, level: sum, uuid });
-      }
-    } catch {
-      check("unverified", "origin_source_unavailable", `${origin.name}: the exact official 2024 source cannot be loaded.`, origin._id, [uuid]);
+    const official = evidence.doc;
+    if (official.type !== origin.type || official.system?.source?.rules !== "2024" ||
+        (origin.system?.source?.rules && origin.system.source.rules !== "2024") ||
+        (official.system?.identifier && origin.system?.identifier &&
+          String(official.system.identifier).toLowerCase() !== String(origin.system.identifier).toLowerCase())) {
+      check("error", "origin_source_mismatch", `${origin.name}: recorded species/background contradicts its 2024 source.`, origin._id, [uuid]);
+    } else {
+      rulesSources[origin.type === "race" ? "species" : "backgrounds"].push(uuid);
+      verifiedAdvancements.push({ embedded: origin, official, level: sum, uuid });
     }
   }
   for (const sub of subclasses) {
@@ -278,7 +274,10 @@ export async function validateActor2024(fs, actor) {
     const preparedScale = scaleAt(casterSource, "max-prepared", level);
     const cantripScale = scaleAt(casterSource, "cantrips-known", level);
     const listClass = thirdCaster ? "wizard" : id;
-    const allowed = officialLists?.get(`class:${listClass}`);
+    // Allowed list = installed dnd5e journal list ∪ spells whose 2024 book
+    // import declares this class (the journal list is known to be incomplete).
+    let allowed = officialLists?.get(`class:${listClass}`);
+    try { allowed = (await eligible2024ClassSpells(fs, listClass)).allowed; } catch { /* keep the journal list */ }
     // Only official class-list spells can *prove* a class-preparation violation.
     // Subclass/feat spells can be prepared in addition to the class limit.
     const ordinary = owned.filter(s => allowed?.has(sourceUuid(s)) && Number(s.system?.prepared) !== 2);
@@ -345,7 +344,7 @@ export async function validateActor2024(fs, actor) {
         check("unverified", "spell_source_missing", `${spell.name}: class spell has no verifiable compendium UUID.`, spell._id);
       else if (!allowed?.has(src))
         check("unverified", "spell_class_list_unconfirmed",
-          `${spell.name}: its exact source is absent from the installed official ${listClass} spell list; a subclass, older book or variant could explain this.`, spell._id, [src]);
+          `${spell.name}: its exact source is neither on the installed ${listClass} spell list nor a 2024 book spell declared for that class; a subclass, older book or variant could explain this.`, spell._id, [src]);
       else rulesSources.spells.push(src);
     }
     if (id === "wizard")
