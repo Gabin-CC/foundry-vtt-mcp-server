@@ -72,12 +72,13 @@ export function validateIndex(index) {
     throw new Error("Invalid SRD 5.2.1 rules index; run npm run rules:setup");
   }
   const privateSources = index.private_sources || [];
-  if (!Array.isArray(privateSources) || privateSources.length > 30) {
+  if (!Array.isArray(privateSources)) {
     throw new Error("Malformed private PDF source list");
   }
   const names = new Set();
   for (const item of privateSources) {
-    if (!validPdfName(item?.name) || !/^[a-f0-9]{64}$/.test(item.sha256) || names.has(item.name)) {
+    if (!validPdfName(item?.name) || !/^[a-f0-9]{64}$/.test(item.sha256) || names.has(item.name) ||
+        (item.edition !== undefined && !EDITIONS.includes(item.edition))) {
       throw new Error("Malformed private PDF source metadata");
     }
     names.add(item.name);
@@ -97,8 +98,15 @@ export function validPdfName(name) {
     /^[^/\\\x00-\x1f]+\.pdf$/i.test(name) && name[0] !== ".";
 }
 
+// Explicit local editions.json overrides the classification recorded by the indexer.
+function indexedEditions(index, overrides) {
+  return { ...Object.fromEntries((index.private_sources || [])
+    .filter(item => EDITIONS.includes(item.edition)).map(item => [item.name, item.edition])), ...overrides };
+}
+
 export function listRuleSources(index, { editions = {} } = {}) {
   validateIndex(index);
+  editions = indexedEditions(index, editions);
   return [
     { id: "srd", name: "SRD 5.2.1 EN", kind: "official", edition: SRD_EDITION, url: SOURCE },
     ...(index.private_sources || []).map(item => ({
@@ -223,6 +231,7 @@ export function searchRules(index, query, { limit = 4, source = "all",
     throw new RangeError("Invalid rules search options");
   }
   const sources = listRuleSources(index, { editions });
+  editions = indexedEditions(index, editions);
   if (source !== "all" && !sources.some(item => item.id === source)) {
     throw new RangeError("Unknown rule source; call list_rule_sources");
   }
@@ -253,5 +262,5 @@ export function readRulePage(index, page, source = "srd", { editions = {} } = {}
   validateIndex(index);
   if (!Number.isSafeInteger(page) || page < 1) return null;
   const found = index.pages.find(item => item.source === source && item.page === page);
-  return found ? reference(source, page, found.text, editions) : null;
+  return found ? reference(source, page, found.text, indexedEditions(index, editions)) : null;
 }
