@@ -239,8 +239,8 @@ export async function planSelectedClassSpells(fs, actor, cls, level, choices = {
   } else if (choices["spells:spellbook"] != null) throw new Error("spells:spellbook applies only to Wizard levels.");
   const importedSelected = [...cantrips, ...prepared, ...spellbook].filter(s => eligibility.imported.has(s.uuid));
   return { pending, warnings: importedSelected.length ? [message(
-    `${importedSelected.length} spell(s) are from the world's XPHB/PHB 2024 import. Their 2024 metadata and class declaration were checked, but the world pack is not an official compendium and is not certified as such by validate_actor.`,
-    `${importedSelected.length} sort(s) viennent de l'import XPHB/PHB 2024 du monde. Édition et liste de classe déclarées vérifiées ; le compendium du monde reste non certifié comme source officielle par validate_actor.`)] : [],
+    `${importedSelected.length} spell(s) come from the world's 2024 book import (e.g. XPHB); their 2024 book, edition and class declaration were checked. The book, not the carrying compendium, is the reference.`,
+    `${importedSelected.length} sort(s) viennent de l'import de livres 2024 du monde (ex. XPHB) ; livre 2024, édition et classe déclarée vérifiés. La référence est le livre, pas le compendium qui transporte la donnée.`)] : [],
     step: { cls, level, cantrips, leveled: [...prepared, ...spellbook],
     prepared: new Set(prepared.map(s => s.key)), maxLvl },
   counts: { cantrips: needCantrips, prepared: needPrepared, ...(id === "wizard" ? { spellbook: spellbook.length } : {}) } };

@@ -1,6 +1,6 @@
 /** Read-only verification of recorded D&D 2024 advancement decisions. */
 import { fetchUuid, spellLists } from "./advancement.mjs";
-import { isOfficial2024Uuid } from "./subclass-spells.mjs";
+import { verifiedSource2024 } from "./book-sources.mjs";
 
 const UUID = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/;
 const PACK = /^Compendium\.([^.]+\.[^.]+)\.Item\./;
@@ -86,17 +86,12 @@ export async function auditRecordedAdvancements(fs, actor, sources, check) {
       check("unverified", "stale_feat_item_id", `${root.name}: saved feat item ID no longer identifies the recorded feat.`, recordedId, [src]);
     if (!matching.length)
       check("unverified", "recorded_feat_missing", `${root.name}: the feat's recorded source is not present on the actor.`, root._id, [src, uuid]);
-    if (!isOfficial2024Uuid(uuid)) {
-      check("unverified", "feat_source_unverified", `${root.name}: feat source is not a verified official 2024 compendium.`, root._id);
+    const evidence = await verifiedSource2024(fs, uuid);
+    if (!evidence.ok) {
+      check("unverified", "feat_source_unverified", `${root.name}: feat ${uuid} has no verifiable 2024 book source (${evidence.reason}).`, root._id, [uuid]);
       return;
     }
-    let feat;
-    try { feat = await fetchUuid(fs, uuid); }
-    catch { check("unverified", "feat_source_unavailable", `${root.name}: the official feat source cannot be loaded.`, root._id, [uuid]); return; }
-    if (feat.__pack !== PACK.exec(uuid)?.[1]) {
-      check("unverified", "feat_source_pack_unverified", `${root.name}: feat was resolved from a different compendium than its recorded source.`, root._id, [uuid]);
-      return;
-    }
+    const feat = evidence.doc;
     if (feat.type !== "feat" || feat.system?.source?.rules !== "2024") {
       check("error", "feat_source_mismatch", `${root.name}: recorded feat source is not a 2024 feat.`, root._id, [uuid]);
       return;
@@ -189,15 +184,10 @@ export async function auditRecordedAdvancements(fs, actor, sources, check) {
           check("unverified", "stale_spell_choice_item_id", `${root.name}: a saved spell choice no longer identifies an owned spell with that source.`, recordedId, [src, uuid]);
           continue;
         }
-        if (!isOfficial2024Uuid(uuid)) {
-          check("unverified", "spell_choice_source_unverified", `${owned.name}: chosen spell source is not a verified official 2024 compendium.`, recordedId, [src, uuid]);
-          continue;
-        }
-        let spell;
-        try { spell = await fetchUuid(fs, uuid); }
-        catch { check("unverified", "spell_choice_source_unavailable", `${owned.name}: the official spell source cannot be loaded.`, recordedId, [src, uuid]); continue; }
-        if (spell.__pack !== PACK.exec(uuid)?.[1] || spell.type !== "spell" || spell.system?.source?.rules !== "2024") {
-          check("unverified", "spell_choice_source_unverified", `${owned.name}: chosen spell source is not an exact official 2024 spell.`, recordedId, [src, uuid]);
+        const evidence = await verifiedSource2024(fs, uuid);
+        const spell = evidence.doc;
+        if (!evidence.ok || spell.type !== "spell" || spell.system?.source?.rules !== "2024") {
+          check("unverified", "spell_choice_source_unverified", `${owned.name}: chosen spell has no verifiable 2024 book source (${evidence.reason || "not a spell"}).`, recordedId, [src, uuid]);
           continue;
         }
         if (wantedLevel != null && Number(spell.system?.level) !== wantedLevel) {
@@ -422,18 +412,14 @@ export async function auditRecordedAdvancements(fs, actor, sources, check) {
   // contain ItemChoice advancements. It does not crawl arbitrary feat graphs.
   for (const item of owned.filter(i => i.type === "feat" && list(i).some(a => a.type === "ItemChoice"))) {
     const uuid = sourceUuid(item);
-    if (!isOfficial2024Uuid(uuid)) {
-      check("unverified", "feat_choice_feature_source_unverified", `${item.name}: its choice-granting feature lacks official 2024 provenance.`, item._id);
+    const evidence = await verifiedSource2024(fs, uuid);
+    if (!evidence.ok) {
+      check("unverified", "feat_choice_feature_source_unverified", `${item.name}: its choice-granting feature has no verifiable 2024 book source (${evidence.reason}).`, item._id);
       continue;
     }
-    let official;
-    try { official = await fetchUuid(fs, uuid); }
-    catch {
-      check("unverified", "feat_choice_feature_source_unavailable", `${item.name}: the exact feature source cannot be loaded.`, item._id, [uuid]);
-      continue;
-    }
-    if (official.__pack !== PACK.exec(uuid)?.[1] || official.type !== "feat" || official.system?.source?.rules !== "2024") {
-      check("unverified", "feat_choice_feature_source_mismatch", `${item.name}: the official feat-choice feature source could not be established.`, item._id, [uuid]);
+    const official = evidence.doc;
+    if (official.type !== "feat" || official.system?.source?.rules !== "2024") {
+      check("unverified", "feat_choice_feature_source_mismatch", `${item.name}: the feat-choice feature source is not a 2024 feat.`, item._id, [uuid]);
       continue;
     }
     verifiedFeatureIdentifiers.set(uuid, official.system?.identifier);
