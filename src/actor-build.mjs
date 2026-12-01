@@ -53,6 +53,9 @@ export async function planActorBuild(fs, input = {}) {
   const virtualActor = { _id: "BuildPreviewOnly1", name, type: "character",
     system: { abilities: Object.fromEntries(ABILITIES.map(k => [k, { value: abilities[k] }])) }, items: [] };
   const docs = [], stages = [], pending = [], warnings = [], grantedSpells = new Set(), grantedSpellIdentifiers = new Set();
+  // Aptitudes accordées ou choisies (ex. Ordre divin : Thaumaturge) : leurs effets « system.scale.<classe>.* »
+  // (sort mineur supplémentaire…) doivent compter dans la simulation comme ils compteront sur la fiche créée.
+  const plannedFeatures = [];
   for (const root of ROOTS) {
     const uuid = input[root.field];
     const doc = await fetchUuid(fs, uuid);
@@ -73,13 +76,14 @@ export async function planActorBuild(fs, input = {}) {
       for (const d of s.docs || []) if (d.doc?.type === "spell") {
         grantedSpells.add(d.uuid);
         if (d.doc.system?.identifier) grantedSpellIdentifiers.add(d.doc.system.identifier);
-      }
+      } else if (d.doc) plannedFeatures.push(d.doc);
     stages.push({ type: root.type, nom: doc.name, source: uuid, etapes: p.steps.length });
   }
   if (spells === "selected") {
     if (!docs[0].system?.spellcasting?.progression || docs[0].system.spellcasting.progression === "none")
       throw new Error("spells=selected requires a spellcasting class.");
-    const spellPlan = await planSelectedClassSpells(fs, virtualActor, docs[0], level, choices,
+    const spellActor = { ...virtualActor, items: [...virtualActor.items, ...plannedFeatures] };
+    const spellPlan = await planSelectedClassSpells(fs, spellActor, docs[0], level, choices,
       { grantedUuids: [...grantedSpells], grantedIdentifiers: [...grantedSpellIdentifiers] });
     pending.push(...spellPlan.pending.map(x => ({ ...x, origine: docs[0].name })));
     warnings.push(...(spellPlan.warnings || []));
