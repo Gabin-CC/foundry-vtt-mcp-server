@@ -5,6 +5,7 @@ import { translateDoc, SKILLS, ABIL, SKILLS_EN, ABIL_EN } from "./dnd5e.mjs";
 import { message } from "./i18n.mjs";
 import { fixId, sanitizeItemData } from "./repair.mjs";
 import { applyPatches } from "./patches.mjs";
+import { book2024 } from "./book-sources.mjs";
 import { synthesize, officialEquivalent, grantsFeatures } from "./synth.mjs";
 import { eligible2024AdvancementSpells, verifyExactSpellSource } from "./imported-2024-spells.mjs";
 
@@ -362,8 +363,21 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
           allowedFeats.set(`Compendium.${pk.id}.Item.${entry._id}`, entry);
         }
       }
+      // Same subtype from 2024 books imported into world compendiums (the book,
+      // not the carrying compendium, is the reference).
+      for (const pk of installed.filter(p => p.type === "Item" && String(p.id || "").startsWith("world."))) {
+        for (const entry of await packIdx(fs, pk.id, ["type", "system.type.value", "system.type.subtype",
+          "system.source.rules", "system.source.book", "flags.plutonium.source",
+          "system.prerequisites.level", "system.prerequisites.repeatable"])) {
+          if (entry.type !== "feat" || !book2024(entry).ok ||
+              entry.system?.type?.subtype !== c.restriction.subtype ||
+              (c.restriction.type && entry.system?.type?.value !== c.restriction.type) ||
+              Number(entry.system?.prerequisites?.level || 0) > l) continue;
+          allowedFeats.set(`Compendium.${pk.id}.Item.${entry._id}`, entry);
+        }
+      }
       if (!allowedFeats.size)
-        throw new Error(`2024 ${item.name}: no exact official ${c.restriction.subtype} feat source is available.`);
+        throw new Error(`2024 ${item.name}: no exact 2024 ${c.restriction.subtype} feat source is available.`);
     }
     if (!Array.isArray(val) || val.length < count) {
       let options = (c.pool || []).map(p => (typeof p === "string" ? p : p.uuid));
