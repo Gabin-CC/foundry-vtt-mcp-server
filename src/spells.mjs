@@ -30,14 +30,17 @@ export function scaleBonus(actor, clsId, identifier) {
 /**
  * Class cantrips still to choose. A feature that raises the cantrip scale
  * through an effect *and* grants its own cantrip (e.g. an order granting an
- * extra cantrip) fills that bonus with the granted spell; other permanently
+ * extra cantrip) fills that bonus with the granted spell; other advancement-
  * granted cantrips (e.g. a subclass list) do not consume ordinary picks.
  */
 export function classCantripsNeeded(actor, cls, id, level) {
   const bonus = scaleBonus(actor, id, "cantrips-known");
   const max = (scaleAt(cls, "cantrips-known", level) ?? 0) + bonus;
   const own = (actor.items || []).filter(i => i.type === "spell" && Number(i.system?.level) === 0 && i.system?.sourceClass === id);
-  const granted = own.filter(i => Number(i.system?.prepared) === 2).length;
+  // Granted = created by an advancement (feature/subclass grant). The saved
+  // preparation state is not reliable for cantrips: compendium sources often
+  // store prepared = 2 on ordinary cantrips.
+  const granted = own.filter(i => !!i.flags?.dnd5e?.advancementOrigin).length;
   const chosen = own.length - granted;
   return { max, chosen, need: Math.max(0, max - Math.min(bonus, granted) - chosen) };
 }

@@ -69,10 +69,10 @@ export async function planMulticlassSpells(fs, actor, cls, level, choices = {}) 
   const basePreparedMax = scaleAt(scaleSource, "max-prepared", level);
   if (basePreparedMax == null) throw new Error(`${id}: no verifiable prepared-spell progression; refuse automatic selection.`);
   const preparedMax = basePreparedMax + scaleBonus(actor, id, "max-prepared");
-  // Permanently granted cantrips only fill the effect bonus that raised the
+  // Advancement-granted cantrips only fill the effect bonus that raised the
   // scale (same rule as classCantripsNeeded for single-class builds).
   const ownCantrips = own.filter(s => Number(s.system?.level) === 0);
-  const grantedCantrips = ownCantrips.filter(s => Number(s.system?.prepared) === 2).length;
+  const grantedCantrips = ownCantrips.filter(s => !!s.flags?.dnd5e?.advancementOrigin).length;
   const haveCantrips = ownCantrips.length - grantedCantrips +
     Math.min(scaleBonus(actor, id, "cantrips-known"), grantedCantrips);
   const havePrepared = own.filter(s => Number(s.system?.level) >= 1 && Number(s.system?.prepared) === 1).length;
