@@ -1752,3 +1752,37 @@ test("a single-class feature's later choice is dated and its earlier recorded pi
   assert.ok(!about.some(d => ["feat_level_at_choice_unverified", "feat_historical_prerequisite"].includes(d.code)), JSON.stringify(about));
   assert.deepEqual(f.writes, []);
 });
+
+test("multiclass: a class feature's choice groups use that class's level, and a class-level choice bounds character level", async () => {
+  const f = nestedFeatChoiceFixture();
+  const grant = { _id: id("styleGrantMc"), type: "ItemGrant", level: 2,
+    configuration: { items: [{ uuid: f.sources.style, optional: false }] },
+    value: { added: { [f.style._id]: f.sources.style } } };
+  const paladin = f.actor.items.find(i => i.type === "class" && i.system.identifier === "paladin");
+  paladin.system.advancement.push(structuredClone(grant));
+  assert.ok(f.actor.items.filter(i => i.type === "class").length > 1, "fixture must be multiclassed");
+  const originalDoc = f.fs.doc.bind(f.fs);
+  f.fs.doc = async (action, type, opts = {}) => {
+    const docs = await originalDoc(action, type, opts);
+    if (action === "get" && type === "Item" && opts.pack === "dnd5e.classes24") {
+      const p = docs.find(d => d._id === id("paladin"));
+      if (p) p.system.advancement.push(structuredClone(grant));
+    }
+    return docs;
+  };
+  const advanced = featUuid("advancedStyleMc");
+  f.featDocs.push({ _id: id("advancedStyleMc"), name: "Advanced Style", type: "feat", system: {
+    source: { rules: "2024" }, type: { value: "feat", subtype: "fightingStyle" }, prerequisites: { level: 5, repeatable: false } } });
+  for (const doc of [f.featureDocs[0].system.advancement[f.ids.style], f.style.system.advancement[f.ids.style]]) {
+    doc.configuration.choices["5"] = { count: 1, replacement: false };
+    doc.configuration.choices["9"] = { count: 1, replacement: false };
+  }
+  f.style.system.advancement[f.ids.style].value.added["5"] = { [id("ownedAdvMc")]: advanced };
+  f.actor.items.push({ _id: id("ownedAdvMc"), name: "Advanced Style", type: "feat", _stats: { compendiumSource: advanced }, system: {} });
+  const report = await audit(f.fs);
+  assert.ok(!report.diagnostics.some(d => d.code === "incomplete_recorded_feat_choices" && /level 9/.test(d.detail)),
+    "Paladin 8 has not reached the level 9 group, whatever the total character level");
+  assert.ok(!report.diagnostics.some(d => d.code === "feat_level_at_choice_unverified" && (d.references || []).includes(advanced)),
+    JSON.stringify(report.diagnostics.filter(d => (d.references || []).includes(advanced))));
+  assert.deepEqual(f.writes, []);
+});
