@@ -211,7 +211,7 @@ async function equipmentTraitChoices(fs) {
       let key;
       if (e.type === "weapon" && e.system?.mastery && /^(simple|martial)[MR]$/.test(type || ""))
         key = `weapon:${type.startsWith("simple") ? "sim" : "mar"}:${base}`;
-      else if (e.type === "tool" && type === "game") key = `tool:game:${base}`;
+      else if (e.type === "tool" && ["game", "art", "music"].includes(type)) key = `tool:${type}:${base}`;
       if (key && !found.has(key)) found.set(key, { key, label: e.name, ability: e.system?.ability });
     }
   }
@@ -225,11 +225,12 @@ async function concreteTraitPool(fs, pool, mode, weaponProfs) {
   // dnd5e 2024 classes use category-scoped mastery pools (weapon:sim:* and
   // weapon:mar:*), whereas older entries use weapon:* for both categories.
   const weaponWildcards = pool.filter(p => p === "weapon:*" || /^weapon:(?:sim|mar):\*$/.test(p));
-  if (weaponWildcards.length || pool.includes("tool:game:*")) {
+  const toolWildcards = pool.filter(p => /^tool:(?:game|art|music):\*$/.test(p));
+  if (weaponWildcards.length || toolWildcards.length) {
     for (const e of await equipmentTraitChoices(fs)) {
       if (!pool.some(p => p === "weapon:*" ? e.key.startsWith("weapon:") :
         /^weapon:(?:sim|mar):\*$/.test(p) ? e.key.startsWith(p.slice(0, -1)) :
-        p === "tool:game:*" && e.key.startsWith("tool:game:"))) continue;
+        toolWildcards.includes(p) && e.key.startsWith(p.slice(0, -1)))) continue;
       // Foundry only offers mastery for weapons the actor can use proficiently.
       if (mode === "mastery" && e.key.startsWith("weapon:")) {
         const [, group, name] = e.key.split(":");

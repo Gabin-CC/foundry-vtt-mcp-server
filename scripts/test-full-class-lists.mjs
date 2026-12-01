@@ -161,3 +161,39 @@ test("subclass feature prose yields maneuver and proficiency choices; dice-fuell
   assert.equal(scaleUsesFormula(fed, parent), "@scale.fixture-sub.dice.number");
   assert.equal(scaleUsesFormula({ system: { ...fed.system, uses: { max: "2", recovery: [{ period: "sr" }] } } }, parent), null);
 });
+
+test("an umbrella feature repeating its sub-feature's choices yields each choice once", async () => {
+  const { synthesize } = await import("../src/synth.mjs");
+  const text = "<p>You learn three maneuvers of your choice from the \"Maneuvers Options\" section.</p>" +
+    "<p>You gain proficiency with one type of Artisan's Tools of your choice.</p>";
+  const sf = (itemId, hash) => ({ _id: itemId, name: itemId, type: "feat", system: { description: { value: text } },
+    flags: { plutonium: { page: "subclassFeature", hash } }, _stats: { compendiumSource: `Actor.${id("orig")}.Item.${itemId}` } });
+  const actors = [{ _id: id("orig"), items: [sf(id("umbrella"), "fixture_fighter_xphb_fix_xphb_3_xphb"),
+    sf(id("subfeat"), "fixture%20sub_fighter_xphb_fix_xphb_3_xphb")] }];
+  const fs = { async worldData() { return { packs: [] }; },
+    async doc(action, type) { return type === "Actor" ? structuredClone(actors) : []; } };
+  const sub = { _id: id("subRaw2"), name: "Fixture", type: "subclass",
+    flags: { plutonium: { hash: "fighter_xphb,state:sub_fix_xphb=b1" } }, system: { advancement: {}, description: { value: "" } } };
+  const doc = await synthesize(fs, structuredClone(sub), structuredClone(sub));
+  const adv = Object.values(doc.system.advancement);
+  assert.equal(adv.filter(a => a.type === "ItemChoice").length, 1);
+  assert.equal(adv.filter(a => a.type === "Trait").length, 1);
+});
+
+test("an artisan's-tools proficiency choice lists the installed 2024 artisan tools", async () => {
+  const { plan } = await import("../src/advancement.mjs");
+  const fs = { _packs2: [{ id: "dnd5e.equipment24", type: "Item", packageName: "dnd5e" }],
+    async worldData() { return { packs: this._packs2 }; },
+    async doc(action, type, opts = {}) {
+      if (opts.pack !== "dnd5e.equipment24") return [];
+      return [{ _id: id("alch"), name: "Fixture Supplies", type: "tool", system: { type: { value: "art", baseItem: "alchemist" }, source: { rules: "2024" } } },
+        { _id: id("lute"), name: "Fixture Lute", type: "tool", system: { type: { value: "music", baseItem: "lute" }, source: { rules: "2024" } } }];
+    } };
+  const item = { _id: id("featX"), name: "Fixture", type: "subclass", system: { advancement: [{ _id: id("tr"), type: "Trait", level: 3,
+    configuration: { mode: "default", grants: [], choices: [{ count: 1, pool: ["tool:art:*"] }] } }] } };
+  const p = await plan(fs, { items: [], system: {} }, item, { fromLevel: 1, toLevel: 3, choices: {} });
+  assert.ok(p.pending[0].options.some(o => o.includes("tool:art:alchemist")), JSON.stringify(p.pending));
+  assert.ok(!p.pending[0].options.some(o => o.includes("lute")));
+  const done = await plan(fs, { items: [], system: {} }, item, { fromLevel: 1, toLevel: 3, choices: { [`${id("tr")}@3`]: ["tool:art:alchemist"] } });
+  assert.deepEqual(done.pending, []);
+});
