@@ -50,7 +50,12 @@ export async function validateActor2024(fs, actor) {
   const items = actor.items || [];
   const classes = items.filter(i => i.type === "class");
   const subclasses = items.filter(i => i.type === "subclass");
-  const spells = items.filter(i => i.type === "spell");
+  // dnd5e "cast" activities (e.g. a feature's free casting of a spell) keep a
+  // cached copy of the spell on the actor, flagged cachedFor. It is part of
+  // that owned feature, not a spell the character learned or prepared.
+  const castCaches = new Set(items.flatMap(it => Object.entries(it.system?.activities || {})
+    .filter(([, act]) => act?.type === "cast").map(([aid]) => `.Item.${it._id}.Activity.${aid}`)));
+  const spells = items.filter(i => i.type === "spell" && !castCaches.has(i.flags?.dnd5e?.cachedFor));
   const sum = classes.reduce((n, c) => n + (Number(c.system?.levels) || 0), 0);
   if (actor.type !== "character") check("error", "not_character", "This document is not a character.");
   if (!classes.length) check("unverified", "no_class", "No embedded class was found; class rules cannot be audited.");
@@ -286,11 +291,11 @@ export async function validateActor2024(fs, actor) {
       if (prepared.length > limit)
         check("error", "too_many_prepared", `${cls.name}: ${prepared.length} selected class spells exceed the verified limit of ${limit}.`, cls._id, [classSource]);
     }
-    // The verified 2024 Paladin has no *base class* cantrip progression.
-    // Blessed Warrior and other feature-granted cantrips are separate grants.
+    // Verified 2024 half casters (Paladin, Ranger) have no *base class*
+    // cantrip progression; feature-granted cantrips are separate grants.
     // Missing ScaleValue is expected when no ordinary class cantrips exist.
     if (cantripScale == null) {
-      const noBaseCantrips = !thirdCaster && id === "paladin" &&
+      const noBaseCantrips = !thirdCaster && (id === "paladin" || officialProgression === "half") &&
         classSource.startsWith("Compendium.dnd5e.classes24.Item.") && !cantrips.length;
       if (!noBaseCantrips)
         check("unverified", "cantrip_scale_unavailable", `${cls.name}: official cantrip scale is unavailable.`, cls._id, [classSource]);

@@ -1655,3 +1655,40 @@ test("a species-only feat prerequisite is proven by the owned species, never by 
   assert.ok(unproven.diagnostics.some(d => d.code === "feat_historical_prerequisite" && d.references?.includes(other.sources.alert)));
   assert.deepEqual(ok.writes, []);
 });
+
+test("a spell cached by an owned feature's cast activity is not audited as a learned spell", async () => {
+  const f = fixture();
+  const feature = { _id: id("castFeature"), name: "Fixture Feature", type: "feat", flags: {},
+    system: { activities: { [id("castActivity")]: { type: "cast", spell: { uuid: spellUuid("fireball") } } } } };
+  const cached = { ...makeSpell("fireball", 0, ""), _id: id("cachedSpell"),
+    flags: { dnd5e: { cachedFor: `.Item.${feature._id}.Activity.${id("castActivity")}` } } };
+  const stray = { ...makeSpell("detect", 0, ""), _id: id("strayCache"),
+    flags: { dnd5e: { cachedFor: `.Item.${id("missingItem")}.Activity.${id("castActivity")}` } } };
+  f.actor.items.push(feature, cached, stray);
+  const report = await audit(f.fs);
+  assert.ok(!report.diagnostics.some(d => d.subject === cached._id), JSON.stringify(report.diagnostics.filter(d => d.subject === cached._id)));
+  assert.ok(report.diagnostics.some(d => d.code === "unattributed_spell_origin" && d.subject === stray._id),
+    "A cache flag pointing to no owned cast activity proves nothing");
+  assert.deepEqual(f.writes, []);
+});
+
+test("an official half caster without a cantrip scale and without class cantrips is not flagged", async () => {
+  const f = fixture();
+  const ranger = officialClass("ranger", 0, 4);
+  ranger.system.spellcasting = { progression: "half" };
+  ranger.system.advancement = ranger.system.advancement.filter(a => a.configuration?.identifier !== "cantrips-known");
+  const originalDoc = f.fs.doc.bind(f.fs);
+  f.fs.doc = async (action, type, opts = {}) => {
+    const docs = await originalDoc(action, type, opts);
+    if (action === "get" && type === "Item" && opts.pack === "dnd5e.classes24" && (!opts.query?._id || opts.query._id === ranger._id))
+      docs.push(structuredClone(ranger));
+    return docs;
+  };
+  const owned = classItem("ranger", 5);
+  owned.system.spellcasting = { progression: "half" };
+  f.actor.items.push(owned);
+  const report = await audit(f.fs);
+  assert.ok(!report.diagnostics.some(d => d.code === "cantrip_scale_unavailable" && d.subject === owned._id),
+    JSON.stringify(report.diagnostics.filter(d => d.subject === owned._id)));
+  assert.deepEqual(f.writes, []);
+});
