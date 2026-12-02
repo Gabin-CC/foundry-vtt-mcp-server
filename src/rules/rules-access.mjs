@@ -2,7 +2,7 @@
 // allowlisted: an unclassified private PDF is GM-only, including new campaigns.
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { inheritRulesSearch, validPdfName, validateIndex } from "./rules.mjs";
+import { inheritRulesSearch, validRulesSource, validateIndex } from "./rules.mjs";
 
 const EMPTY_POLICY = Object.freeze({ version: 1, rules_for_all: [] });
 
@@ -18,7 +18,7 @@ export function parseRulesAccessRole(role) {
 
 export function validateAccessPolicy(policy) {
   if (!policy || policy.version !== 1 || !Array.isArray(policy.rules_for_all) ||
-      !policy.rules_for_all.every(validPdfName) ||
+      !policy.rules_for_all.every(validRulesSource) ||
       new Set(policy.rules_for_all).size !== policy.rules_for_all.length ||
       Object.keys(policy).some(key => !["version", "rules_for_all"].includes(key))) {
     throw new Error("Invalid rules access policy: expected {version:1, rules_for_all:[PDF filenames]}");
