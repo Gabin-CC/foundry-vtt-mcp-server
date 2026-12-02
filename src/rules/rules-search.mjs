@@ -41,6 +41,23 @@ export function buildSearchData(pages, tokenize, { size = 1300, overlap = 200 } 
   };
 }
 
+/**
+ * Sidecar form of buildSearchData() output (search-v1.json): posting lists are
+ * packed as base64 little-endian uint32 pairs (id, frequency), which
+ * rankSearchData() reads directly, and the sidecar is bound to the SHA-256 of
+ * the exact rules-index.json text it was computed from.
+ */
+export function packSearchData(data, indexSha256) {
+  if (!/^[a-f0-9]{64}$/.test(indexSha256)) throw new Error("Invalid rules index digest");
+  const postings = {};
+  for (const [term, pairs] of Object.entries(data.postings)) {
+    const packed = Buffer.allocUnsafe(pairs.length * 8);
+    pairs.forEach(([id, count], i) => { packed.writeUInt32LE(id, i * 8); packed.writeUInt32LE(count, i * 8 + 4); });
+    postings[term] = packed.toString("base64");
+  }
+  return { ...data, postings, postings_format: "u32le", index_sha256: indexSha256 };
+}
+
 export function isSearchDataShape(data, pageCount) {
   return data?.version === SEARCH_DATA_VERSION && data.page_count === pageCount &&
     Array.isArray(data.documents) && data.documents.length > 0 &&

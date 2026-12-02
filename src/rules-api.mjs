@@ -11,8 +11,12 @@ import { FOUNDRY } from "./foundry.mjs";
 import { translationFile } from "./dnd5e.mjs";
 
 const WINDOW = 6000;
-const INDEX_PATH = process.env.RULES_INDEX_PATH || join(process.cwd(), ".rules", RULES_INDEX_FILENAME);
-const ACCESS_PATH = process.env.RULES_ACCESS_FILE || join(process.cwd(), "rules-private", "access.json");
+// The rules index belongs to this server (built by rules-index/build.mjs).
+// RULES_DIR holds rules-index.json, search-v1.json and access.json; each
+// file can still be placed elsewhere with its own variable.
+const RULES_DIR = process.env.RULES_DIR || join(process.cwd(), ".rules");
+const INDEX_PATH = process.env.RULES_INDEX_PATH || join(RULES_DIR, RULES_INDEX_FILENAME);
+const ACCESS_PATH = process.env.RULES_ACCESS_FILE || join(RULES_DIR, "access.json");
 // Edition classification of the private PDFs lives on the server, outside the
 // public repository. Missing file: every private book is "unknown".
 const EDITIONS_PATH = process.env.RULES_EDITIONS_FILE || join(dirname(ACCESS_PATH), "editions.json");

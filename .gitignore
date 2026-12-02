@@ -2,3 +2,7 @@ node_modules/
 .env
 *.log
 data/
+# Rules index build inputs and outputs (book text: never commit)
+/rules-index/work/
+/.rules/
+*.tgz

@@ -265,8 +265,9 @@ sudo systemctl enable --now foundry-mcp
 | `SNAPSHOT_KEEP` / `SNAPSHOT_DAYS` | `500` / `90` | Snapshot retention |
 | `MAX_OUT` | `60000` | Response-size threshold for JSON pagination |
 | `CHAT_CACHE_MAX_AGE_MS` | `15000` | Maximum age of the authenticated session's chat cache before a full Foundry read; lower values reduce worst-case delay if socket broadcasts are missed |
-| `RULES_INDEX_PATH` | `.rules/rules-index.json` relative to MCP working directory | Path to the **existing** index produced by `foundry-ai-agent` (legacy `srd-5.2.1.json` also accepted); the matching `search-v1.json` is loaded from the same directory when valid |
-| `RULES_ACCESS_FILE` | `rules-private/access.json` relative to MCP working directory | Optional `{"version":1,"rules_for_all":["Player Handbook 2024.pdf"]}` allowlist; all other private PDFs, including adventures, are GM-only by default |
+| `RULES_DIR` | `.rules` relative to MCP working directory | Directory of the rules index built by [`rules-index/`](rules-index/README.md): `rules-index.json`, `search-v1.json`, `access.json`. Suggested: `/var/lib/foundry-mcp/rules` |
+| `RULES_INDEX_PATH` | `rules-index.json` in `RULES_DIR` | Path to the index (legacy `srd-5.2.1.json` also accepted); the matching `search-v1.json` is loaded from the same directory when valid |
+| `RULES_ACCESS_FILE` | `access.json` in `RULES_DIR` | `{"version":1,"rules_for_all":["book-xphb.json"]}` allowlist written by the build; every other source, including adventures, is GM-only. Missing file: players see only the SRD |
 | `RULES_EDITIONS_FILE` | `editions.json` next to `RULES_ACCESS_FILE` | Server-side rules edition of each private PDF: `{"version":1,"editions":{"Player Handbook 2024.pdf":"2024","Old Supplement.pdf":"2014"}}`. Values: `2024`, `2014`, `2014-compatible` (written before 2024, meant to stay compatible) or `unknown` (default for any unlisted book). The SRD 5.2.1 is always `2024`. Keep it out of Git |
 | `RULES_SEARCH_METRICS` | unset | Set `1` to log retrieval times without logging excerpts |
 
@@ -276,14 +277,13 @@ If the proxy is in a separate container or host, bind `HOST` to a suitable **pri
 
 ### Shared D&D book search (MCP)
 
-The indexed book collection is local data, **not part of this public repository**. If both services run on the same host, configure the MCP service to read the agent's existing index and policy, e.g.:
+The rules index belongs to this server. It is built offline by the [`rules-index/`](rules-index/README.md) pipeline (SRD 5.2.1 + the 5etools books and adventures installed by Plutonium, with their edition and access policy) and is local data, **not part of this public repository**. Install the built files in a directory owned by the MCP service account, e.g.:
 
 ```ini
-RULES_INDEX_PATH=/opt/foundry-ai-agent/.rules/rules-index.json
-RULES_ACCESS_FILE=/opt/foundry-ai-agent/rules-private/access.json
+RULES_DIR=/var/lib/foundry-mcp/rules
 ```
 
-The account running `foundry-mcp` needs read access to the index, the `search-v1.json` sidecar and policy file (for example via a dedicated read-only group or ACL). Do not copy private books into Git, make the index world-readable, or re-extract the PDFs. The index is refreshed automatically when its file metadata changes. Missing indexes produce a tool error, **not an invented rule**. `rules_list_sources` shows only books permitted for that request; `rules_search` returns verifiable excerpts with PDF page numbers; `rules_read_page` follows up on an exact source/page and uses `next_offset` if needed. Private PDFs have no public URL in the result.
+The account running `foundry-mcp` needs read access to `rules-index.json`, the `search-v1.json` sidecar and `access.json`. Do not commit the index, rendered pages or 5etools data, and do not make them world-readable. The index is refreshed automatically when its file metadata changes. Missing indexes produce a tool error, **not an invented rule**. `rules_list_sources` shows only books permitted for that request; `rules_search` returns verifiable excerpts with PDF page numbers; `rules_read_page` follows up on an exact source/page and uses `next_offset` if needed. Private PDFs have no public URL in the result.
 
 The corpus is English and mixes 2014 and 2024 books. Every source and result carries an `edition`; `rules_search` accepts `edition` (`"2024"`, `"2014,2014-compatible"`, …) and **2024 rules validation must pass `edition: "2024"`** (server code can call `rulesSearch2024()` from `src/rules-api.mjs`). French queries are converted to English before BM25: a glossary French name → English name is built at run time from the installed translation modules (Babele compendium files keyed by English name, plus the dnd5e French labels for conditions, skills, damage types…), accent- and case-insensitive with multi-word names first. The reply gives `query_en`, the `translations` used and, per result, the matching French terms (`fr_terms`).
 
