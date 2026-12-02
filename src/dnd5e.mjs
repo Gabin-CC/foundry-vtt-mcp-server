@@ -722,23 +722,31 @@ export function normalizeEntries(entries) {
   for (const e of entries) if (e && typeof e === "object" && (e.id ?? e._id) != null) out[e.id ?? e._id] = e;
   return out;
 }
-/** Fichier de traduction d'un compendium : { entries, mapping } (null si aucune source n'en fournit). */
-export async function translationFile(packId) {
+/** Fichiers de traduction d'un compendium, un par source qui en fournit un : [{ source, entries, mapping }]. */
+export async function translationFiles(packId) {
   const c = trCache.get(packId);
-  if (c && Date.now() - c.at < TR_TTL) return c.file;
-  let file = null;
+  if (c && Date.now() - c.at < TR_TTL) return c.files;
+  const files = [];
   for (const src of TR_SOURCES) {
     try {
       const r = await fetch(`${FOUNDRY}/modules/${src}/${encodeURIComponent(packId)}.json`);
       if (!r.ok) continue;
       const j = await r.json();
-      const e = normalizeEntries(j.entries);
-      // la première source gagne (entrées comme correspondances de champs)
-      file = { entries: { ...e, ...(file?.entries || {}) }, mapping: { ...(j.mapping || {}), ...(file?.mapping || {}) } };
+      files.push({ source: src, entries: normalizeEntries(j.entries), mapping: j.mapping || {} });
     } catch { /* source absente */ }
   }
-  trCache.set(packId, { file, at: Date.now() });
-  return file;
+  // la première source gagne (entrées comme correspondances de champs)
+  const file = files.length ? files.reduceRight((merged, f) => ({ entries: { ...merged.entries, ...f.entries },
+    mapping: { ...merged.mapping, ...f.mapping } }), { entries: {}, mapping: {} }) : null;
+  trCache.set(packId, { file, files, at: Date.now() });
+  return files;
+}
+/** Fichier de traduction d'un compendium : { entries, mapping } (null si aucune source n'en fournit). */
+export async function translationFile(packId) {
+  const c = trCache.get(packId);
+  if (c && Date.now() - c.at < TR_TTL) return c.file;
+  await translationFiles(packId);
+  return trCache.get(packId).file;
 }
 export async function translations(packId) {
   return (await translationFile(packId))?.entries || null;

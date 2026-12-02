@@ -260,6 +260,8 @@ sudo systemctl enable --now foundry-mcp
 | `IDLE_SECONDS` | `10` | Release an idle Foundry socket session so its user can return to the browser |
 | `MCP_LOCALE` | `fr` | Locale for supported server-owned messages: `fr` (legacy default) or `en` (opt-in English) |
 | `TRANSLATION_SOURCES` | `dnd5e_fr-FR/compendium_fr` | Ordered, comma-separated Babele translation directories (relative to Foundry's modules directory), e.g. `vecna-phb-fr/compendium` |
+| `LANG_FILES` | `dnd5e_fr-FR/fr.json` | Comma-separated French label files (relative to Foundry's modules directory) read for the `rules_search` glossary |
+| `GLOSSARY_SOURCES` | empty | Comma-separated standalone French name files for the `rules_search` glossary: paths relative to Foundry's modules directory (fetched from Foundry, e.g. `foundryvtt-dnd5e-fr/glossary/fr-en.json`) or absolute paths on the MCP host. Format below; a missing file is logged as a warning |
 | `UPLOAD_ALLOWED_ORIGINS` | empty | Comma-separated HTTPS origins allowed as remote upload sources; empty disables remote URLs |
 | `SNAPSHOT_DIR` | `data/snapshots` | Recovery snapshots; must be writable and backed up |
 | `SNAPSHOT_KEEP` / `SNAPSHOT_DAYS` | `500` / `90` | Snapshot retention |
@@ -286,6 +288,23 @@ RULES_DIR=/var/lib/foundry-mcp/rules
 The account running `foundry-mcp` needs read access to `rules-index.json`, the `search-v1.json` sidecar and `access.json`. Do not commit the index, rendered pages or 5etools data, and do not make them world-readable. The index is refreshed automatically when its file metadata changes. Missing indexes produce a tool error, **not an invented rule**. `rules_list_sources` shows only books permitted for that request; `rules_search` returns verifiable excerpts with PDF page numbers; `rules_read_page` follows up on an exact source/page and uses `next_offset` if needed. Private PDFs have no public URL in the result.
 
 The corpus is English and mixes 2014 and 2024 books. Every source and result carries an `edition`; `rules_search` accepts `edition` (`"2024"`, `"2014,2014-compatible"`, …) and **2024 rules validation must pass `edition: "2024"`** (server code can call `rulesSearch2024()` from `src/rules-api.mjs`). French queries are converted to English before BM25: a glossary French name → English name is built at run time from the installed translation modules (Babele compendium files keyed by English name, plus the dnd5e French labels for conditions, skills, damage types…), accent- and case-insensitive with multi-word names first. The reply gives `query_en`, the `translations` used and, per result, the matching French terms (`fr_terms`).
+
+Glossary details:
+
+- **Every translation source counts.** Each `TRANSLATION_SOURCES` directory is read separately, so a name left in English by one module never hides the French name given by another.
+- **Babele entries keyed by `_id`** (e.g. world compendiums) are resolved to English names through the pack index, fetched only for packs whose translation files use `_id` keys (20 s timeout; on failure only those entries are skipped).
+- **Labels:** conditions, skills, abilities, damage types, schools, creature types, senses, sizes, masteries, item properties, rests, languages, bastion facilities, tools, spellcasting foci, class feature types and supernatural gifts. UI strings are never used.
+- **Ambiguous French terms** (one French name for several English documents) rank candidates by type: rules, conditions and actions; spells; classes, subclasses and their features; feats; species, backgrounds, languages, bastions; items; monster features and effects last. Rank ties keep the load order (labels, 2024 packs, world packs, other packs, then `GLOSSARY_SOURCES`). Alternatives of the same rank, and alternatives that are rules, spells, class content or feats, are searched too (`translations[].also`); every candidate is listed in `translations[].alternatives`.
+- A French term that is itself an English name (a name left in English) keeps the typed words in `query_en`.
+- **Standalone name files** (`GLOSSARY_SOURCES`), keyed by English name:
+
+  ```json
+  { "entries": [
+    { "en": "Song of Victory", "fr": "Chant de victoire", "type": "subclassFeature", "source": "XPHB", "origin": "book" }
+  ] }
+  ```
+
+  `en` and `fr` are required (`fr` may be a list of French names); `type` (spell, class, subclass, classFeature, subclassFeature, feat, species, background, language, item, monster, rule, condition, action…) sets the rank; `source` and `origin` are informative. The Babele format `{ "entries": { "Song of Victory": { "name": "Chant de victoire" } } }` is also accepted.
 
 For direct MCP connections, Foundry's authenticated roles determine visibility: players see the official SRD plus PDFs explicitly listed in `rules_for_all`, while GM and Assistant GM accounts can consult all indexed books. For a shared AI bridge authenticated as an Assistant GM but responding to a player, set the HTTP header `X-Rules-Audience: player` **from trusted, server-side message-role data**. That header can only reduce access; a player account cannot use it to gain GM access. The model must never control this header. Keep the role-scoped tool output out of shared logs and player chat; the agent bridge must set the audience separately for each request.
 

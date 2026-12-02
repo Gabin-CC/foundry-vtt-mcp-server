@@ -49,7 +49,7 @@ const packs = {
 const english = { DND5E: { ConGrappled: "Grappled", SkillAcr: "Acrobatics", Save: "Save", DAMAGE: { Type: { Fire: "Fire" } } } };
 const french = { "DND5E.ConGrappled": "Agrippé", "DND5E.SkillAcr": "Acrobaties", "DND5E.Save": "Sauvegarder", "DND5E.DAMAGE.Type.Fire": "Feu" };
 const fakeLoad = options => loadGlossary({ ...options,
-  translationFile: async id => packs[id] || null,
+  translationFile: async id => packs[id] || null, translationFiles: undefined, packIndex: undefined,
   fetchJson: async file => file.includes("/en.json") ? english : file.includes("fr.json") ? french : null });
 const glossary = await fakeLoad({ packIds: Object.keys(packs), labelFiles: { en: "systems/x/en.json", fr: ["modules/x/fr.json"] } });
 const query = (name, args, role = 4, extra = {}) => rulesQuery(name, args,

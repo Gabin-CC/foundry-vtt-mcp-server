@@ -8,7 +8,7 @@ import { RULES_INDEX_FILENAME, LEGACY_RULES_INDEX_FILENAME,
 import { loadAccessPolicy, visibleRulesIndex } from "./rules/rules-access.mjs";
 import { loadGlossary } from "./rules/rules-glossary.mjs";
 import { FOUNDRY } from "./foundry.mjs";
-import { translationFile } from "./dnd5e.mjs";
+import { translationFiles } from "./dnd5e.mjs";
 
 const WINDOW = 6000;
 // The rules index belongs to this server (built by rules-index/build.mjs).
@@ -66,9 +66,14 @@ export async function loadEditions(path = EDITIONS_PATH) {
 }
 
 // French->English glossary built from the installed translation modules
-// (Babele compendium files + dnd5e label files), cached per pack list.
+// (Babele compendium files + dnd5e label files + optional standalone name
+// files), cached per pack list.
 const GLOSSARY_TTL = 30 * 60 * 1000;
 const LANG_FILES = (process.env.LANG_FILES || "dnd5e_fr-FR/fr.json").split(",")
+  .map(file => file.trim()).filter(Boolean);
+// Standalone name files keyed by English name: Foundry-module-relative paths
+// (fetched from Foundry, like LANG_FILES) or absolute paths on this host.
+const GLOSSARY_SOURCES = (process.env.GLOSSARY_SOURCES || "").split(",")
   .map(file => file.trim()).filter(Boolean);
 let glossaryCache = null;
 
@@ -77,13 +82,23 @@ async function fetchFoundryJson(path) {
   return response.ok ? response.json() : null;
 }
 
-/** Cached glossary for these compendium pack IDs; never throws (null = no translation). */
-export async function rulesGlossary(packIds = [], { load = loadGlossary } = {}) {
+async function readLocalJson(path) {
+  try { return JSON.parse(await readFile(path, "utf8")); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+}
+
+/**
+ * Cached glossary for these compendium pack IDs; never throws (null = no translation).
+ * `packIndex(packId)` ([{ _id, name, type }]) resolves Babele entries keyed by _id.
+ */
+export async function rulesGlossary(packIds = [], { load = loadGlossary, packIndex,
+  glossarySources = GLOSSARY_SOURCES } = {}) {
   const key = [...new Set(packIds)].sort().join(",");
   if (glossaryCache?.key === key && Date.now() - glossaryCache.at < glossaryCache.ttl) {
     return glossaryCache.promise;
   }
-  const promise = load({ packIds, translationFile, fetchJson: fetchFoundryJson,
+  const promise = load({ packIds, translationFiles, packIndex, fetchJson: fetchFoundryJson,
+    readJson: readLocalJson, glossarySources,
     labelFiles: { en: "systems/dnd5e/lang/en.json", fr: LANG_FILES.map(file => `modules/${file}`) } })
     .catch(error => { console.error(`[rules-mcp] glossary: ${error.message}`); return null; });
   // An empty glossary (Foundry briefly unreachable) is retried after a minute.

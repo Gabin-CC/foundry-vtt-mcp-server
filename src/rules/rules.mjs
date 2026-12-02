@@ -263,7 +263,8 @@ export function searchRules(index, query, { limit = 4, source = "all",
   if (!terms.length) return response;
   const allowedSources = new Set(sources
     .filter(item => !filter || filter.has(item.edition)).map(item => item.id));
-  const phrases = translation.matches.map(match => tokens(match.en)).filter(words => words.length);
+  const phrases = translation.matches.flatMap(match => [match.en, ...(match.also ?? [])])
+    .map(name => tokens(name)).filter(words => words.length);
   response.results = rankSearchData(data, terms, { source, limit, allowedSources,
     preferredSources: new Set(preferredSources), pageText, headingBoost, phrases, tokenize: tokens })
     .map(item => {

@@ -472,7 +472,14 @@ async function runTool(session, params, { rulesAudience } = {}) {
         case "rules_read_page": {
           // French terms are mapped to English names from the installed translation modules.
           const glossary = params.name === "rules_search"
-            ? async () => rulesGlossary((await packsOf(fs).catch(() => [])).map(p => p.id)) : undefined;
+            ? async () => {
+              const packs = await packsOf(fs).catch(() => []);
+              // Babele files keyed by _id are resolved through the pack index (fetched only for those packs).
+              return rulesGlossary(packs.map(p => p.id), { packIndex: id => {
+                const pack = packs.find(p => p.id === id);
+                return pack ? packIndex(fs, pack) : [];
+              } });
+            } : undefined;
           try { return out(await rulesQuery(params.name, a, { foundryRole: fs.user?.role, audience: rulesAudience, glossary })); }
           catch (error) {
             console.error(`[rules-mcp] ${params.name} failed: ${error.message}`);
