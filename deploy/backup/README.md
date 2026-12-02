@@ -47,6 +47,9 @@ repository private and limit its collaborators.
 # 1. Dedicated unprivileged user (can read Data/, cannot write it).
 useradd --system --create-home --home-dir /var/lib/foundry-backup \
   --shell /usr/sbin/nologin foundry-backup
+#    If a parent of Data/ is not traversable (e.g. /opt/foundry is 700), grant
+#    traversal only to this user, without opening it to others:
+apt-get install -y acl && setfacl -m u:foundry-backup:x /opt/foundry
 
 # 2. Tool: an installed copy (root-owned) of deploy/backup with its dependencies.
 install -d -m 755 /opt/foundry-backup
