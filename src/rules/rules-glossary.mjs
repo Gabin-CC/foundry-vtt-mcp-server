@@ -268,8 +268,12 @@ export function orderGlossaryPacks(packIds) {
   return [...new Set(packIds)].sort((a, b) => rank(a) - rank(b));
 }
 
-const withTimeout = (promise, ms) => Promise.race([promise,
-  new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), ms).unref?.())]);
+// The timer keeps the event loop alive until the race settles, then is cleared.
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), ms); });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 /**
  * Load and build the glossary.
