@@ -424,6 +424,15 @@ sudo /opt/foundry-vtt-mcp-server/scripts/update.sh
 
 Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Automatic deployment and backups
+
+- [`deploy/README.md`](deploy/README.md): a systemd timer deploys `main` every
+  5 minutes (fast-forward only, refuses hand-modified checkouts, `npm test`,
+  restart, health check, automatic rollback).
+- [`deploy/backup/README.md`](deploy/backup/README.md): daily backup of the
+  Foundry worlds as one JSON file per document to a **private** GitHub
+  repository (deploy key, never `Config/`), and how to restore a world.
+
 ## License
 
 [MIT](LICENSE). Not affiliated with Foundry Gaming LLC or Anthropic.

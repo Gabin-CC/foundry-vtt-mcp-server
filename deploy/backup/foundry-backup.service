@@ -1,0 +1,26 @@
+# Daily backup of the Foundry worlds to a private git repository.
+# Configuration: /etc/foundry-backup/backup.env. Install: see deploy/backup/README.md.
+[Unit]
+Description=Back up Foundry VTT worlds to a private git repository
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=foundry-backup
+Group=foundry-backup
+EnvironmentFile=/etc/foundry-backup/backup.env
+ExecStart=/opt/foundry-backup/backup.sh
+TimeoutStartSec=1h
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=768M
+# Read-only system; only the work directory is writable. The Foundry
+# configuration (licence key, admin password) is made unreachable.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/foundry-backup
+InaccessiblePaths=-/opt/foundry/data/Config
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+SyslogIdentifier=foundry-backup
