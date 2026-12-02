@@ -1,0 +1,12 @@
+{
+  "name": "foundry-world-backup",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Unpack a Foundry VTT world to JSON for a git backup, and pack it back (deploy/backup).",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@foundryvtt/foundryvtt-cli": "3.0.5",
+    "classic-level": "3.0.0"
+  }
+}

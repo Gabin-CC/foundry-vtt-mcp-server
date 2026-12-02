@@ -1,0 +1,16 @@
+# Automatic deployment of a git checkout (instance = config name).
+# Configuration: /etc/foundry-deploy/%i.env. Install: see deploy/README.md.
+[Unit]
+Description=Auto-deploy %i from git (fast-forward, checks, restart, rollback)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/foundry-deploy/%i.env
+ExecStart=/usr/local/sbin/foundry-deploy
+# npm ci + npm test + restart (the agent may take up to 180 s to stop).
+TimeoutStartSec=20min
+Nice=10
+IOSchedulingClass=idle
+SyslogIdentifier=foundry-deploy-%i
