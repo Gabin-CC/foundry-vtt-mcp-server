@@ -22,8 +22,8 @@ export function validateEditions(config) {
   }
   const editions = {};
   for (const [name, edition] of Object.entries(config.editions)) {
-    const id = /\.pdf$/i.test(name) ? name : `${name}.pdf`;
-    if (!validPdfName(id) || !EDITIONS.includes(edition)) {
+    const id = /\.(?:pdf|json)$/i.test(name) ? name : `${name}.pdf`;
+    if (!validRulesSource(id) || !EDITIONS.includes(edition)) {
       throw new Error(`Invalid rules edition for ${name}: expected one of ${EDITIONS.join(", ")}`);
     }
     editions[id] = edition;
@@ -77,7 +77,7 @@ export function validateIndex(index) {
   }
   const names = new Set();
   for (const item of privateSources) {
-    if (!validPdfName(item?.name) || !/^[a-f0-9]{64}$/.test(item.sha256) || names.has(item.name) ||
+    if (!validRulesSource(item?.name) || !/^[a-f0-9]{64}$/.test(item.sha256) || names.has(item.name) ||
         (item.edition !== undefined && !EDITIONS.includes(item.edition))) {
       throw new Error("Malformed private PDF source metadata");
     }
@@ -97,6 +97,19 @@ export function validPdfName(name) {
   return typeof name === "string" && name.length <= 180 &&
     /^[^/\\\x00-\x1f]+\.pdf$/i.test(name) && name[0] !== ".";
 }
+// JSON identifiers come from the curated book and adventure catalogues.
+export function validRulesSource(name) {
+  return validPdfName(name) || (typeof name === "string" && name.length <= 180 &&
+    /^(?:book|adventure)-[a-z0-9-]+\.json$/.test(name));
+}
+
+function jsonReference(source, page) {
+  if (!source.endsWith(".json")) return {};
+  const section = page > 1000000;
+  const locator = section ? `section ${page - 1000000}` : `p. ${page}`;
+  return { kind: "5etools JSON", location_kind: section ? "chapter" : "section_start_page",
+    citation: `${source}, ${locator}` };
+}
 
 // Explicit local editions.json overrides the classification recorded by the indexer.
 function indexedEditions(index, overrides) {
@@ -110,7 +123,8 @@ export function listRuleSources(index, { editions = {} } = {}) {
   return [
     { id: "srd", name: "SRD 5.2.1 EN", kind: "official", edition: SRD_EDITION, url: SOURCE },
     ...(index.private_sources || []).map(item => ({
-      id: item.name, name: item.name, kind: "user-provided PDF (not independently verified)",
+      id: item.name, name: typeof item.title === "string" && item.title.trim() ? item.title : item.name,
+      kind: item.name.endsWith(".json") ? "5etools JSON" : "user-provided PDF (not independently verified)",
       edition: sourceEdition(item.name, editions), url: null
     }))
   ];
@@ -120,7 +134,7 @@ function reference(source, page, text, editions) {
   return source === "srd"
     ? { source_id: "srd", source: "SRD 5.2.1 EN", kind: "official", edition: SRD_EDITION, page,
         url: `${SOURCE}#page=${page}`, text }
-    : { source_id: source, source: source, kind: "user-provided PDF (not independently verified)",
+    : { source_id: source, source: source, kind: "user-provided PDF (not independently verified)", ...jsonReference(source, page),
         edition: sourceEdition(source, editions), page, url: null, text };
 }
 
@@ -136,9 +150,11 @@ export async function loadRules(path) {
     text = await readFile(join(dirname(path), fallback), "utf8");
   }
   const index = validateIndex(JSON.parse(text));
+  const digest = createHash("sha256").update(text).digest("hex");
+  text = null;
   try {
     const sidecar = JSON.parse(await readFile(join(dirname(path), SEARCH_SIDECAR_NAME), "utf8"));
-    if (sidecar.index_sha256 === createHash("sha256").update(text).digest("hex") &&
+    if (sidecar.index_sha256 === digest &&
         isSearchDataShape(sidecar, index.pages.length)) {
       attachSearchData(index, sidecar);
     }

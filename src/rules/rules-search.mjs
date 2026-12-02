@@ -46,7 +46,10 @@ export function isSearchDataShape(data, pageCount) {
     Array.isArray(data.documents) && data.documents.length > 0 &&
     Number.isFinite(data.avg_length) && data.avg_length > 0 &&
     data.postings !== null && typeof data.postings === "object" &&
-    !Array.isArray(data.postings);
+    !Array.isArray(data.postings) &&
+    // Unknown packed formats are rejected so the index is rebuilt in memory
+    // instead of silently ignoring every posting list.
+    (data.postings_format === undefined || data.postings_format === "u32le");
 }
 
 export function rankSearchData(data, terms, { allowedSources, source = "all", limit = 4,
@@ -58,9 +61,16 @@ export function rankSearchData(data, terms, { allowedSources, source = "all", li
   const b = 0.75;
   for (const term of terms) {
     const matches = Object.hasOwn(data.postings, term) ? data.postings[term] : [];
-    if (!Array.isArray(matches) || !matches.length) continue;
-    const idf = Math.log(1 + (documentCount - matches.length + 0.5) / (matches.length + 0.5));
-    for (const [id, frequency] of matches) {
+    // Packed sidecar postings: base64 of little-endian uint32 pairs (id, frequency).
+    // A truncated list (length not a multiple of 8) is ignored, never misread.
+    const packed = data.postings_format === "u32le" && typeof matches === "string"
+      ? Buffer.from(matches, "base64") : null;
+    const count = packed ? packed.length / 8 : matches.length;
+    if (!Number.isInteger(count) || count === 0 || (!packed && !Array.isArray(matches))) continue;
+    const idf = Math.log(1 + (documentCount - count + 0.5) / (count + 0.5));
+    for (let i = 0; i < count; i++) {
+      const id = packed ? packed.readUInt32LE(i * 8) : matches[i][0];
+      const frequency = packed ? packed.readUInt32LE(i * 8 + 4) : matches[i][1];
       const document = data.documents[id];
       if (!document || !allowedSources.has(document[0]) ||
           (source !== "all" && document[0] !== source)) continue;
