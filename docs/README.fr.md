@@ -252,25 +252,25 @@ Variables d'environnement :
 | `PUBLIC_URL` | *(vide)* | URL publique de Foundry, pour renvoyer l'URL des fichiers envoyés |
 | `UPLOAD_ALLOWED_ORIGINS` | *(vide)* | Origines HTTPS autorisées pour `upload_file` (liste séparée par des virgules) ; vide = URL distantes désactivées, base64 toujours disponible |
 | `TRANSLATION_SOURCES` | `dnd5e_fr-FR/compendium_fr` | Dossiers de traductions Babele (`module/dossier`, séparés par des virgules, par priorité). Chaque dossier contient `<id du compendium>.json`, ex. `world.sors.json` |
-| `RULES_INDEX_PATH` | `.rules/rules-index.json` | Chemin de l'index **déjà généré** par foundry-ai-agent, accompagné de `search-v1.json` dans le même dossier |
-| `RULES_ACCESS_FILE` | `rules-private/access.json` | Politique facultative des livres accessibles à tous ; les autres PDF restent réservés aux MJ |
+| `RULES_DIR` | `.rules` | Dossier de l'index de règles construit par [`rules-index/`](../rules-index/README.md) : `rules-index.json`, `search-v1.json`, `access.json`. Conseillé : `/var/lib/foundry-mcp/rules` |
+| `RULES_INDEX_PATH` | `rules-index.json` dans `RULES_DIR` | Chemin de l'index, accompagné de `search-v1.json` dans le même dossier |
+| `RULES_ACCESS_FILE` | `access.json` dans `RULES_DIR` | Livres accessibles à tous (écrit par la construction) ; les autres sources, aventures comprises, restent réservées aux MJ. Sans fichier, les joueurs ne voient que le SRD |
 | `RULES_EDITIONS_FILE` | `editions.json` à côté de `RULES_ACCESS_FILE` | Édition de règles de chaque PDF privé, sur le serveur et hors Git : `{"version":1,"editions":{"Livre.pdf":"2024"}}` ; valeurs `2024`, `2014`, `2014-compatible` ou `unknown` (défaut). Le SRD 5.2.1 est toujours `2024` |
 | `RULES_SEARCH_METRICS` | désactivé | `1` pour journaliser le temps de recherche sans les extraits |
 
 ### Recherche dans les livres indexés
 
-Trois outils MCP unifient la recherche documentaire : `rules_list_sources` (sources autorisées), `rules_search` (passages BM25 courts, au maximum 8) et `rules_read_page` (page exacte par fenêtres de 6 000 caractères). Aucun chargement massif des 7 446 pages dans le contexte et aucune ré-extraction des PDF : le MCP lit l'index existant et son index de recherche optimisé.
+Trois outils MCP unifient la recherche documentaire : `rules_list_sources` (sources autorisées), `rules_search` (passages BM25 courts, au maximum 8) et `rules_read_page` (page exacte par fenêtres de 6 000 caractères). Aucun chargement massif du corpus dans le contexte : le MCP lit son index et son index de recherche optimisé. L'index appartient au MCP : il est construit hors ligne par la chaîne [`rules-index/`](../rules-index/README.md) (SRD 5.2.1 + livres et aventures 5etools installés par Plutonium, avec édition et politique d'accès).
 
 Le corpus est en anglais et mélange livres 2014 et 2024 : chaque source et chaque résultat indique son `edition`, et `rules_search` accepte un filtre `edition` (**obligatoire, `"2024"`, pour valider des règles 2024** ; côté code : `rulesSearch2024()` de `src/rules-api.mjs`). Les requêtes en français sont converties en anglais grâce à un glossaire nom FR → nom EN construit à l'exécution depuis les modules de traduction installés (fichiers Babele, libellés FR de dnd5e) ; la réponse donne `query_en`, les `translations` et, par résultat, les `fr_terms`.
 
-Sur un hôte commun, renseigner le chemin de l'index et de la politique depuis le service MCP, par exemple :
+Installer les fichiers construits dans un dossier appartenant au compte du service MCP, par exemple :
 
 ```ini
-RULES_INDEX_PATH=/opt/foundry-ai-agent/.rules/rules-index.json
-RULES_ACCESS_FILE=/opt/foundry-ai-agent/rules-private/access.json
+RULES_DIR=/var/lib/foundry-mcp/rules
 ```
 
-Le compte système du serveur MCP doit avoir des droits de **lecture** sur les deux fichiers, ainsi que sur `.rules/search-v1.json`, sans exposition publique des livres ni de l'index. Le fichier de politique peut contenir `{"version":1,"rules_for_all":["Player Handbook 2024.pdf"]}` (le nom doit correspondre exactement au PDF indexé). Sans déclaration, **tous les PDF privés, campagnes incluses, sont réservés au MJ** ; le SRD officiel reste accessible aux joueurs. Les PDF privés ne reçoivent aucune fausse URL publique dans les citations.
+Le compte système du serveur MCP doit avoir des droits de **lecture** sur `rules-index.json`, `search-v1.json` et `access.json`, sans exposition publique des livres ni de l'index. La politique `access.json` écrite par la construction contient par exemple `{"version":1,"rules_for_all":["book-xphb.json"]}`. Sans déclaration, **toutes les autres sources, campagnes incluses, sont réservées au MJ** ; le SRD officiel reste accessible aux joueurs. Les PDF privés ne reçoivent aucune fausse URL publique dans les citations.
 
 La visibilité dépend du rôle Foundry authentifié. Pour le pont IA qui se connecte en Assistant MJ au nom de joueurs, l'en-tête HTTP `X-Rules-Audience: player` restreint les outils documentaires aux sources joueurs. Cet en-tête doit être dérivé côté serveur du rôle réel du message, jamais du texte fourni à l'IA ; il ne peut pas accorder de droits MJ à un compte joueur.
 
