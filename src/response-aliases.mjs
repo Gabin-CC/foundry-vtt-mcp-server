@@ -63,7 +63,7 @@ const TOOL_SCHEMAS = Object.freeze({
   use_item: schema({ objet: "item", resultats: "results", proposition: "proposal", cibles: "targets" },
     { cibles: target }),
   apply_damage: schema({ applique: "applied" }, { applique: target }),
-  rest: schema({ repos: "rest", effets: "effects" }),
+  rest: schema({ repos: "rest", effets: "effects", simulation: "dry_run", des_de_vie: "hit_dice", pv_apres: "hp_after", instantane: "snapshot" }),
   list_packs: schema({ nom: "name", entrees: "entries" }),
   search_compendium: schema({ resultats: "results" },
     { resultats: schema({ nom: "name", nom_en: "english_name", niveau: "level", rarete: "rarity" }) }),

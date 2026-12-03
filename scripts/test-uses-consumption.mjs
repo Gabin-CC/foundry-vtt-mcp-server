@@ -242,3 +242,33 @@ test("short rest does not restore spent class dice or reduce exhaustion", async 
   assert.ok(writes.filter(w=>w.action==="update").every(w=>w.op.updates.every(u=>
     !Object.hasOwn(u,"system.hd.spent")&&!Object.hasOwn(u,"system.attributes.exhaustion"))));
 });
+
+test("short rest Hit Point Dice use verified class records, Constitution and stop at maximum HP", async()=>{
+  const {planHitDice,rollHitDice,restHpMaximum}=await import("../src/rest-hit-dice.mjs");
+  const cls={...structuredClone(wizardClass),system:{...wizardClass.system,levels:2,source:{rules:"2024"},hd:{spent:0,denomination:"d6"},advancement:[{type:"HitPoints",value:{1:"max",2:"avg"}}]}};
+  const actor=hero([cls],{attributes:{hp:{value:8}},abilities:abilities({con:14})});
+  assert.equal(restHpMaximum(actor),14);
+  const plan=planHitDice(actor,[cls._id,cls._id]);
+  const rolled=rollHitDice(plan,{roll:()=>({total:6})});
+  assert.equal(rolled.hp,14);
+  assert.equal(rolled.details.length,1);
+  assert.equal(rolled.spent.get(cls._id),1);
+  assert.throws(()=>planHitDice(actor,[cls._id,cls._id,cls._id]),/Insufficient/);
+  cls.system.advancement[0].value={1:"max"};
+  assert.throws(()=>restHpMaximum(actor),/recorded Hit Point/);
+});
+
+test("rest dice preview is write-free and invalid allocations abort before writes",async()=>{
+  const cls={...structuredClone(wizardClass),system:{...wizardClass.system,source:{rules:"2024"},hd:{spent:2,denomination:"d6"}}};
+  const actor=hero([cls],{attributes:{hp:{value:3,max:10}}});
+  const {session,writes}=fakeWorld({docs:{Actor:[actor],ChatMessage:[]}});
+  const preview=await call(session,"rest",{actor:ACTOR,type:"court",hit_dice:[cls._id],apply:false});
+  assert.equal(preview.error,undefined,preview.text);
+  assert.equal(preview.body.simulation,true);
+  assert.deepEqual(writes,[]);
+  for(const args of [{type:"court",hit_dice:[cls._id,cls._id]},{type:"long",hit_dice:[cls._id]}]){
+    const denied=await call(session,"rest",{actor:ACTOR,...args});
+    assert.equal(denied.error,true,denied.text);
+  }
+  assert.deepEqual(writes,[]);
+});
