@@ -24,7 +24,5 @@ multiclass characters with 2024 classes; prepared spell edits use each class’s
 
 In focused mode, `give_loot` targeting a character is limited to descriptive
 loot and integer standard currency changes, rather than fabricated functional
-items. Exact-source inventory acquisition still requires a specialized import
-workflow; until that is implemented, use full-GM maintenance for legitimate
-functional item imports and exceptional cleanup. Do not enable focused mode
+items. Use give_loot with compendium_items (exact Item UUID and quantity) for GM-authorized 2024 functional item acquisition. This route previews by default, saves a snapshot on apply, does not accept overrides, verifies the source book and exact pack, and leaves equipment unequipped. Currency and descriptive loot are separate calls. Containers are acquired individually; bundled grants and last-item deletion still require maintenance. Do not enable focused mode
 globally until live acceptance and client migration have been completed.

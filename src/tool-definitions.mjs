@@ -124,12 +124,14 @@ export const TOOL_DEFINITIONS = [
         enchant: { type: "object", description: "Applique un enchantement (activité « Enchanter » de dnd5e, ex. objets magiques 2024 « Armure +1, +2 ou +3 » sur une Cuirasse) : {uuid: objet source de l'enchantement, effect: nom ou _id de l'enchantement (ex. \"Armure +2\" ou \"+2\")}",
           properties: { uuid: { type: "string" }, effect: { type: "string" } } } } } },
       folder: { type: "string", description: "Dossier (_id) pour un import dans le monde" } } } },
-  { name: "give_loot", description: "Ajoute du butin à un acteur : pièces (pp, po, pe, pa, pc) et/ou objets créés à la volée (nom, type, description, valeur, quantité). Poids : unité du monde (kg si l'option métrique de dnd5e est active, sinon lb) sauf weight_unit ; une valeur en lb est convertie en kg comme le module dnd5e_fr-FR (÷ 2), et inversement.",
+  { name: "give_loot", description: "Acquisition exacte de matériel 2024 via compendium_items (MJ, simulation par défaut, apply=true avec instantané), ou ajoute du butin à un acteur : pièces (pp, po, pe, pa, pc) et/ou objets créés à la volée (nom, type, description, valeur, quantité). Poids : unité du monde (kg si l'option métrique de dnd5e est active, sinon lb) sauf weight_unit ; une valeur en lb est convertie en kg comme le module dnd5e_fr-FR (÷ 2), et inversement.",
     inputSchema: { type: "object", required: ["actor"], properties: {
       actor: { type: "string" },
       mode: { type: "string", enum: ["public", "mj", "aveugle", "prive"], default: "public" },
       weight_unit: { type: "string", enum: ["kg", "lb"], description: "Unité des poids fournis (défaut : unité du monde)" },
       currency: { type: "object", description: "Ex. {\"gp\":50,\"sp\":20} (pp platine, gp or, ep électrum, sp argent, cp cuivre). Valeurs négatives pour retirer." },
+      apply: { type: "boolean", default: false, description: "Appliquer uniquement l’acquisition exacte après simulation." },
+      compendium_items: { type: "array", minItems: 1, maxItems: 50, description: "Acquisition exacte de matériel 2024 par UUID ; exclut currency et items.", items: { type: "object", required: ["uuid"], additionalProperties: false, properties: { uuid: { type: "string" }, quantity: { type: "integer", minimum: 1, maximum: 10000 } } } },
       items: { type: "array", items: { type: "object", required: ["name"], properties: {
         name: { type: "string" }, type: { type: "string", default: "loot" }, quantity: { type: "number" },
         description: { type: "string" }, price_gp: { type: "number" }, weight: { type: "number" }, img: { type: "string" },
