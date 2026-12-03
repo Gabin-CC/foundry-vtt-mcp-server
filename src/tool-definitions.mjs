@@ -177,11 +177,12 @@ export const TOOL_DEFINITIONS = [
       hp: { type: "string", enum: ["avg", "max"], default: "avg" },
       apply: { type: "boolean", default: false, description: "false : simulation sans écriture ; true : appliquer avec instantané de récupération" }
     } } },
-  { name: "edit_actor", description: "Modifie l'équipement porté et les sorts de classe préparés d'un personnage D&D 2024 existant. Simulation sans écriture par défaut ; vérifie les maîtrises, le bouclier et les armes à deux mains, les sorts possédés, l'édition et le maximum préparé. apply=true sauvegarde l'état avant les changements pour une restauration via snapshots.",
+  { name: "edit_actor", description: "Modifie l’équipement porté, les quantités d’inventaire existantes et (pour un personnage monoclasse) les sorts de classe préparés. Simulation sans écriture par défaut ; vérifie les maîtrises, le bouclier et les armes à deux mains, les sorts possédés, l'édition et le maximum préparé. apply=true sauvegarde l'état avant les changements pour une restauration via snapshots.",
     inputSchema: { type: "object", required: ["actor"], properties: {
       actor: { type: "string", description: "Nom ou identifiant du personnage existant" },
       equipment: { type: "object", description: "Objet de l'inventaire par _id vers true=porter / false=retirer (fournir le retrait de l'ancien équipement dans le même appel)" , additionalProperties: { type: "boolean" } },
       prepared_spells: { type: "object", description: "Sort possédé par _id vers true=préparer / false=ne plus préparer ; les sorts accordés en permanence ne sont pas modifiables" , additionalProperties: { type: "boolean" } },
+      quantities: { type: "object", description: "Quantité entière positive par identifiant d’objet possédé ; seuls les MJ peuvent augmenter le stock ; ni suppression du dernier objet ni modification des conteneurs.", additionalProperties: { type: "integer", minimum: 1 } },
       apply: { type: "boolean", default: false, description: "false par défaut : simulation ; true : appliquer avec instantané de récupération" }
     } } },
   { name: "validate_actor", description: "Audite une fiche D&D 2024 sans aucune écriture : niveaux, provenance officielle, limites de sorts, sorts de sous-classe, choix de progression (classes, sous-classes, espèces, historiques, dons, niveau d'obtention vérifiable et grants obligatoires) et conflits d'équipement. Distingue erreurs prouvées, avertissements et éléments historiques non vérifiables ; ne certifie pas la conformité globale. Signale aussi ce qui MANQUE (missing_entitlement : aptitude, ressource, choix ou liste de sorts dus et absents) ; complete_actor le corrige.",
