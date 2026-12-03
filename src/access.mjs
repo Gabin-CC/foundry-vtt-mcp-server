@@ -155,7 +155,7 @@ export function restrictedSession(fs) {
   let worldP = null, journalsP = null;
   // Each tool request gets one fresh authorization view. Cached content must
   // never decide whether its own pack is still readable.
-  const currentWorld = () => (worldP ??= fs.worldData({ fresh: true }));
+  const currentWorld = () => (worldP ??= fs.worldData({ fresh: true, requireFresh: true }));
   const packs = () => currentWorld().then(w => w?.packs || []);
   const localCache = new Map();
   const catalogFields = new Set(["_packs", "_packsAt", "_idx", "_packs2", "_knownNames"]);

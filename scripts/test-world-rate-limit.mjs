@@ -38,3 +38,18 @@ test("appels simultanés : une seule requête", async () => {
   await Promise.all([s.worldData(), s.worldData(), s.worldData()]);
   assert.equal(calls(), 1);
 });
+
+test("authorization never returns cached pack permissions when rate limited", async () => {
+  const { s, calls } = session([{ packs: [{ id: "before" }] }, { retryAfter: 20 }]);
+  await s.worldData();
+  await assert.rejects(s.worldData({ requireFresh: true }), /Fresh Foundry pack authorization unavailable/);
+  assert.equal(calls(), 4);
+});
+test("strict authorization retries a throttled response shared with an ordinary caller", async () => {
+  const { s, calls } = session([{ packs: [{ id: "before" }] }, { retryAfter: 20 }, { packs: [] }]);
+  await s.worldData();
+  const [ordinary, strict] = await Promise.all([s.worldData({fresh:true}),s.worldData({requireFresh:true})]);
+  assert.equal(ordinary.packs.length,1);
+  assert.deepEqual(strict.packs,[]);
+  assert.equal(calls(),3);
+});
