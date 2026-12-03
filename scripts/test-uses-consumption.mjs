@@ -207,3 +207,38 @@ test("@scale : identifiant d'échelle vide déduit du titre, comme dnd5e", async
   assert.equal(uses.usesMax({ max: "@scale.brute.furies" }, uses.actorRollData(hero([cls]))), 3);
 });
 
+
+test("D&D 2024 long rest recovers all spent class hit dice and reduces exhaustion by one", async () => {
+  const cls = (original, levels, spent) => ({...structuredClone(original),
+    system:{...structuredClone(original.system),levels,hd:{spent,denomination:"d8"}}});
+  const first = cls(wizardClass,5,5), second = cls(ragerClass,3,3);
+  const actor = hero([first,second,focusFeat(2)], {attributes:{hp:{value:3,max:30,temp:4},exhaustion:3}});
+  const {session,writes} = fakeWorld({docs:{Actor:[actor],ChatMessage:[]}});
+  const r = await call(session,"rest",{actor:ACTOR,type:"long"});
+  assert.equal(r.error,undefined,r.text);
+  const update = writes.find(w=>w.action==="update"&&w.type==="Actor").op.updates[0];
+  assert.equal(update["system.attributes.exhaustion"],2);
+  assert.equal(update["system.attributes.hp.temp"],0);
+  const items = writes.find(w=>w.action==="update"&&w.type==="Item").op.updates;
+  for (const item of [first,second]) assert.equal(items.find(i=>i._id===item._id)["system.hd.spent"],0);
+});
+
+test("D&D 2024 rest rejects zero or missing HP and invalid rest type before any writes", async () => {
+  for (const [hp,type] of [[0,"long"],[0,"court"],[undefined,"long"],[10,"unknown"]]) {
+    const actor = hero([wizardClass],{attributes:{hp:{value:hp,max:10}}});
+    const {session,writes}=fakeWorld({docs:{Actor:[actor],ChatMessage:[]}});
+    const r=await call(session,"rest",{actor:ACTOR,type});
+    assert.equal(r.error,true,r.text);
+    assert.deepEqual(writes,[]);
+  }
+});
+
+test("short rest does not restore spent class dice or reduce exhaustion", async () => {
+  const cls={...structuredClone(wizardClass),system:{...wizardClass.system,hd:{spent:2,denomination:"d6"}}};
+  const actor=hero([cls],{attributes:{hp:{value:3,max:10},exhaustion:2}});
+  const {session,writes}=fakeWorld({docs:{Actor:[actor],ChatMessage:[]}});
+  const r=await call(session,"rest",{actor:ACTOR,type:"court"});
+  assert.equal(r.error,undefined,r.text);
+  assert.ok(writes.filter(w=>w.action==="update").every(w=>w.op.updates.every(u=>
+    !Object.hasOwn(u,"system.hd.spent")&&!Object.hasOwn(u,"system.attributes.exhaustion"))));
+});

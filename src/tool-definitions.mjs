@@ -82,7 +82,7 @@ export const TOOL_DEFINITIONS = [
       manual: { type: "array", items: { type: "object", properties: { target: { type: "string" }, damage: { type: "number" }, healing: { type: "number" }, temp: { type: "number" } } } },
       force: { type: "boolean", description: "Réappliquer une proposition déjà appliquée" },
       chat: { type: "boolean", default: true }, mode: { type: "string", enum: ["public", "mj", "aveugle", "prive"], default: "public" } } } },
-  { name: "rest", description: "Repos long (PV max, emplacements, utilisations, dés de vie récupérés à moitié) ou court (emplacements de pacte, utilisations 'sr').",
+  { name: "rest", description: "Applique les bénéfices de repos D&D 2024 pris en charge : repos long (PV, emplacements, utilisations, tous les dés de vie de classe dépensés, réduction de l’épuisement si renseigné) ou court (emplacements de pacte, utilisations sr). Exige au moins 1 PV. Ne simule pas la durée ni la dépense de dés de vie pendant un repos court.",
     inputSchema: { type: "object", required: ["actor", "type"], properties: { actor: { type: "string" }, type: { type: "string", enum: ["long", "court"] },
       mode: { type: "string", enum: ["public", "mj", "aveugle", "prive"], default: "public" } } } },
   { name: "list_packs", description: "Liste les compendiums disponibles (id, nom, type, nombre d'entrées, traduction FR dispo).",
