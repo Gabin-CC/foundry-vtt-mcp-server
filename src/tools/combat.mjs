@@ -1,7 +1,7 @@
 import { message } from "../i18n.mjs";
 import { resolveTarget, propose } from "../targets.mjs";
 import { actorRollData, spentAfterRest } from "../uses.mjs";
-import { rollFormula, derive, checkBonus, sheet, slotMax, useItem, withEffects } from "../dnd5e.mjs";
+import { rollFormula, checkBonus, sheet, slotMax, useItem, withEffects } from "../dnd5e.mjs";
 import { num0, out, findActor, findItem, postChat, esc } from "../tool-context.mjs";
 
 export async function runCombat({ fs, session, params, a, rulesAudience, runTool }) {
