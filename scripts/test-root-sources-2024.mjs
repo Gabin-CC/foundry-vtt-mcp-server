@@ -49,3 +49,13 @@ test("maintained source requires a linked, accessible 2024 book original",async(
   packs["world.subs"].find(x=>x.name==="blade").system.source.book="";
   await assert.rejects(loadRoot2024(fs,chosen,{type:"subclass",parent:"wizard",load}),/identified/);
 });
+
+test("missing mandatory nested subclass grant keeps strict advancement preflight unready",async()=>{
+  const {fs,packs}=fixture();
+  const light=packs["world.subs"].find(x=>x.name==="light");
+  light.system.advancement=[{_id:id("requiredGrant"),type:"ItemGrant",level:3,configuration:{items:[{uuid:uuid("world.subs","missingFeat")}]},value:{}}];
+  const cls={_id:id("cleric"),name:"Cleric",type:"class",system:{identifier:"cleric",source:{rules:"2024"},advancement:[{_id:id("subchoice"),type:"Subclass",level:3,configuration:{},value:{}}]}};
+  const p=await plan(fs,{type:"character",system:{},items:[]},cls,{fromLevel:3,toLevel:3,isFirstClass:true,skipStartingEquipment:true,preferMaintained2024:true,
+    choices:{[id("subchoice")+"@3"]:uuid("world.subs","light")}});
+  assert.ok(p.pending.some(x=>x.type==="MissingRequiredGrant"&&x.source===uuid("world.subs","missingFeat")));
+});

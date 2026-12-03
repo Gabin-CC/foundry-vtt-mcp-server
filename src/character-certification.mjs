@@ -2,7 +2,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { verifiedSource2024 } from "./book-sources.mjs";
-import { isOfficial2024ClassUuid } from "./subclass-spells.mjs";
+import { loadRoot2024 } from "./root-sources-2024.mjs";
+import { fetchUuid } from "./advancement.mjs";
 import { slotMax, sheet } from "./dnd5e.mjs";
 import { assertTestWorld, TEST_WORLD_PREFIX } from "../scripts/integration-guard.mjs";
 
@@ -97,14 +98,13 @@ export function planCertificationRecipe(recipe) {
   require(object(recipe.build),"Explicit first-class build required");
   const b=recipe.build;
   for(const field of ["class_source","species_source","background_source"]) require(UUID.test(b[field]||""),"Exact "+field+" required");
-  require(isOfficial2024ClassUuid(b.class_source),"First class must use exact official 2024 class UUID");
   require(Number.isInteger(b.level)&&b.level>=1&&b.level<=20,"Explicit initial class level required");
   require(object(b.abilities)&&ABIL.every(a=>Number.isInteger(b.abilities[a])&&b.abilities[a]>=3&&b.abilities[a]<=18),"Six explicit base ability scores required");
   require(choicesObject(b.choices)&&["none","selected"].includes(b.spells)&&["avg","max"].includes(b.hp),"Explicit first-class choices, spell and HP modes required");
   require(Array.isArray(recipe.levels),"Explicit chronological multiclass levels required (empty for one class)");
   const levels=new Map([[b.class_source,b.level]]);
   for(const step of recipe.levels){
-    require(object(step)&&UUID.test(step.class_source||"")&&isOfficial2024ClassUuid(step.class_source),"Exact official class UUID required for each level");
+    require(object(step)&&UUID.test(step.class_source||""),"Exact official class UUID required for each level");
     require(step.level===(levels.get(step.class_source)||0)+1,"Class acquisition order must advance exactly one level");
     require(levels.size>1||step.class_source!==b.class_source,"Include the initial contiguous first-class levels in build.level");
     require(choicesObject(step.choices)&&["none","selected"].includes(step.spells)&&["avg","max"].includes(step.hp),"Explicit per-level choices, spell and HP modes required");
@@ -152,6 +152,7 @@ export function protectCertificationTarget(session,name) {
 const readActor=async(fs,id)=>(await fs.doc("get","Actor",{query:{_id:id}})).find(a=>a._id===id);
 const classLevels=actor=>Object.fromEntries((actor.items||[]).filter(i=>i.type==="class").map(i=>[src(i),Number(i.system.levels)]));
 const exactSource=async(fs,uuid,type)=>{
+  if(ROOT.has(type))return (await loadRoot2024(fs,uuid,{type,load:fetchUuid})).doc;
   const e=await verifiedSource2024(fs,uuid);
   require(e.ok&&e.doc?.__pack===uuid.split(".").slice(1,3).join(".")&&e.doc.system?.source?.rules==="2024"&&
     (type==="gear"?GEAR.has(e.doc.type):e.doc.type===type),"Exact 2024 source unavailable or wrong type: "+uuid);

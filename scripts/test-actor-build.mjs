@@ -729,3 +729,12 @@ test("an ordinary class cantrip with a stored always-prepared flag still consume
     { type: "spell", system: { level: 0, sourceClass: "druid", prepared: 2 }, flags: { dnd5e: { advancementOrigin: "sub.grant" } } }] };
   assert.equal(classCantripsNeeded(actor, cls, "druid", 1).need, 2, "the stored flag is not a grant; the advancement-made one is");
 });
+
+test("strict build refuses a missing mandatory feature without creating an actor",async()=>{
+  const f=fixture();
+  f.sources[0].system.advancement.push({_id:id("missingGrant"),type:"ItemGrant",level:1,configuration:{items:[{uuid:source("dnd5e.classes24","missingFeature")}]},value:{}});
+  const p=await planActorBuild(f.session,request());
+  assert.equal(p.pret,false);
+  assert.ok(p.choix_requis.some(x=>x.type==="MissingRequiredGrant"));
+  assert.deepEqual(f.writes,[]);
+});

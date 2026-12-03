@@ -120,7 +120,8 @@ export async function runAdvancement({ fs, session, params, a, rulesAudience, ru
             || (x.type === "ItemChoice" && Object.entries(x.configuration?.choices || {}).some(([lv, v]) => Number(lv) > 0 && Number(v?.count ?? v) > 0)))) continue;
           const fromLevel = originItems.has(it._id) && !classItems.has(it._id) ? charLevel + 1 : from;
           const toLevel = originItems.has(it._id) && !classItems.has(it._id) ? charLevel + target - current : target;
-          const p2 = await advPlan(fs, actor, it, { fromLevel, toLevel, choices: effectiveChoices, isFirstClass });
+          const p2 = await advPlan(fs, actor, it, { fromLevel, toLevel, choices: effectiveChoices, isFirstClass,
+            strictRequiredGrants: !a.replay_from && root.system?.source?.rules === "2024" });
           steps.push(...p2.steps); pending.push(...p2.pending); warnings.push(...p2.warnings);
         }
       }

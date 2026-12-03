@@ -250,3 +250,10 @@ test("expected facts must cover every domain; a changed mechanical field cannot 
   assert.throws(()=>reviewExpected(actor,expected,{...review,independent:false}),/reviewer/);
   assert.equal(reviewExpected(actor,expected,review).universal_legality_certified,false);
 });
+
+test("certification recipe accepts exact imported class UUID syntax; replay separately verifies provenance",()=>{
+  const r=certRecipe();
+  r.build.class_source=certUuid("world.importedclasses","fighter");
+  r.levels[1].class_source=r.build.class_source;
+  assert.equal(planCertificationRecipe(r).total,5);
+});
