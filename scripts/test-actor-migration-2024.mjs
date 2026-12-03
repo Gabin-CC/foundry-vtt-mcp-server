@@ -201,3 +201,53 @@ test("a source with 2014 rules is excluded even when its identifier is identical
   assert.ok(!plan.sources_officielles_disponibles.classes.some(c => c.identifiant === "wizard"));
   assert.deepEqual(f.writes, []);
 });
+
+import { planCertificationRecipe,protectCertificationTarget,certificationFacts,reviewExpected,DOMAINS,replayCertificationRecipe } from "../src/character-certification.mjs";
+const certId = s => (s+"0".repeat(16)).slice(0,16);
+const certUuid=(pack,s)=>"Compendium."+pack+".Item."+certId(s);
+const certClass=certUuid("dnd5e.classes24","fighter"),certOther=certUuid("dnd5e.classes24","cleric");
+const certRecipe=()=>({source_id:certId("original"),name:"[MCP TEST] certification",build:{
+  class_source:certClass,species_source:certUuid("dnd5e.origins24","human"),
+  background_source:certUuid("dnd5e.origins24","sage"),level:3,
+  abilities:{str:14,dex:12,con:12,int:10,wis:14,cha:10},choices:{},spells:"none",hp:"avg"},
+  levels:[{class_source:certOther,level:1,choices:{},spells:"none",hp:"avg"},
+    {class_source:certClass,level:4,choices:{},spells:"none",hp:"avg"}],
+  equipment:[],completion_choices:{},decisions:[]});
+test("certification recipe requires chronological explicit multiclass levels",()=>{
+  const r=certRecipe();
+  assert.equal(planCertificationRecipe(r).total,5);
+  assert.throws(()=>planCertificationRecipe({...r,levels:[{...r.levels[0],level:2}]}),/exactly one/);
+  assert.throws(()=>planCertificationRecipe({...r,build:{...r.build,spells:"all"}}),/Explicit/);
+  assert.throws(()=>planCertificationRecipe({...r,levels:undefined}),/chronological/);
+});
+test("certification guard refuses original, other actors, compendiums and second creation",async()=>{
+  const r=certRecipe(),target=certId("newtarget"),writes=[];
+  const fs={async doc(action,type,op){writes.push([action,type,op]);return action==="create"?[{_id:target,name:r.name}]:[];}};
+  const guard=protectCertificationTarget(fs,r.name);
+  await assert.rejects(fs.doc("update","Actor",{updates:[{_id:r.source_id}]}),/denied/);
+  await fs.doc("create","Actor",{data:[{name:r.name,type:"character"}]});
+  await assert.rejects(fs.doc("create","Actor",{data:[{name:r.name,type:"character"}]}),/denied/);
+  await assert.rejects(fs.doc("update","Actor",{updates:[{_id:r.source_id}]}),/denied/);
+  await assert.rejects(fs.doc("create","Item",{pack:"world.items",parentUuid:"Actor."+target,data:[{}]}),/denied/);
+  await fs.doc("update","Actor",{updates:[{_id:target}]});
+  assert.equal(guard.target,target);
+  assert.equal(writes.length,2);
+  guard.restore();
+});
+test("certification refuses production even if a recipe is supplied",async()=>{
+  await assert.rejects(replayCertificationRecipe({world:{id:"vecna",title:"Vecna",coreVersion:"14.371",system:"dnd5e"},user:{role:4}},certRecipe(),{
+    env:{FOUNDRY_TEST_WORLD_ID:"vecna",FOUNDRY_TEST_WORLD_TITLE:"Vecna",FOUNDRY_TEST_WRITE:"yes",FOUNDRY_TEST_CONFIRM_WORLD_ID:"vecna"},
+    call:()=>{throw Error("must not call");}
+  }),/Disposable world title/);
+});
+test("expected facts must cover every domain; a changed mechanical field cannot pass",()=>{
+  const actor={_id:certId("actor"),type:"character",name:"Synthetic",items:[],system:{abilities:{str:{value:10}},attributes:{hp:{max:8,value:8}},skills:{},traits:{},spells:{},details:{}}};
+  const expected=certificationFacts(actor);
+  const review={reviewer:"synthetic reviewer",independent:true,evidence:Object.fromEntries(DOMAINS.map(k=>[k,[{source:"synthetic fixture",page:1,reason:"test"}]]))};
+  assert.equal(reviewExpected(actor,expected,review).match,true);
+  const changed=structuredClone(actor);changed.system.abilities.str.value=12;
+  assert.ok(reviewExpected(changed,expected,review).differences.includes("abilities"));
+  assert.throws(()=>reviewExpected(actor,{},review),/every certification domain/);
+  assert.throws(()=>reviewExpected(actor,expected,{...review,independent:false}),/reviewer/);
+  assert.equal(reviewExpected(actor,expected,review).universal_legality_certified,false);
+});
