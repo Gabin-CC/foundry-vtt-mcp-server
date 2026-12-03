@@ -1,3 +1,4 @@
+import { searchCompendium } from "../compendium-search.mjs";
 import { fetchUuid, spellLists } from "../advancement.mjs";
 import { ensureCastSpells } from "../cast.mjs";
 import { sanitizeItemData } from "../repair.mjs";
@@ -50,29 +51,7 @@ export async function runCompendium({ fs, session, params, a, rulesAudience, run
       } catch (e) { interpretees = { erreur: String(e.message || e).slice(0, 300) }; }
       return out({ monde: fs.world?.id ?? null, compendiums, journal, listes_interpretees: interpretees });
     }
-    case "search_compendium": {
-      const q = norm(a.query);
-      const packs = (await packsOf(fs)).filter(p => !a.pack || p.id === a.pack);
-      // priorité 2024 : à score égal, une entrée « 2024 » (monde ou dnd5e.*24) passe avant une version 2014
-      const rank = e => (String(e.system?.source?.rules || e.flags?.plutonium?.source || "") === "2024" ? 0 : 1);
-      const packRank = id => /24$/.test(String(id)) ? 0 : 1;
-      const hits = [];
-      for (const p of packs) {
-        for (const e of await packIndex(fs, p)) {
-          if (a.item_type && e.type !== a.item_type) continue;
-          if (a.level != null && e.system?.level !== a.level) continue;
-          const nf = norm(e.name_fr), ne = norm(e.name);
-          const score = nf === q || ne === q ? 3 : nf.startsWith(q) || ne.startsWith(q) ? 2 : nf.includes(q) || ne.includes(q) ? 1 : 0;
-          if (score) hits.push({ score, pack: p.id, _id: e._id, nom: e.name_fr || e.name, nom_en: e.name, type: e.type, niveau: e.system?.level, rarete: e.system?.rarity || undefined,
-            _r: rank(e), _p: packRank(p.id) });
-        }
-      }
-      hits.sort((x, y) => y.score - x.score || x._r - y._r || x._p - y._p || x.nom.localeCompare(y.nom));
-      const rules = hits.length && hits[0]._r === 0 && hits.some(h => h._r === 1)
-        ? message("2024 preferred (a 2014 version also exists)", "2024 privilégié (une version 2014 existe aussi)") : undefined;
-      return out({ total: hits.length, ...(rules ? { note: rules } : {}),
-        resultats: hits.slice(0, a.limit || 25).map(({ score, _r, _p, ...h }) => h) });
-    }
+    case "search_compendium": return out(await searchCompendium(fs, a));
     case "get_compendium_entry": {
       const pack = (await packsOf(fs)).find(p => p.id === a.pack);
       if (!pack) return out(message(`Unknown compendium: ${a.pack}`, `Compendium inconnu : ${a.pack}`));
