@@ -63,12 +63,12 @@ export async function runCharacterProgress({ fs, session, params, a, rulesAudien
         // class-scoped planner. It cannot invent multiclass chronology.
         if(!request.item&&!request.class_source&&classes.length===1)request.item=classes[0]._id;
         const preview=await recoverBuildChoices(fs,original,request,async(_fs,input)=>{
-          const r=await runCharacterProgress({fs,session,params,a:{...input,apply:false},rulesAudience,runTool,allowSingle});
+          const r=await runCharacterProgress({fs,session,params:{name:"progress_actor"},a:{...input,apply:false},rulesAudience,runTool,allowSingle});
           if(!r[OUT])throw Error(r.content?.[0]?.text||"Progression preview failed.");
           return r.value;
         });
         if(!a.apply||!preview.pret)return out(preview);
-        const applied=await runCharacterProgress({fs,session,params,a:{...request,choices:preview.choices,apply:true},rulesAudience,runTool,allowSingle});
+        const applied=await runCharacterProgress({fs,session,params:{name:"progress_actor"},a:{...request,choices:preview.choices,apply:true},rulesAudience,runTool,allowSingle});
         return applied[OUT]?out({...applied.value,recuperation_choix:preview.recuperation_choix}):applied;
       }
       // The public progress_actor is the canonical entry point. Explicit
