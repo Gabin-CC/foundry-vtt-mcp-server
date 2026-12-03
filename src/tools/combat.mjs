@@ -1,3 +1,6 @@
+import { planHitDice, rollHitDice } from "../rest-hit-dice.mjs";
+import { captureActorState, sameActorState } from "../actor-progress.mjs";
+import { saveSnapshot, finalizeActorSnapshot } from "../snapshots.mjs";
 import { message } from "../i18n.mjs";
 import { resolveTarget, propose } from "../targets.mjs";
 import { actorRollData, spentAfterRest } from "../uses.mjs";
@@ -64,7 +67,20 @@ export async function runCombat({ fs, session, params, a, rulesAudience, runTool
       const hp = s?.attributes?.hp?.value;
       if (typeof hp !== "number" || !Number.isFinite(hp) || hp < 1)
         throw new Error(message("A creature must have at least 1 HP to start a rest (2024 rules).", "Une créature doit avoir au moins 1 PV pour commencer un repos (règles 2024)."));
+      if (a.hit_dice !== undefined && a.type !== "court") throw new Error("Hit Point Dice can be spent only during a Short Rest.");
+      if (a.apply !== undefined && typeof a.apply !== "boolean") throw new Error("apply must be a boolean.");
+      const dicePlan=a.hit_dice===undefined?null:planHitDice(actor,a.hit_dice);
       const sh = sheet(actor);
+      if(a.apply===false)return out({simulation:true,repos:a.type,pret:true,
+        ...(dicePlan?{des_de_vie:dicePlan.dice.map(d=>({class_id:d.id,die:d.die})),pv_avant:hp,pv_max:dicePlan.max}:{}),
+        note:"No dice rolled and no rest effects applied."});
+      const before=dicePlan?captureActorState(actor):null;
+      if(before&&!sameActorState(before,captureActorState(await findActor(fs,actor._id))))throw new Error("Actor changed during rest preflight.");
+      const diceResult=dicePlan?rollHitDice(dicePlan):null;
+      if(diceResult?.details.length){
+        upd["system.attributes.hp.value"]=diceResult.hp;
+        lines.push(message(`Hit Point Dice: ${diceResult.details.length}; HP restored to ${diceResult.hp}`, `Dés de vie : ${diceResult.details.length} ; PV restaurés à ${diceResult.hp}`));
+      }
       if (a.type === "long") {
         upd["system.attributes.hp.value"] = sh.pv.max; upd["system.attributes.hp.temp"] = 0;
         for (const [k, m] of Object.entries(slotMax(actor))) if (k !== "pactLevel") upd[`system.spells.${k}.value`] = m;
@@ -78,7 +94,6 @@ export async function runCombat({ fs, session, params, a, rulesAudience, runTool
       } else {
         const mx = slotMax(actor); if (mx.pact) { upd["system.spells.pact.value"] = mx.pact; lines.push(message("Pact slots restored", "Emplacements de pacte restaurés")); }
       }
-      await fs.doc("update", "Actor", { updates: [{ _id: actor._id, ...upd }], diff: true, modifiedTime: Date.now() });
       const per = a.type === "long" ? ["lr", "sr", "day"] : ["sr"];
       const rd = actorRollData(withEffects(actor));
       const iu = [];
@@ -88,18 +103,37 @@ export async function runCombat({ fs, session, params, a, rulesAudience, runTool
         if (spent !== null) u["system.uses.spent"] = spent;
         // D&D 2024: recover every spent class Hit Point Die on a Long Rest.
         if (i.type === "class" && a.type === "long" && num0(i.system?.hd?.spent) > 0) u["system.hd.spent"] = 0;
+        if(diceResult?.spent.has(i._id))u["system.hd.spent"]=diceResult.spent.get(i._id);
         for (const [aid, act] of Object.entries(i.system?.activities || {})) {
           const aSpent = spentAfterRest(act.uses, rd, per);
           if (aSpent !== null) u[`system.activities.${aid}.uses.spent`] = aSpent;
         }
         if (Object.keys(u).length) iu.push({ _id: i._id, ...u });
       }
-      if (iu.length) { await fs.doc("update", "Item", { parentUuid: `Actor.${actor._id}`, updates: iu, diff: true, modifiedTime: Date.now() }); lines.push(message(`${iu.length} item(s)/feature(s) recharged`, `${iu.length} objet(s)/aptitude(s) rechargé(s)`)); }
+      const snapshot=before&&(Object.keys(upd).length||iu.length)?await saveSnapshot(fs,"rest",actor.name+": Short Rest",
+        [{action:"actor_state",type:"Actor",actor_id:actor._id,before}]):null;
+      let finalized=false;
+      try{
+        if(Object.keys(upd).length)await fs.doc("update","Actor",{updates:[{_id:actor._id,...upd}],diff:true,modifiedTime:Date.now()});
+        if(iu.length){await fs.doc("update","Item",{parentUuid:`Actor.${actor._id}`,updates:iu,diff:true,modifiedTime:Date.now()});
+          lines.push(message(`${iu.length} item(s)/feature(s) updated`,`${iu.length} objet(s)/aptitude(s) mis à jour`));}
+        if(snapshot){
+          const fresh=await findActor(fs,actor._id);
+          await finalizeActorSnapshot(snapshot,actor._id,captureActorState(fresh));finalized=true;
+          if(diceResult.details.length&&fresh.system?.attributes?.hp?.value!==diceResult.hp)throw new Error("Rest HP verification failed.");
+          for(const [id,spent] of diceResult.spent)
+            if(fresh.items.find(i=>i._id===id)?.system?.hd?.spent!==spent)throw new Error("Rest Hit Point Dice verification failed.");
+        }
+      }catch(e){
+        if(!snapshot)throw e;
+        if(!finalized){try{await finalizeActorSnapshot(snapshot,actor._id,captureActorState(await findActor(fs,actor._id)));finalized=true;}catch{}}
+        return out({erreur:e.message,instantane:snapshot,restauration_disponible:finalized});
+      }
       const restEn = a.type === "long" ? "long" : "short";
       await postChat(fs, { actor, flavor: message(`${restEn === "long" ? "Long" : "Short"} rest`, `Repos ${a.type}`),
         content: message(`<p>${esc(actor.name)} takes a ${restEn} rest.</p>`, `<p>${esc(actor.name)} prend un repos ${a.type}.</p>`)
-          + `<ul>${lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul>`, mode: a.mode });
-      return out({ repos: a.type, effets: lines });
+          + `<ul>${lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul>`, rolls:diceResult?.rolls||[], mode: a.mode });
+      return out({ repos: a.type, effets: lines, ...(diceResult?{des_de_vie:diceResult.details,pv_apres:diceResult.hp}:{}), ...(snapshot?{instantane:snapshot}:{}) });
     }
     default: throw new Error("Unregistered tool in combat handler");
   }
