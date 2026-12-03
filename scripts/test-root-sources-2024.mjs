@@ -59,3 +59,12 @@ test("missing mandatory nested subclass grant keeps strict advancement preflight
     choices:{[id("subchoice")+"@3"]:uuid("world.subs","light")}});
   assert.ok(p.pending.some(x=>x.type==="MissingRequiredGrant"&&x.source===uuid("world.subs","missingFeat")));
 });
+
+test("an incomplete Plutonium subclass cannot become a successful new choice merely because its book is identified",async()=>{
+  const {fs,packs}=fixture();
+  const light=packs["world.subs"].find(x=>x.name==="light");
+  light.flags={plutonium:{source:"XPHB"}};
+  const {resolveSubclassChoice2024}=await import("../src/advancement.mjs");
+  const load=async()=>({...structuredClone(light),__pack:"world.subs"});
+  await assert.rejects(resolveSubclassChoice2024(fs,uuid("world.subs","light"),{parent:"cleric",load}),/Incomplete 2024 subclass/);
+});

@@ -1,5 +1,5 @@
 import { GM_ROLE } from "../gm.mjs";
-import { fetchUuid } from "../advancement.mjs";
+import { fetchUuid, requireBuildableClass2024 } from "../advancement.mjs";
 import { loadRoot2024 } from "../root-sources-2024.mjs";
 import { applyClassSpells, spellKey } from "../spells.mjs";
 import { message } from "../i18n.mjs";
@@ -133,6 +133,7 @@ export async function runCharacterProgress({ fs, session, params, a, rulesAudien
           throw new Error("class_source must be an exact Item UUID in a compendium.");
         src = a.class_source;
         ({doc:incoming}=await loadRoot2024(fs,src,{type:"class",load:fetchUuid}));
+        await requireBuildableClass2024(fs,incoming,src);
       } else {
         incoming = classes.find(c => c._id === a.item);
         if (!incoming) throw new Error("item must be the exact embedded ID of an existing class.");

@@ -263,3 +263,11 @@ test("sous-classe Plutonium : aptitudes trouvées dans n'importe quel compendium
   assert.deepEqual(grants.map(g => [g.level, g.configuration.items.map(i => i.uuid)]), [[3, [`Compendium.world.features.Item.${id("fwall")}`]]]);
   assert.ok(grants.every(g => VALID.test(g._id)));
 });
+
+test("a declared 2024 class never falls back to a same-name or same-identifier 2014 class",async()=>{
+  const legacy=structuredClone(OFFICIAL);
+  legacy._id=id("offlegacy");
+  legacy.system.source.rules="2014";
+  const {session}=fakeWorld({official:[legacy]});
+  assert.equal(await officialEquivalent(session,pluClass()),null);
+});

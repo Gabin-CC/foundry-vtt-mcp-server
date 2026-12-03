@@ -738,3 +738,17 @@ test("strict build refuses a missing mandatory feature without creating an actor
   assert.ok(p.choix_requis.some(x=>x.type==="MissingRequiredGrant"));
   assert.deepEqual(f.writes,[]);
 });
+
+test("strict build refuses incomplete imported class before preview can select a different root",async()=>{
+  const f=fixture();
+  const cls=f.sources[0];
+  const pack="world.importedclasses";
+  const uuid=source(pack,"cleric24");
+  cls._stats.compendiumSource=uuid;
+  cls.flags={plutonium:{source:"XPHB"}};
+  cls.system.source={rules:"2024",book:"PHB 2024"};
+  const world=f.session.worldData.bind(f.session);
+  f.session.worldData=async()=>({packs:[...(await world()).packs,{id:pack,type:"Item",packageName:"world"}]});
+  await assert.rejects(planActorBuild(f.session,request({class_source:uuid})),/Incomplete 2024 class/);
+  assert.deepEqual(f.writes,[]);
+});
