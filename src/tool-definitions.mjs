@@ -153,11 +153,14 @@ export const TOOL_DEFINITIONS = [
       apply: { type: "boolean", default: true, description: "false : simulation strictement sans écriture, y compris pour les réparations d'anciens marqueurs ; le comportement historique applique par défaut" },
       spells: { type: "string", enum: ["none", "all"], default: "none", description: "'all' : ajoute tous les sorts de la classe accessibles (liste construite depuis tous les compendiums installés) et demande sorts mineurs (choices['spells:cantrips']) et sorts préparés (choices['spells:prepared'])" },
       class_spell_list: { type: "boolean", default: true, description: "Par défaut (true) : Clerc, Druide, Paladin et Rôdeur 2024 reçoivent toute leur liste de sorts de classe accessible en non préparé (ils changent leurs sorts préparés après un repos long, PHB 2024) ; false seulement pour une étape intermédiaire" } } } },
-  { name: "progress_actor", description: "Fait progresser une classe D&D 2024 déjà présente sur un personnage : aperçu sans écriture par défaut, choix explicites, sauvegarde récupérable avant apply=true, contrôle du niveau après application. Ne crée pas de nouveau personnage et ne touche pas aux sorts préparés manuellement.",
+  { name: "progress_actor", description: "Point d’entrée de progression D&D 2024 : classe unique, classe existante d’un personnage multiclasse, ou nouvelle classe secondaire. Avec item, class_source ou spells=selected, progresse exactement d’un niveau. Sans ces paramètres, conserve la progression historique d’une classe unique. Simulation par défaut, choix explicites et instantané récupérable.",
     inputSchema: { type: "object", required: ["actor", "level"], properties: {
       actor: { type: "string", description: "Identifiant ou nom exact du personnage existant" },
-      level: { type: "integer", minimum: 1, maximum: 20, description: "Nouveau niveau de la classe (strictement supérieur à l'actuel)" },
-      choices: { type: "object", description: "Choix de progression explicitement fournis après simulation (avancement id → valeur)" },
+      item: { type: "string", description: "Identifiant exact de la classe existante ; exclusif avec class_source." },
+      class_source: { type: "string", description: "UUID exact de la nouvelle classe secondaire 2024 ; exclusif avec item." },
+      spells: { type: "string", enum: ["none", "selected"], default: "none", description: "selected : choix de sorts vérifiés pour cette classe uniquement." },
+      level: { type: "integer", minimum: 1, maximum: 20, description: "Niveau cible de la classe ; exactement le niveau suivant en mode explicite, sinon niveau supérieur pour une classe unique." },
+      choices: { type: "object", description: "Choix exacts de la simulation, y compris spells:cantrips, spells:prepared, spells:spellbook et spells:replace lorsque pris en charge." },
       hp: { type: "string", enum: ["avg", "max"], default: "avg" },
       apply: { type: "boolean", default: false, description: "Appliquer à la fiche existante uniquement une fois tous les choix vérifiés" }
     } } },
