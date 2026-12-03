@@ -13,7 +13,7 @@ const DESCRIPTIONS = {
   check: "Roll an ability check, saving throw, skill check or initiative using the actor's derived bonus; post to chat.",
   use_item: "Use an actor's spell, weapon, consumable or feature: roll attacks and damage/healing, report save DC, spend resources and post a chat card. Optional targets produce a reviewable application proposal.",
   apply_damage: "Apply a validated use_item proposal to targets (damage, healing, temporary HP and effects) or apply explicit manual values. Unlinked tokens are updated independently.",
-  rest: "Apply a short or long dnd5e rest and refresh the appropriate hit points, spell slots, hit dice and item uses.",
+  rest: "Apply supported D&D 2024 rest benefits. Long: HP, slots, uses, all spent class Hit Point Dice and one level of Exhaustion when tracked. Short: Pact slots and short-rest uses. Requires at least 1 HP. Does not simulate elapsed time or spend Hit Point Dice during a Short Rest.",
   list_packs: "List installed compendiums, entry counts, document types and available French translations.",
   diagnose_2024_sources: "Read-only diagnosis of exact 2024 PHB class spell-list journal data, parsed spell lists and installed compendium owner metadata; never modifies an actor.",
   search_compendium: "Search installed compendiums by French or English name, type and spell level.",
