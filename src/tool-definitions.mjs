@@ -179,11 +179,11 @@ export const TOOL_DEFINITIONS = [
       hp: { type: "string", enum: ["avg", "max"], default: "avg" },
       apply: { type: "boolean", default: false, description: "false : simulation sans écriture ; true : appliquer avec instantané de récupération" }
     } } },
-  { name: "edit_actor", description: "Modifie l’équipement porté, les quantités d’inventaire existantes et (pour un personnage monoclasse) les sorts de classe préparés. Simulation sans écriture par défaut ; vérifie les maîtrises, le bouclier et les armes à deux mains, les sorts possédés, l'édition et le maximum préparé. apply=true sauvegarde l'état avant les changements pour une restauration via snapshots.",
+  { name: "edit_actor", description: "Modifie l’équipement porté, les quantités d’inventaire existantes et les sorts de classe préparés après un repos long (classes compatibles, limites propres à chaque classe). Simulation sans écriture par défaut ; vérifie les maîtrises, le bouclier et les armes à deux mains, les sorts possédés, l'édition et le maximum préparé. apply=true sauvegarde l'état avant les changements pour une restauration via snapshots.",
     inputSchema: { type: "object", required: ["actor"], properties: {
       actor: { type: "string", description: "Nom ou identifiant du personnage existant" },
       equipment: { type: "object", description: "Objet de l'inventaire par _id vers true=porter / false=retirer (fournir le retrait de l'ancien équipement dans le même appel)" , additionalProperties: { type: "boolean" } },
-      prepared_spells: { type: "object", description: "Sort possédé par _id vers true=préparer / false=ne plus préparer ; les sorts accordés en permanence ne sont pas modifiables" , additionalProperties: { type: "boolean" } },
+      prepared_spells: { type: "object", description: "Sort possédé par _id vers true=préparer / false=ne plus préparer ; listes de Clerc, Druide, Magicien, Paladin et Rôdeur, un échange maximum pour Paladin/Rôdeur par appel. Le repos long doit avoir eu lieu ; les sorts toujours préparés sont immuables" , additionalProperties: { type: "boolean" } },
       quantities: { type: "object", description: "Quantité entière positive par identifiant d’objet possédé ; seuls les MJ peuvent augmenter le stock ; ni suppression du dernier objet ni modification des conteneurs.", additionalProperties: { type: "integer", minimum: 1 } },
       apply: { type: "boolean", default: false, description: "false par défaut : simulation ; true : appliquer avec instantané de récupération" }
     } } },

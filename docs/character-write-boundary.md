@@ -20,8 +20,7 @@ integer quantities. Preview is the default, with a pre-write snapshot and
 post-write verification on apply. Players may reduce stock; a GM may increase
 it. Class, feat and spell quantities, changing containers' quantity, and
 deleting the last item are not supported. Equipment/quantity edits work for
-multiclass characters with 2024 classes; prepared spell edits remain
-single-class-only pending per-class preparation validation.
+multiclass characters with 2024 classes; prepared spell edits use each class’s own limits, not shared multiclass slots. Cleric, Druid and Wizard may change their owned prepared spells; Paladin and Ranger may replace at most one per call. Level-up-only classes are refused. The appropriate Long Rest is assumed; elapsed time and repeated calls are not tracked.
 
 In focused mode, `give_loot` targeting a character is limited to descriptive
 loot and integer standard currency changes, rather than fabricated functional

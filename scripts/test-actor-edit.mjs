@@ -260,8 +260,42 @@ test("multiclass equipment and inventory edits do not rely on shared spell slots
   assert.equal(preview.pret,true);
   const denied=await handleTool(f.fs,{name:"edit_actor",arguments:{actor:AID,prepared_spells:{[BLESS]:false},apply:true}});
   assert.equal(denied.isError,true);
-  assert.match(denied.content[0].text,/Multiclass spell preparation/);
+  assert.match(denied.content[0].text,/both sides of the swap/);
   assert.deepEqual(f.writes,[]);
+});
+
+test("multiclass preparation validates each class independently and restores an atomic swap", async () => {
+  const f=fixture(), wizard=id("wizardclass"), w1=id("wizard1"), w2=id("wizard2"), w3=id("wizard3");
+  f.actor.items.push({_id:wizard,type:"class",name:"Wizard",system:{identifier:"wizard",levels:1,source:{rules:"2024"},
+    spellcasting:{progression:"full"},advancement:[{type:"ScaleValue",configuration:{identifier:"max-prepared",scale:{1:{value:1}}}}]}});
+  for(const [key,level,prepared] of [[w1,1,1],[w2,1,0],[w3,2,0]])
+    f.actor.items.push({_id:key,type:"spell",name:key,system:{level,prepared,sourceClass:"wizard",source:{rules:"2024"}}});
+  const before=captureActorState(f.actor);
+  const args={actor:AID,prepared_spells:{[BLESS]:false,[COMMAND]:true,[w1]:false,[w2]:true}};
+  const preview=await call(f.fs,"edit_actor",args);
+  assert.equal(preview.preparation_classes.length,2);
+  assert.deepEqual(preview.preparation_classes.map(x=>[x.identifiant,x.utilises,x.maximum]),[["paladin",2,2],["wizard",1,1]]);
+  assert.deepEqual(f.writes,[]);
+  for(const changes of [{[w1]:false,[w3]:true},{[w2]:true}]){
+    const denied=await handleTool(f.fs,{name:"edit_actor",arguments:{actor:AID,prepared_spells:changes,apply:true}});
+    assert.equal(denied.isError,true);
+  }
+  assert.deepEqual(f.writes,[]);
+  const applied=await call(f.fs,"edit_actor",{...args,apply:true});
+  assert.equal(applied.objets_modifies,4);
+  await call(f.fs,"snapshots",{action:"restore",id:applied.instantane});
+  assert.deepEqual(captureActorState(f.actor),before);
+});
+
+test("paladin cannot replace two spells at once and level-up-only classes cannot use rest preparation", async () => {
+  const {planActorEdits}=await import("../src/actor-edit.mjs");
+  const f=fixture(), extra=id("extraPaladinSpell");
+  f.actor.items.push({_id:extra,type:"spell",name:"Extra",system:{level:1,prepared:0,sourceClass:"paladin",source:{rules:"2024"}}});
+  assert.throws(()=>planActorEdits(f.actor,{prepared_spells:{[BLESS]:false,[CURE]:false,[COMMAND]:true,[extra]:true}}),/replace at most one/);
+  const cls=f.actor.items.find(i=>i._id===CID);
+  cls.system.identifier="sorcerer";
+  for(const i of f.actor.items.filter(i=>i.type==="spell"&&i.system.sourceClass==="paladin"))i.system.sourceClass="sorcerer";
+  assert.throws(()=>planActorEdits(f.actor,{prepared_spells:{[BLESS]:false,[COMMAND]:true}}),/class progression/);
 });
 
 test("exact inventory acquisition is GM-only, preview-first, exact-source and reversible", async () => {
