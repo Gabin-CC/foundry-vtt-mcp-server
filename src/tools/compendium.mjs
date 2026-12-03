@@ -1,4 +1,5 @@
 import { searchCompendium } from "../compendium-search.mjs";
+import { assertCharacterWriteBoundary } from "../character-write-boundary.mjs";
 import { readDocument } from "../document-read.mjs";
 import { fetchUuid, spellLists } from "../advancement.mjs";
 import { ensureCastSpells } from "../cast.mjs";
@@ -13,7 +14,7 @@ import { translations, translateDoc, refreshUnits, localizeItem, actorTranslatio
 import { packsOf, packIndex } from "../pack-catalog.mjs";
 import { out, findActor, applyOverrides, randomId, norm, setPath } from "../tool-context.mjs";
 
-export async function runCompendium({ fs, session, params, a, rulesAudience, runTool }) {
+export async function runCompendium({ fs, session, params, a, rulesAudience, runTool, profile = "legacy" }) {
   switch (params.name) {
     case "list_packs": {
       const packs = (await packsOf(fs)).filter(p => !a.type || p.type === a.type);
@@ -146,6 +147,8 @@ export async function runCompendium({ fs, session, params, a, rulesAudience, run
         if (actor && d.system.container) d.system.container = null;
         if (r.appliques.length) notes0.push(`${d.name} : ${r.appliques.join(", ")}`);
       }
+      if (!actor) for (const [type,data] of Object.entries(byType))
+        await assertCharacterWriteBoundary(fs,"create_documents",{type,data},profile);
       const created = [], createdBy = {};
       for (const [type, data] of Object.entries(byType)) {
         if (actor && type !== "Item") throw new Error(message(`Cannot add a ${type} to an actor`, `Impossible d'ajouter un ${type} à un acteur`));

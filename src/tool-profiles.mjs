@@ -6,7 +6,7 @@ import { sharedRulesOnly, rulesOnlyTool } from "./tool-context.mjs";
 const player = new Set([
   "world_info","list_documents","next_page","get_document","actor_sheet",
   "roll","check","use_item","apply_damage","rest","list_packs",
-  "search_compendium","get_compendium_entry","rules_list_sources",
+  "search_compendium","rules_list_sources",
   "rules_search","rules_read_page","send_chat","progress_actor",
   "edit_actor","validate_actor","complete_actor","build_actor",
   "snapshots"
@@ -19,7 +19,7 @@ const gm = new Set([
 ]);
 const maintenance = new Set([
   "diagnose_2024_sources","audit_translation","advancement_blueprint",
-  "gm_permissions","gm_check_ids","gm_sync_items","gm_patch_items","advance","multiclass_actor"
+  "gm_permissions","gm_check_ids","gm_sync_items","gm_patch_items","advance","multiclass_actor","get_compendium_entry"
 ]);
 
 export function toolCategory(name) {
