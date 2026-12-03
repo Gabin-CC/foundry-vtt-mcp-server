@@ -117,3 +117,13 @@ test("the real MCP tool dispatcher respects a downgraded Assistant GM audience",
 });
 
 after(async () => { await rm(dir, { recursive: true, force: true }); });
+
+test("shared assistant GM with player audience cannot call generic or GM world tools", async () => {
+  const account = { userId: "sharedGM", user: { role: 3 },
+    async doc() { throw new Error("must not reach Foundry"); } };
+  for (const name of ["world_info", "list_documents", "update_documents", "delete_documents", "gm_permissions", "upload_file"]) {
+    const result = await handleTool(account, { name, arguments: {} }, { rulesAudience: "player" });
+    assert.equal(result.isError, true, name);
+    assert.match(result.content[0].text, /restricted to rules lookup/);
+  }
+});

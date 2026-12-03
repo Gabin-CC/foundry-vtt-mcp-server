@@ -88,7 +88,7 @@ export function split(v, budget = Math.floor(MAX_OUT * 0.9)) {
 function prune() {
   const now = Date.now();
   for (const [k, e] of store) if (now - e.at > TTL) store.delete(k);
-  while (store.size > MAX_STORED) store.delete(store.keys().next().value);
+  while (store.size >= MAX_STORED) store.delete(store.keys().next().value);
 }
 
 const wrap = (id, pages, i) => ({
@@ -114,7 +114,8 @@ export function render(v, owner) {
 export function nextPage(cursor, owner) {
   const m = /^([0-9a-f]+):(\d+)$/.exec(String(cursor || ""));
   const e = m && store.get(m[1]);
-  if (!e || e.owner !== owner) throw new Error(message("Unknown or expired cursor (30 minutes): retry the original tool call.", "Curseur inconnu ou expiré (30 min) : relance l'appel d'origine."));
+  if (e && Date.now() - e.at > TTL) store.delete(m[1]);
+  if (!e || e.owner !== owner || Date.now() - e.at > TTL) throw new Error(message("Unknown or expired cursor (30 minutes): retry the original tool call.", "Curseur inconnu ou expiré (30 min) : relance l'appel d'origine."));
   const i = Number(m[2]) - 1;
   if (i < 0 || i >= e.pages.length) throw new Error(message(`Page out of range (1–${e.pages.length})`, `Page hors limites (1–${e.pages.length})`));
   e.at = Date.now();
