@@ -76,3 +76,24 @@ test("HTTP : mode Basic historique inchangé sans OAuth", async t => {
   const noOauth = await fetch(`${base}/.well-known/oauth-protected-resource/mcp`);
   assert.equal(noOauth.status, 404);
 });
+
+test("session store reauthenticates after role change and absolute expiry", async () => {
+  const { FoundrySessionStore } = await import("../src/http-session.mjs");
+  let role = 4, now = 0, logins = 0, closed = 0, unavailable = false;
+  const store = new FoundrySessionStore({ clock: () => now, maxAgeMs: 100,
+    login: async () => { logins++; return { alive: true, userId: "id", user: { role },
+      async doc() { if (unavailable) throw new Error("Foundry unavailable"); return [{ _id: "id", role }]; },
+      close() { closed++; } }; } });
+  assert.equal((await store.get("u", "p")).user.role, 4);
+  assert.equal((await store.get("u", "p")).user.role, 4);
+  assert.equal(logins, 1);
+  role = 1;
+  assert.equal((await store.get("u", "p")).user.role, 1);
+  assert.equal(logins, 2);
+  assert.equal(closed, 1);
+  now = 101;
+  await store.get("u", "p");
+  assert.equal(logins, 3);
+  unavailable = true;
+  await assert.rejects(store.get("u", "p"), /Foundry unavailable/);
+});

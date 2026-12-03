@@ -45,6 +45,7 @@ import { planActorMigration2024 } from "./actor-migration-2024.mjs";
 import { actorRollData, spentAfterRest } from "./uses.mjs";
 import { rollFormula, derive, checkBonus, sheet, slotMax, useItem, withEffects, translations, translateDoc, trFor, refreshUnits, localizeItem, actorTranslationContext, actorMetricUpdates, UNITS, ABIL, SKILLS } from "./dnd5e.mjs";
 import { setSafePath } from "./security.mjs";
+import { FoundrySessionStore, credentialKey } from "./http-session.mjs";
 import { restrictedSession, isStub, limitedError } from "./access.mjs";
 import { decodeUploadBase64, downloadPublicFile, validateUploadContent, validateUploadDestination } from "./upload.mjs";
 
@@ -64,23 +65,14 @@ const TYPES = ["Actor", "Item", "JournalEntry", "Scene", "Folder", "User", "Play
   "Drawing", "MeasuredTemplate", "Region", "Level", "PlaylistSound", "TableResult", "Combatant"];
 
 // ---------- sessions Foundry en cache ----------
-const sessions = new Map(); // key -> {s, last, pending}
-const keyOf = (u, p) => crypto.createHash("sha256").update(u.toLowerCase() + "\0" + p).digest("hex");
-async function getSession(user, pass) {
-  const k = keyOf(user, pass);
-  const e = sessions.get(k);
-  if (e?.s?.alive) { e.last = Date.now(); return e.s; }
-  if (e?.pending) return e.pending;
-  const pending = FoundrySession.login(user, pass).then(s => {
-    if (s) sessions.set(k, { s, last: Date.now() }); else sessions.delete(k);
-    return s;
-  }).catch(err => { sessions.delete(k); throw err; });
-  sessions.set(k, { pending });
-  return pending;
-}
-if (process.env.NO_LISTEN !== "1") setInterval(() => {
-  for (const [k, e] of sessions) if (e.s && !e.busy && Date.now() - e.last > IDLE_MS) { e.s.close(); sessions.delete(k); }
-}, 2000).unref();
+const sessionStore = new FoundrySessionStore({
+  login: (user, pass) => FoundrySession.login(user, pass), idleMs: IDLE_MS,
+  maxAgeMs: 60000
+});
+const sessions = sessionStore.entries;
+const keyOf = credentialKey;
+const getSession = (user, pass) => sessionStore.get(user, pass);
+if (process.env.NO_LISTEN !== "1") setInterval(() => sessionStore.prune(), 2000).unref();
 
 // ---------- anti brute-force ----------
 const fails = new Map(); // ip -> [timestamps]
