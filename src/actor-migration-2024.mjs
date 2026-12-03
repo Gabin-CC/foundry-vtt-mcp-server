@@ -3,6 +3,7 @@
  * A matching identifier proposes a NEW source, never proves provenance of
  * the old embedded item. No advancement is replayed and no actor is created.
  */
+import { discoverRootSources2024, publisherRootPack } from "./root-sources-2024.mjs";
 const ROOTS = ["class", "subclass", "race", "background"];
 const OFFICIAL_PACKS = new Set(["dnd5e.classes24", "dnd5e.origins24"]);
 const WORLD_PACKS = {
@@ -25,6 +26,7 @@ const entry = (pack, item) => ({
   nom: item.name,
   identifiant: idOf(item),
   type: item.type,
+  ...(item.__evidence?.ok ? { provenance: item.__evidence.kind, livre: item.__evidence.book, ...(item.__evidence.replaces ? { remplace: item.__evidence.replaces } : {}) } : {}),
   ...(item.type === "subclass" ? { classe: String(item.system?.classIdentifier || "").toLowerCase() } : {})
 });
 const sortEntries = list => list.sort((a, b) => a.uuid.localeCompare(b.uuid));
@@ -67,25 +69,11 @@ export async function planActorMigration2024(fs, actor) {
   if (classIds.some(x => !x) || new Set(classIds).size !== classIds.length)
     throw new Error("Each source class needs a distinct nonempty identifier.");
 
-  const failures = [];
-  const installed = (await fs.worldData()).packs || [];
-  const officialPacks = installed.filter(p => p.type === "Item" &&
-    ((OFFICIAL_PACKS.has(p.id) && (!p.packageName || p.packageName === "dnd5e")) ||
-      (String(p.id || "").startsWith("dnd-players-handbook.") &&
-        (!p.packageName || p.packageName === "dnd-players-handbook"))));
-  const officialRows = (await Promise.all(officialPacks.map(async p => ({
-    pack: p.id, rows: (await indexPack(fs, p.id, failures)).filter(i => i.system?.source?.rules === "2024")
-  })))).flatMap(p => p.rows.map(row => ({ ...row, __pack: p.pack })));
-  const officialFor = type => officialRows.filter(x => x.type === type);
-  const availablePacks = new Set(installed.filter(p => p.type === "Item").map(p => p.id));
-  const worldRows = new Map();
-  for (const pack of new Set(Object.values(WORLD_PACKS))) {
-    if (availablePacks.has(pack)) worldRows.set(pack,
-      (await indexPack(fs, pack, failures)).filter(x => x.system?.source?.rules === "2024" ||
-        String(x.flags?.plutonium?.source || "").toUpperCase() === "XPHB"));
-  }
-  const possibilities = type => sortEntries(officialFor(type).map(row => entry(row.__pack, row)));
-
+  const catalog=await discoverRootSources2024(fs);
+  const failures=catalog.failures;
+  const officialPacks=catalog.packs.filter(publisherRootPack);
+  const officialFor=type=>catalog.rows.filter(x=>x.type===type);
+  const possibilities=type=>sortEntries(officialFor(type).map(row=>entry(row.__pack,row)));
   const decisions = [], diagnostics = [];
   const missingOfficial = type => {
     if (!officialFor(type).length)
@@ -109,9 +97,8 @@ export async function planActorMigration2024(fs, actor) {
     const selector = type === "class" ? `classe:${owned._id}`
       : type === "subclass" ? `sous_classe:${classIdentifier || owned._id}` :
         type === "race" ? "espece" : "historique";
-    const worldPack = WORLD_PACKS[type];
-    const worldCandidates = sortEntries(exactMatch(owned, worldRows.get(worldPack) || [])
-      .map(row => entry(worldPack, row)));
+    const worldCandidates = sortEntries(exactMatch(owned, catalog.rejected.filter(row => row.__pack.startsWith("world.")))
+      .map(row => entry(row.__pack, row)));
     const result = {
       id: owned._id, nom: owned.name, identifiant: idOf(owned), ...evidence,
       ...(level === null ? {} : { niveau: level }),
@@ -124,9 +111,9 @@ export async function planActorMigration2024(fs, actor) {
     };
     if (required && status === "choix_source_requis") {
       decisions.push({ code: "source_2024", cle: selector, ancien: owned.name,
-        options_officielles: possibilities(type),
+        options_officielles: possibilities(type).filter(x=>type!=="subclass"||x.classe===classIdentifier),
         sources_monde_non_certifiees: worldCandidates,
-        commentaire: "Choisir une source 2024 exacte ou installer sa source officielle ; un import du monde n'est pas une preuve officielle." });
+        commentaire: "Choisir une source 2024 exacte ou installer sa source officielle ; un import sans provenance de livre 2024 reste non vérifié." });
     }
     return result;
   };
@@ -175,6 +162,7 @@ export async function planActorMigration2024(fs, actor) {
       multiclassage: classes.length > 1, classes: classes.length },
     classes, sous_classes: subclasses, especes: species, historiques: backgrounds,
     sources_officielles_installees: officialPacks.map(p => p.id),
+    sources_livres_2024: [...new Set(catalog.rows.filter(r=>r.__evidence.kind!=="publisher").map(r=>r.__pack))],
     sources_officielles_disponibles: {
       classes: possibilities("class"), sous_classes: possibilities("subclass"),
       especes: possibilities("race"), historiques: possibilities("background")
@@ -186,6 +174,6 @@ export async function planActorMigration2024(fs, actor) {
       dons_et_aptitudes: items.filter(i => i.type === "feat").length,
       objets: items.filter(i => ["equipment", "weapon", "consumable", "loot", "container"].includes(i.type)).length
     },
-    note: "Les différences liées au passage de 2014 à 2024 sont attendues, pas des erreurs de l'outil. Les UUID proposés désignent des sources 2024 vérifiées, mais ne certifient pas la provenance des anciens objets. Aucune fiche n'est créée ou modifiée."
+    note: "Les différences liées au passage de 2014 à 2024 sont attendues, pas des erreurs de l'outil. Les UUID proposés ont une provenance 2024 déclarée dans l’index ; la sélection relit le document exact. Ils ne certifient pas la provenance des anciens objets. Aucune fiche n'est créée ou modifiée."
   };
 }

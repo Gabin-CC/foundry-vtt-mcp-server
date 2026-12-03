@@ -6,6 +6,7 @@ import { message } from "./i18n.mjs";
 import { fixId, sanitizeItemData } from "./repair.mjs";
 import { applyPatches } from "./patches.mjs";
 import { book2024 } from "./book-sources.mjs";
+import { discoverRootSources2024, loadRoot2024, rootIdentifier, parentIdentifier } from "./root-sources-2024.mjs";
 import { approvedCorrection2024 } from "./edition.mjs";
 import { synthesize, officialEquivalent, grantsFeatures, scaleUsesFormula, rebuiltAdvancements } from "./synth.mjs";
 import { eligible2024AdvancementSpells, verifyExactSpellSource } from "./imported-2024-spells.mjs";
@@ -67,24 +68,19 @@ async function findById(fs, type, id) {
 
 /** Resolve an explicit subclass choice for a new 2024 advancement, preserving
  * the actual selected source UUID. Historical replay intentionally opts out. */
-export async function resolveSubclassChoice2024(fs, uuid, { load = fetchUuid } = {}) {
-  const sub = await load(fs, uuid);
-  const p = parseUuid(uuid);
-  if (!p || p.type !== "Item" || !p.pack.startsWith("world.") ||
-      sub.__pack !== p.pack || sub._id !== p.id || sub.type !== "subclass")
-    return { doc: sub, uuid };
-  const packs = (fs._packs2 ??= ((await fs.worldData()).packs || []));
-  const pack = packs.find(x => x.id === p.pack && x.type === "Item");
-  if (!pack) return { doc: sub, uuid };
-  const correction = await approvedCorrection2024(fs, packs, pack, sub);
-  if (!correction) return { doc: sub, uuid };
-  const chosen = `Compendium.${correction.pack.id}.Item.${correction.id}`;
-  const doc = await load(fs, chosen);
-  if (doc.__pack !== correction.pack.id || doc._id !== correction.id ||
-      doc.type !== "subclass" || doc.system?.source?.rules !== "2024" ||
-      doc.system?.classIdentifier !== sub.system?.classIdentifier)
-    throw new Error("Maintained subclass source changed during resolution");
-  return { doc, uuid: chosen, replaces: uuid };
+export async function resolveSubclassChoice2024(fs, uuid, { load = fetchUuid, parent, preferMaintained = true } = {}) {
+  const selected=await loadRoot2024(fs,uuid,{type:"subclass",parent,load});
+  const sub=selected.doc;
+  if(!preferMaintained||!sub.__pack.startsWith("world."))return selected;
+  const packs=(await fs.worldData()).packs||[];
+  const pack=packs.find(x=>x.id===sub.__pack&&x.type==="Item");
+  const correction=await approvedCorrection2024(fs,packs,pack,sub);
+  if(!correction)return selected;
+  const chosen=`Compendium.${correction.pack.id}.Item.${correction.id}`;
+  const replacement=await loadRoot2024(fs,chosen,{type:"subclass",parent,load});
+  if(replacement.evidence.replaces!==uuid)
+    throw Error("Maintained subclass source changed during resolution");
+  return {...replacement,replaces:uuid};
 }
 
 // ---------- classes des compendiums du monde (Plutonium) ----------
@@ -669,12 +665,16 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
       case "Subclass": {
         const val = choice(adv, l);
         if (!val) {
+          const catalog=item.system?.source?.rules==="2024"?
+            await discoverRootSources2024(fs,{type:"subclass",parent:rootIdentifier(item)}):null;
+          const options=catalog?.rows.map(row=>`${row.name} — Compendium.${row.__pack}.Item.${row._id}`);
           pending.push({ id: key(adv, l), objet: item.name, niveau: l, type: "Subclass", titre: message("Subclass", "Sous-classe"),
-            aide: message("Subclass UUID (search_compendium item_type=subclass), e.g. Compendium.dnd5e.classes24.Item.phbclcLifeDomain", "UUID de la sous-classe (search_compendium item_type=subclass), ex. Compendium.dnd5e.classes24.Item.phbclcLifeDomain") });
+            aide: message("Choose an exact subclass UUID; imported 2024 book sources and maintained corrections are eligible with verified provenance.", "Choisir l’UUID exact de sous-classe ; les imports de livres 2024 et correctifs maintenus sont admissibles si leur provenance est vérifiée."),
+            ...(options?{options, sources_2024:catalog.rows.map(row=>({uuid:`Compendium.${row.__pack}.Item.${row._id}`,nom:row.name,identifiant:rootIdentifier(row),provenance:row.__evidence.kind,livre:row.__evidence.book,...(row.__evidence.replaces?{remplace:row.__evidence.replaces}:{})})),diagnostics:catalog.failures}:{}) });
           break;
         }
-        const selected = preferMaintained2024 && item.system?.source?.rules === "2024"
-          ? await resolveSubclassChoice2024(fs, val)
+        const selected = item.system?.source?.rules === "2024"
+          ? await resolveSubclassChoice2024(fs, val, {parent:rootIdentifier(item),preferMaintained:preferMaintained2024})
           : { doc: await fetchUuid(fs, val), uuid: val };
         const sub = selected.doc;
         if (selected.replaces) warnings.push(`Maintained 2024 subclass: ${selected.replaces} -> ${selected.uuid}`);
