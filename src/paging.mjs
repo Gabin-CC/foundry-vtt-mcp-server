@@ -99,23 +99,34 @@ const wrap = (id, pages, i) => ({
 });
 
 /** Texte d'une réponse MCP : tel quel s'il tient, sinon première page + curseur. */
-export function render(v, owner) {
+export function render(v, owner, scope = null) {
   const t = typeof v === "string" ? v : (json(v) || message("(empty)", "(vide)"));
   if (t.length <= MAX_OUT) return t;
   const pages = split(v);
   if (pages.length <= 1) return t;   // indivisible (cas extrême) : renvoyé entier plutôt que coupé
   prune();
   const id = crypto.randomBytes(6).toString("hex");
-  store.set(id, { owner, pages, at: Date.now() });
+  store.set(id, { owner, scope, pages, at: Date.now() });
   return json(wrap(id, pages, 0));
 }
 
 /** Page suivante d'une réponse découpée (curseur « id:n »). */
-export function nextPage(cursor, owner) {
+function checkedEntry(cursor, owner) {
   const m = /^([0-9a-f]+):(\d+)$/.exec(String(cursor || ""));
   const e = m && store.get(m[1]);
   if (e && Date.now() - e.at > TTL) store.delete(m[1]);
   if (!e || e.owner !== owner || Date.now() - e.at > TTL) throw new Error(message("Unknown or expired cursor (30 minutes): retry the original tool call.", "Curseur inconnu ou expiré (30 min) : relance l'appel d'origine."));
+  return { m, e };
+}
+
+export function scopeForCursor(cursor, owner) { return checkedEntry(cursor, owner).e.scope; }
+
+export function nextPage(cursor, owner, scope = null) {
+  const { m, e } = checkedEntry(cursor, owner);
+  if (e.scope !== scope) {
+    store.delete(m[1]);
+    throw new Error(message("Rules cursor invalidated by an index or access change; repeat the original call.", "Curseur des règles invalidé par un changement d’index ou d’accès ; relance l’appel initial."));
+  }
   const i = Number(m[2]) - 1;
   if (i < 0 || i >= e.pages.length) throw new Error(message(`Page out of range (1–${e.pages.length})`, `Page hors limites (1–${e.pages.length})`));
   e.at = Date.now();

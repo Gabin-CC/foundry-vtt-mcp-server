@@ -27,13 +27,13 @@ import { englishToolMetadata } from "./tool-english.mjs";
 import { message } from "./i18n.mjs";
 import { responseAliases } from "./response-aliases.mjs";
 import { scrollFromSpell } from "./scroll.mjs";
-import { render, nextPage, MAX_OUT } from "./paging.mjs";
+import { render, nextPage, scopeForCursor, MAX_OUT } from "./paging.mjs";
 import { auditTranslation, searchText, findReferences } from "./corpus.mjs";
 import { TABLE_TOOLS, CARD_TOOLS, handleTable, handleCards } from "./tables.mjs";
 import { resolveTarget, propose, applyDamage } from "./targets.mjs";
 import { diffUpdates, saveSnapshot, finalizeActorSnapshot, currentDocs, listSnapshots, showSnapshot, restoreSnapshot } from "./snapshots.mjs";
 import { captureActorState, summarizeLevelPlan } from "./actor-progress.mjs";
-import { rulesQuery, rulesGlossary } from "./rules-api.mjs";
+import { rulesQuery, rulesGlossary, currentRulesCursorScope } from "./rules-api.mjs";
 import { planMulticlass } from "./actor-multiclass.mjs";
 import { planMulticlassSpells } from "./actor-multiclass-spells.mjs";
 import { serverInstructions } from "./instructions.mjs";
@@ -102,7 +102,7 @@ const num0 = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const getPath = (o, p) => p ? p.split(".").reduce((a, k) => a?.[k], o) : o;
 // Réponse d'un outil : la mise en forme (et le découpage en pages si elle est trop grosse) se fait dans handleTool.
 const OUT = Symbol("out");
-const out = v => ({ [OUT]: true, value: v });
+const out = (v, scope = null) => ({ [OUT]: true, value: v, scope });
 const pick = (doc, fields) => {
   if (!fields?.length) return doc;
   const r = { _id: doc._id };
@@ -452,7 +452,7 @@ const setPath = setSafePath;
 // on a player's behalf. Other operations require actual player credentials.
 const sharedRulesOnly = (fs, audience) => audience === "player" && (Number(fs.user?.role) || 0) >= GM_ROLE;
 const rulesOnlyTool = name => ["rules_list_sources", "rules_search", "rules_read_page", "next_page"].includes(name);
-const pageOwner = (fs, audience) => JSON.stringify([fs.userId, Number(fs.user?.role) || 0, audience === "player" ? "player" : "default"]);
+const pageOwner = (fs, audience) => JSON.stringify([fs.world?.id ?? null, fs.userId, Number(fs.user?.role) || 0, audience === "player" ? "player" : "default"]);
 
 export function makeServer(fs, rulesAudience) {
   const server = new Server({ name: "foundry-vtt", version: "1.0.0" },
@@ -466,7 +466,7 @@ export function makeServer(fs, rulesAudience) {
 export async function handleTool(fs, params, context = {}) {
   const r = await runTool(fs, params, context);
   if (!r?.[OUT]) return r;
-  return { content: [{ type: "text", text: r.value === undefined ? message("(empty)", "(vide)") : render(responseAliases(params.name, r.value), pageOwner(fs, context.rulesAudience)) }] };
+  return { content: [{ type: "text", text: r.value === undefined ? message("(empty)", "(vide)") : render(responseAliases(params.name, r.value), pageOwner(fs, context.rulesAudience), r.scope) }] };
 }
 
 async function runTool(session, params, { rulesAudience } = {}) {
@@ -493,7 +493,12 @@ async function runTool(session, params, { rulesAudience } = {}) {
                 return pack ? packIndex(fs, pack) : [];
               } });
             } : undefined;
-          try { return out(await rulesQuery(params.name, a, { foundryRole: fs.user?.role, audience: rulesAudience, glossary })); }
+          try {
+            let scope = null;
+            const value = await rulesQuery(params.name, a, { foundryRole: fs.user?.role, audience: rulesAudience,
+              glossary, onScope: value => { scope = value; } });
+            return out(value, scope);
+          }
           catch (error) {
             console.error(`[rules-mcp] ${params.name} failed: ${error.message}`);
             return { isError: true, content: [{ type: "text", text:
@@ -550,7 +555,12 @@ async function runTool(session, params, { rulesAudience } = {}) {
             next_offset: end < total ? end : null, documents: page,
             ...(incrementalChat ? { latest_timestamp: latestTimestamp < 0 ? null : latestTimestamp } : {}) });
         }
-        case "next_page": return out(nextPage(a.cursor, pageOwner(fs, rulesAudience)));
+        case "next_page": {
+          const owner = pageOwner(fs, rulesAudience);
+          const storedScope = scopeForCursor(a.cursor, owner);
+          const scope = storedScope === null ? null : await currentRulesCursorScope();
+          return out(nextPage(a.cursor, owner, scope), scope);
+        }
         case "get_document": {
           // le filtre _id n'est pas appliqué par Foundry sur les collections embarquées : on filtre ici
           const d = (await fs.doc("get", a.type, { query: { _id: a.id }, ...parentOpt(a.parent, a.pack) })).find(x => x._id === a.id);
