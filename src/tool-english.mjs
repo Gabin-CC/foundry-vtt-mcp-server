@@ -165,7 +165,7 @@ const SPECIAL_FIELDS = {
   complete_actor: { actor: "Existing character name or ID.",
     choices: "Choices requested by the preview (identifier to value); they belong to the player.",
     apply: "Default false: preview only. True: apply with a recoverable snapshot." },
-  progress_actor: { actor: "Existing character name or ID.",
+  progress_actor: { choices_from: "Distinct readable source actor: recover evidenced choices for the selected class and next level; never invent multiclass chronology.", actor: "Existing character name or ID.",
     item: "Exact embedded class item ID; mutually exclusive with class_source.",
     class_source: "Exact compendium Item UUID of a new secondary 2024 class; mutually exclusive with item.",
     spells: "none (default) or selected: verify class-specific official 2024 spell selections.",

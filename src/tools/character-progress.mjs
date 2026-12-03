@@ -7,6 +7,7 @@ import { saveSnapshot, finalizeActorSnapshot } from "../snapshots.mjs";
 import { captureActorState, summarizeLevelPlan } from "../actor-progress.mjs";
 import { planMulticlass } from "../actor-multiclass.mjs";
 import { planMulticlassSpells } from "../actor-multiclass-spells.mjs";
+import { recoverBuildChoices } from "../choice-recovery-2024.mjs";
 import { planActorEdits } from "../actor-edit.mjs";
 import { slotMax } from "../dnd5e.mjs";
 import { OUT, out, findActor } from "../tool-context.mjs";
@@ -54,6 +55,22 @@ export async function runCharacterProgress({ fs, session, params, a, rulesAudien
     case "progress_actor": {
       const actor = await findActor(fs, a.actor);
       const classes = (actor.items || []).filter(i => i.type === "class");
+      if(a.choices_from){
+        const original=await findActor(fs,a.choices_from);
+        if(original._id===actor._id)throw Error("choices_from must be a distinct source actor.");
+        const {choices_from,...request}=a;
+        // A recovered progression always uses the existing one-level,
+        // class-scoped planner. It cannot invent multiclass chronology.
+        if(!request.item&&!request.class_source&&classes.length===1)request.item=classes[0]._id;
+        const preview=await recoverBuildChoices(fs,original,request,async(_fs,input)=>{
+          const r=await runCharacterProgress({fs,session,params,a:{...input,apply:false},rulesAudience,runTool,allowSingle});
+          if(!r[OUT])throw Error(r.content?.[0]?.text||"Progression preview failed.");
+          return r.value;
+        });
+        if(!a.apply||!preview.pret)return out(preview);
+        const applied=await runCharacterProgress({fs,session,params,a:{...request,choices:preview.choices,apply:true},rulesAudience,runTool,allowSingle});
+        return applied[OUT]?out({...applied.value,recuperation_choix:preview.recuperation_choix}):applied;
+      }
       // The public progress_actor is the canonical entry point. Explicit
       // class selection or strict spell choices use the one-level planner.
       // Keep the historical single-class bulk/no-spells contract intact.

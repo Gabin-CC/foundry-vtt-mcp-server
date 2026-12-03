@@ -92,6 +92,7 @@ export async function planMulticlassSpells(fs, actor, cls, level, choices = {}) 
     }
     if (value == null || (Array.isArray(value) && value.length < count)) {
       pending.push({ id: key, type: "Spells", objet: cls.name, nombre: count,
+        choice_context:{owner_type:"class",owner_identifier:id},
         options: pool.map(s => `${s.name_en || s.name} — ${s.uuid}`),
         aide: `Select exactly ${count} distinct, official D&D 2024 ${id} spell UUIDs.` });
       return [];

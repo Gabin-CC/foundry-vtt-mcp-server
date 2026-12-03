@@ -156,7 +156,7 @@ export function recordedActorChoices(actor, rootIds = null, { allowConflicts = f
         if (!uuids.length) {
           const directChildren = byOrigin.get(`${item._id}.${adv._id}`) || [];
           const expected = Number(config?.count ?? config) || 1;
-          const candidates = directChildren.map(sourceUuid).filter(Boolean);
+          const candidates = directChildren.map(child=>sourceUuid(child)||(child.flags?.plutonium?.hash&&/^[A-Za-z0-9]{16}$/.test(child._id)?"."+child._id:null)).filter(Boolean);
           if (candidates.length === expected) {
             uuids = candidates; recovered = true;
           }
