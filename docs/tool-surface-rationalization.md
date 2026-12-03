@@ -11,8 +11,8 @@ Set `MCP_TOOL_PROFILE` in the MCP server service environment and restart it.
 | Profile | Personal player/trusted player | Assistant GM | GM |
 | --- | ---: | ---: | ---: |
 | legacy (default during migration) | Existing surface | Existing surface | 53 |
-| focused | 24 | 45 | 45 |
-| maintenance | 24 | 45 | 53 |
+| focused | 23 | 44 | 44 |
+| maintenance | 23 | 44 | 53 |
 
 An invalid profile fails startup. Profiles cannot be chosen by an incoming
 HTTP header, request argument, or client prompt. Shared GM credentials with a
@@ -21,20 +21,19 @@ A hidden tool is rejected at public dispatch, not just omitted from discovery.
 Nested domain calls still use the existing dispatcher and authorization.
 
 The existing `legacy` profile is intentionally the default until client
-migration and live acceptance are complete. No tool schema, response alias,
-or operation is removed in this change. Maintenance is a deployment setting,
+migration and live acceptance are complete. No existing operation is removed in this change. The progress_actor schema is extended; explicit class selection and spell selection now reuse the one-level planner. Legacy single-class bulk calls still work. Maintenance is a deployment setting,
 not a new Foundry role or an escalation path for assistant GMs.
 
 ## Classification
 
 - Player: world/document reads, rules, compendium reads, character sheet,
-  build/progress/multiclass/edit/validate/complete, snapshots, dice, checks,
+  build/progress/edit/validate/complete, snapshots, dice, checks,
   item use, damage application, rests, chat.
 - GM: world CRUD, generic compendium imports, loot, media, tables/cards,
   text/reference searches, localization, migration/reconstruction/comparison,
   scene/music/show/tile/token/combat/pause.
 - Maintenance: source and translation diagnostics, old advancement blueprint,
-  low-level advance, permission administration and ID/item repair tools.
+  low-level advance, legacy multiclass_actor, permission administration and ID/item repair tools.
 
 This is not a claim that the remaining tools are mechanically correct, nor
 that hiding tools replaces document-level authorization. In particular GM
@@ -47,9 +46,12 @@ damage permissions still apply.
 1. Inspect actual tool-use frequencies on the host without recording arguments,
    results, credentials, or campaign content. Check each client for hard-coded
    tool names, including the AI agent and certification script.
-2. Unify class progression while retaining single-class, multiclass, spell
-   selection, chronological choices, preview and snapshot semantics. Retire
-   legacy paths only after migration.
+2. Validate canonical progress_actor on the isolated world and migrate remaining
+   client calls before retiring legacy paths. Use item for an existing class,
+   class_source for a secondary class, level for the next class level, and
+   spells=selected for supported class-specific spell choices. The certification
+   replay now uses this interface. The old multiclass_actor remains available
+   in legacy mode and full-GM maintenance mode.
 3. Reconcile read/search wrappers without losing translation, exact source,
    pagination or permission behavior. Add safe player inventory operations.
 4. Audit all game mechanics against official 2024 sources (including rests),
