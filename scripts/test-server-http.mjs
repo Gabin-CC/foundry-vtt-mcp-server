@@ -76,3 +76,60 @@ test("HTTP : mode Basic historique inchangé sans OAuth", async t => {
   const noOauth = await fetch(`${base}/.well-known/oauth-protected-resource/mcp`);
   assert.equal(noOauth.status, 404);
 });
+
+test("session leases revalidate roles, isolate credentials and expire absolute age", async () => {
+  const { FoundrySessionStore } = await import("../src/http-session.mjs");
+  let now = 0, logins = 0, closed = 0;
+  const roles = new Map([["gm", 4], ["player", 1]]);
+  const store = new FoundrySessionStore({ clock: () => now, maxAgeMs: 100, idleMs: 20,
+    login: async (u, p) => {
+      logins++;
+      if (p !== "valid" || !roles.has(u)) return null;
+      return { alive: true, userId: u, user: { role: roles.get(u) },
+        async doc() { return roles.has(u) ? [{ _id: u, role: roles.get(u) }] : []; },
+        close() { this.alive = false; closed++; } };
+    } });
+  const a = await store.acquire("gm", "valid");
+  const b = await store.acquire("player", "valid");
+  assert.notEqual(a.session, b.session);
+  assert.equal(await store.acquire("gm", "wrong"), null);
+  roles.set("gm", 1);
+  await assert.rejects(store.acquire("gm", "valid"), /in-flight/);
+  a.release(); a.release();
+  const c = await store.acquire("gm", "valid");
+  assert.equal(c.session.user.role, 1);
+  c.release();
+  now = 101;
+  const d = await store.acquire("gm", "valid");
+  assert.notEqual(c.session, d.session);
+  roles.delete("gm");
+  assert.equal(await store.acquire("gm", "valid"), null);
+  d.release(); b.release();
+  now = 125;
+  store.prune();
+  assert.equal(store.entries.size, 0);
+  assert.equal(closed, 4);
+  assert.equal(logins, 5);
+});
+
+test("concurrent session requests share login; verification errors deny reuse", async () => {
+  const { FoundrySessionStore } = await import("../src/http-session.mjs");
+  let logins = 0, unavailable = false;
+  const store = new FoundrySessionStore({ login: async () => {
+    logins++;
+    return { alive: true, userId: "id", user: { role: 4 },
+      async doc() { if (unavailable) throw new Error("offline"); return [{ _id: "id", role: 4 }]; },
+      close() { this.alive = false; } };
+  } });
+  const [a,b] = await Promise.all([store.acquire("u","p"),store.acquire("u","p")]);
+  assert.equal(a.session,b.session);
+  assert.equal(logins,1);
+  a.release(); b.release();
+  unavailable = true;
+  await assert.rejects(store.acquire("u","p"), /offline/);
+  assert.equal(store.entries.size,0);
+  unavailable = false;
+  const c = await store.acquire("u","p");
+  assert.equal(logins,2);
+  c.release();
+});

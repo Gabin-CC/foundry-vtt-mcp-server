@@ -36,9 +36,11 @@ export async function loadAccessPolicy(path) {
   return validateAccessPolicy(JSON.parse(content));
 }
 
+export function policyRevision(policy) {
+  return createHash("sha256").update(JSON.stringify([...validateAccessPolicy(policy).rules_for_all].sort())).digest("hex");
+}
 export async function accessPolicyRevision(path) {
-  const policy = await loadAccessPolicy(path);
-  return createHash("sha256").update(JSON.stringify([...policy.rules_for_all].sort())).digest("hex");
+  return policyRevision(await loadAccessPolicy(path));
 }
 
 export function visibleRulesIndex(index, policy = EMPTY_POLICY, role = "player") {
