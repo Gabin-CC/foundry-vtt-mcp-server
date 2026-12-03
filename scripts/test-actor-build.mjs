@@ -242,6 +242,9 @@ test("selected-spell build imports only the chosen spells and equips legal start
   assert.equal(response.isError, undefined, JSON.stringify(response));
   const result = JSON.parse(response.content[0].text);
   assert.equal(result.simulation, false, JSON.stringify(result));
+  assert.equal(result.mode, "build_2024");
+  assert.equal(result.rules_validation.full_legality_certified, false);
+  assert.ok(["success", "validation_required", "validation_failed"].includes(result.status));
   assert.equal(f.actors.length, 1);
   const actor = f.actors[0];
   const spells = actor.items.filter(i => i.type === "spell");
