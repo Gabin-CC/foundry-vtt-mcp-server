@@ -107,7 +107,7 @@ function classLineage(items, classId) {
 }
 
 /** Choices persisted in advancement values or in a granted item's exact advancementOrigin. */
-export function recordedActorChoices(actor, rootIds = null) {
+export function recordedActorChoices(actor, rootIds = null, { allowConflicts = false } = {}) {
   const items = actor?.items || [];
   const aliases = recordedGrantAliases(items);
   const included = rootIds == null ? new Set(items.map(i => i._id)) :
@@ -129,8 +129,9 @@ export function recordedActorChoices(actor, rootIds = null) {
     registerOrigin(resolved, child);
     remappedOrigins.add(resolved);
   }
-  const choices = {}, recorded = [], conflicts = [];
+  const choices = {}, recorded = [], conflicts = [], records = [];
   const add = (key, picked, item, adv, inferred = false, stale = false) => {
+    records.push({ owner_id: item._id, advancement_id: adv._id, key, type: adv.type, level: Number(key.split("@")[1] || 0), title: adv.title || "", value: structuredClone(picked) });
     if (key in choices && JSON.stringify(choices[key]) !== JSON.stringify(picked)) conflicts.push(key);
     else {
       choices[key] = picked;
@@ -165,8 +166,9 @@ export function recordedActorChoices(actor, rootIds = null) {
       }
     }
   }
-  if (conflicts.length) throw new Error(`Conflicting recorded advancement choices: ${[...new Set(conflicts)].join(", ")}`);
-  return { choices, recorded };
+  if (conflicts.length && !allowConflicts) throw new Error(`Conflicting recorded advancement choices: ${[...new Set(conflicts)].join(", ")}`);
+  if (allowConflicts) for (const key of conflicts) delete choices[key];
+  return { choices, recorded, records, conflicts: [...new Set(conflicts)] };
 }
 
 /**
