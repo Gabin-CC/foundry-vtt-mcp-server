@@ -51,7 +51,7 @@ export const TOOL_DEFINITIONS = [
       action: { type: "string", enum: ["list", "show", "restore"], default: "list" }, id: { type: "string", description: "Identifiant de l'instantané (show/restore)" },
       dry_run: { type: "boolean", description: "restore : aperçu sans rien modifier" }, tool: { type: "string", description: "list : filtrer par outil d'origine" },
       limit: { type: "number", default: 30 } } } },
-  { name: "actor_sheet", description: "Fiche calculée d'un personnage/PNJ (niveau, maîtrise, caracs+mods, CA estimée, PV, vitesse, compétences, maîtrises d'armes, DD/attaque de sort, emplacements, sorts, objets et aptitudes avec leurs utilisations restantes/max et leurs _id).",
+  { name: "actor_sheet", description: "Fiche calculée d'un personnage/PNJ (niveau, maîtrise, caracs+mods, CA estimée, PV (maximum enregistré, calculé depuis les jets, ou estimation signalée), vitesse, compétences, maîtrises d'armes, DD/attaque de sort, emplacements, sorts, objets et aptitudes avec leurs utilisations restantes/max et leurs _id).",
     inputSchema: { type: "object", required: ["actor"], properties: { actor: { type: "string", description: "Nom ou _id de l'acteur" } } } },
   { name: "roll", description: "Lance des dés et poste le résultat dans le chat Foundry. Formules : 1d20+5, 2d20kh1+3 (avantage), 2d20kl1 (désavantage), 8d6, 4d6kh3...",
     inputSchema: { type: "object", required: ["formula"], properties: {
@@ -83,7 +83,7 @@ export const TOOL_DEFINITIONS = [
       manual: { type: "array", items: { type: "object", properties: { target: { type: "string" }, damage: { type: "number" }, healing: { type: "number" }, temp: { type: "number" } } } },
       force: { type: "boolean", description: "Réappliquer une proposition déjà appliquée" },
       chat: { type: "boolean", default: true }, mode: { type: "string", enum: ["public", "mj", "aveugle", "prive"], default: "public" } } } },
-  { name: "rest", description: "Applique les bénéfices de repos D&D 2024 pris en charge : repos long (PV, emplacements, utilisations, tous les dés de vie de classe dépensés, réduction de l’épuisement si renseigné) ou court (emplacements de pacte, utilisations sr). Exige au moins 1 PV. Dépense facultative de dés de vie par classe au repos court ; arrêt aux PV max. apply=false simule sans jet ni écriture. Durée non suivie.",
+  { name: "rest", description: "Applique les bénéfices de repos D&D 2024 pris en charge : repos long (PV, emplacements, utilisations, tous les dés de vie de classe dépensés, réduction de l’épuisement si renseigné) ou court (emplacements de pacte, utilisations sr). Exige au moins 1 PV. Dépense facultative de dés de vie par classe au repos court ; arrêt aux PV max. apply=false simule sans jet ni écriture. Le repos long refuse un maximum de PV non vérifiable. Durée non suivie.",
     inputSchema: { type: "object", required: ["actor", "type"], properties: { actor: { type: "string" }, type: { type: "string", enum: ["long", "court"] },
       hit_dice: { type: "array", maxItems: 20, items: { type: "string" }, description: "Identifiants des classes possédées, dans l’ordre des dés à dépenser au repos court ; un identifiant par dé." },
       apply: { type: "boolean", default: true, description: "false : aperçu sans jet ni écriture ; true par défaut pour compatibilité." },

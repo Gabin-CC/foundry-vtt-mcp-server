@@ -1,6 +1,7 @@
 // Logique D&D 5e (système dnd5e 5.x/6.x) calculée côté serveur, sans navigateur :
 // dés, stats dérivées, utilisation d'objets/sorts, compendiums FR.
 import crypto from "node:crypto";
+import { recordedHpMaximum } from "./character-hp.mjs";
 import { FOUNDRY } from "./foundry.mjs";
 import { evaluateNumericFormula } from "./formula-numeric.mjs";
 import { setSafePath } from "./security.mjs";
@@ -276,7 +277,16 @@ export function sheet(actor, { defaultUnits } = {}) {
   actor = withEffects(actor);
   const d = derive(actor), s = actor.system, items = actor.items || [];
   const hp = s.attributes?.hp || {};
-  const hpMax = hp.max ?? estimateHpMax(actor, d);
+  let hpMax, hpMaxSource;
+  try {
+    hpMax=recordedHpMaximum(actor);
+    hpMaxSource=Number.isSafeInteger(hp.max)&&hp.max>0?"stored":"recorded_advancement";
+  } catch {
+    // Preserve legacy read-only sheet display, but never silently claim a
+    // missing advancement or unsupported bonus has been verified.
+    hpMax=estimateHpMax(actor,d);
+    hpMaxSource="estimated";
+  }
   const spells = {};
   const rd = actorRollData(actor);
   for (const i of items.filter(i => i.type === "spell")) (spells[i.system.level] ??= []).push(`${i.name}${usesLabel(i, rd)}`);
@@ -285,6 +295,7 @@ export function sheet(actor, { defaultUnits } = {}) {
     classes: d.classes.map(c => `${c.name} ${c.system.levels}`).join(" / ") || null,
     niveau: d.level, bonus_maitrise: d.prof,
     pv: { actuels: hp.value, max: hpMax, temp: hp.temp || 0 },
+    pv_max_source: hpMaxSource,
     ca_estimee: armorClass(actor, d),
     caracs: Object.fromEntries(Object.entries(ABIL).map(([k, l]) => [l, `${s.abilities?.[k]?.value} (${sign(d.mods[k])})${num(s.abilities?.[k]?.proficient) ? message(" ★save", " ★sauv") : ""}`])),
     sauvegardes: Object.fromEntries(Object.entries(ABIL).map(([k, l]) => [l, sign(checkBonus(actor, "save", k).bonus)])),

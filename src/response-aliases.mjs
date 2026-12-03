@@ -13,7 +13,7 @@ const schema = (fields = {}, children = {}) => ({ fields, children });
 const hp = schema({ actuels: "current" });
 const spellcasting = schema({ carac: "ability", attaque: "attack", dd: "dc" });
 const sheet = schema({
-  nom: "name", niveau: "level", bonus_maitrise: "proficiency_bonus", pv: "hp", ca_estimee: "estimated_ac",
+  nom: "name", niveau: "level", bonus_maitrise: "proficiency_bonus", pv: "hp", pv_max_source: "hp_max_source", ca_estimee: "estimated_ac",
   caracs: "abilities", sauvegardes: "saving_throws", perception_passive: "passive_perception",
   competences_maitrisees: "proficient_skills", incantation: "spellcasting", emplacements: "spell_slots",
   sorts_par_niveau: "spells_by_level", objets: "items", aptitudes: "features", monnaie: "currency"
