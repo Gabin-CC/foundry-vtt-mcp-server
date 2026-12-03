@@ -6,6 +6,8 @@ Each player connects with **their own Foundry account**. Foundry permissions sti
 
 > This repository contains the **public MCP server**, not adventure content or translations. Private Babele translations and campaign compendiums are optional, independently installed Foundry modules. The server can work without them.
 
+> **v2.0.0 candidate:** breaking permission and pagination changes. Shared GM credentials with a player audience are rules-only; world operations require personal credentials. The systemd template keeps the rules corpus outside the checkout. See [upgrade and release gates](docs/RELEASE_NOTES_v2.0.0.md).
+
 ## What it can do
 
 | Area | MCP tools |
@@ -21,7 +23,7 @@ Each player connects with **their own Foundry account**. Foundry permissions sti
 
 Highlights:
 
-- `list_documents` supports filters, selected fields, stable `_id` ordering, and cursor/offset pagination. Large responses use valid JSON pages retrievable with `next_page`.
+- `list_documents` supports filters, selected fields, stable `_id` ordering, and cursor/offset pagination. Large rule responses use revision-scoped JSON pages retrievable with `next_page`; GM world results can also be paged. Players must use fresh `list_documents` cursors or targeted `get_document` paths for world data, since cached world pages cannot revalidate ownership.
 - For incremental chat, use `list_documents` with `type: "ChatMessage"` and `since_timestamp: <Unix milliseconds>` (inclusive). Results are sorted by `timestamp` (falling back to `_stats.createdTime`), then `_id`; `latest_timestamp` reports the highest observed time. Pass `next_cursor` to fetch subsequent pages. Without the filter, existing full-history and ID-order behavior is unchanged.
 - `FoundrySession.doc("get", "ChatMessage", { query: { timestamp: { $gte: T } } })` supports the same filter without repeating a full Foundry socket read on every call: it caches an initial full read, consumes `modifyDocument` change broadcasts, and refreshes from Foundry periodically (15 seconds by default) in case broadcasts were missed. A new login starts with an empty cache. This optimization is in the MCP session client, not a change to Foundry's database query engine.
 - Write tools support non-mutating previews where indicated; updates and deletions create recoverable snapshots before writing. `snapshots` can inspect and restore earlier values.

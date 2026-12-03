@@ -133,3 +133,23 @@ test("concurrent session requests share login; verification errors deny reuse", 
   assert.equal(logins,2);
   c.release();
 });
+
+test("MCP initialize advertises the package version", async () => {
+  process.env.NO_LISTEN = "1";
+  const { makeServer, SERVER_VERSION } = await import("../src/server.mjs");
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+  const manifest = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const lock = JSON.parse(fs.readFileSync(new URL("../package-lock.json", import.meta.url), "utf8"));
+  assert.equal(SERVER_VERSION, manifest.version);
+  assert.equal(lock.version, manifest.version);
+  assert.equal(lock.packages[""].version, manifest.version);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const server = makeServer({ userId: "fixture", user: { role: 1 }, world: { id: "fixture" } });
+  const client = new Client({ name: "fixture", version: "1" });
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    assert.equal(client.getServerVersion().version, manifest.version);
+  } finally { await client.close(); await server.close(); }
+});

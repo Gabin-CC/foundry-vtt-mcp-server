@@ -3,6 +3,7 @@
 // Auth : Basic auth = identifiants d'un compte Foundry (nom + mot de passe).
 // Chaque requête agit avec les droits Foundry de ce compte (joueur, MJ...).
 import crypto from "node:crypto";
+import { readFileSync } from "node:fs";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -49,6 +50,7 @@ import { FoundrySessionStore } from "./http-session.mjs";
 import { restrictedSession, isStub, limitedError } from "./access.mjs";
 import { decodeUploadBase64, downloadPublicFile, validateUploadContent, validateUploadDestination } from "./upload.mjs";
 
+export const SERVER_VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 const PORT = Number(process.env.PORT || 8808);
 const HOST = process.env.HOST || "127.0.0.1";
 const TRUSTED_PROXY = process.env.TRUSTED_PROXY || ""; // IP du reverse proxy dont on accepte X-Forwarded-For
@@ -443,7 +445,7 @@ const rulesOnlyTool = name => ["rules_list_sources", "rules_search", "rules_read
 const pageOwner = (fs, audience) => JSON.stringify([fs.world?.id ?? null, fs.userId, Number(fs.user?.role) || 0, audience === "player" ? "player" : "default"]);
 
 export function makeServer(fs, rulesAudience) {
-  const server = new Server({ name: "foundry-vtt", version: "1.0.0" },
+  const server = new Server({ name: "foundry-vtt", version: SERVER_VERSION },
     { capabilities: { tools: {} }, instructions: serverInstructions() });
   const isGM = (Number(fs.user?.role) || 0) >= GM_ROLE;
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS.filter(t => (!t.gm || isGM) && (!sharedRulesOnly(fs, rulesAudience) || rulesOnlyTool(t.name))).map(({ gm, ...t }) => t) }));
