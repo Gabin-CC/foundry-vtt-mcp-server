@@ -9,9 +9,8 @@ import { scrollFromSpell } from "../scroll.mjs";
 import { render } from "../paging.mjs";
 import { diffUpdates, saveSnapshot } from "../snapshots.mjs";
 import { translations, translateDoc, refreshUnits, localizeItem, actorTranslationContext, actorMetricUpdates } from "../dnd5e.mjs";
-import { isStub, limitedError } from "../access.mjs";
 import { packsOf, packIndex } from "../pack-catalog.mjs";
-import { getPath, out, findActor, applyOverrides, randomId, norm, setPath } from "../tool-context.mjs";
+import { out, findActor, applyOverrides, randomId, norm, setPath } from "../tool-context.mjs";
 
 export async function runCompendium({ fs, session, params, a, rulesAudience, runTool }) {
   switch (params.name) {
@@ -74,7 +73,7 @@ export async function runCompendium({ fs, session, params, a, rulesAudience, run
       return out({ total: hits.length, ...(rules ? { note: rules } : {}),
         resultats: hits.slice(0, a.limit || 25).map(({ score, _r, _p, ...h }) => h) });
     }
-    case "get_compendium_entry": return out(await readDocument(fs, { ...a, translate: true }, { legacyCompendium: true }));
+    case "get_compendium_entry": return out(await readDocument(fs, { pack: a.pack, id: a.id, path: a.path, translate: true }, { legacyCompendium: true }));
     case "localize_actor": {
       const act = await findActor(fs, a.actor);
       await refreshUnits(fs);
