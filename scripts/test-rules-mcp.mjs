@@ -156,3 +156,29 @@ test("stored rules pagination is invalidated on access-policy or corpus change",
     await writeFile(accessPath, JSON.stringify({ version: 1, rules_for_all: [privateSources[0]] }));
   }
 });
+
+test("opaque rules source revision changes on corpus, policy or edition override changes", async () => {
+  const localIndex = path.join(dir, "revision-index.json");
+  const localAccess = path.join(dir, "revision-access.json");
+  const localEditions = path.join(dir, "revision-editions.json");
+  await writeFile(localIndex, JSON.stringify(index));
+  await writeFile(localAccess, JSON.stringify({ version: 1, rules_for_all: [privateSources[0]] }));
+  const list = async () => {
+    const rows = await rulesQuery("rules_list_sources", {}, { foundryRole: 2,
+      indexPath: localIndex, accessPath: localAccess, editionsPath: localEditions });
+    assert.ok(rows.every(row => /^[a-f0-9]{64}$/.test(row.revision) && row.revision === rows[0].revision));
+    return rows;
+  };
+  const initial = await list();
+  await writeFile(localIndex, JSON.stringify(index) + " ");
+  const changed = await list();
+  assert.notEqual(changed[0].revision, initial[0].revision);
+  assert.deepEqual(changed.map(row => row.id), initial.map(row => row.id));
+  await writeFile(localEditions, JSON.stringify({ [privateSources[0]]: "2024" }));
+  const editions = await list();
+  assert.notEqual(editions[0].revision, changed[0].revision);
+  await writeFile(localAccess, JSON.stringify({ version: 1, rules_for_all: [] }));
+  const revoked = await list();
+  assert.notEqual(revoked[0].revision, editions[0].revision);
+  assert.deepEqual(revoked.map(row => row.id), ["srd"]);
+});

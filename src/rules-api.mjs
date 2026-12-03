@@ -1,5 +1,6 @@
 /** Read-only D&D rules retrieval (English corpus, 2014 and 2024 books) shared by all MCP clients. */
 import { readFile, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { GM_ROLE } from "./gm.mjs";
@@ -49,10 +50,12 @@ async function corpus(path) {
   catch (error) { if (cache.get(path)?.promise === promise) cache.delete(path); throw error; }
 }
 
-const cursorScope = (revision, policy) => JSON.stringify([revision, policyRevision(policy)]);
+const cursorScope = (revision, policy, editions) => createHash("sha256")
+  .update(JSON.stringify([revision, policyRevision(policy),
+    Object.entries(editions).sort(([a],[b]) => a.localeCompare(b))])).digest("hex");
 // Revalidate stored rules pages without loading or searching the corpus.
-export async function currentRulesCursorScope(indexPath = INDEX_PATH, accessPath = ACCESS_PATH) {
-  return cursorScope(await revisionOf(indexPath), await loadAccessPolicy(accessPath));
+export async function currentRulesCursorScope(indexPath = INDEX_PATH, accessPath = ACCESS_PATH, editionsPath = EDITIONS_PATH) {
+  return cursorScope(await revisionOf(indexPath), await loadAccessPolicy(accessPath), await loadEditions(editionsPath));
 }
 
 const editionsCache = new Map();
@@ -63,7 +66,7 @@ export async function loadEditions(path = EDITIONS_PATH) {
     if (error.code === "ENOENT") return {};
     throw error;
   }
-  const revision = `${info.size}:${info.mtimeMs}`;
+  const revision = JSON.stringify([info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]);
   const cached = editionsCache.get(path);
   if (cached?.revision === revision) return cached.editions;
   const editions = validateEditions(JSON.parse(await readFile(path, "utf8")));
@@ -148,9 +151,10 @@ export async function rulesQuery(name, args = {}, { foundryRole = 0,
   const role = effectiveRulesRole(foundryRole, audience);
   const loaded = await corpus(indexPath);
   const index = viewFor(loaded.index, policy, role);
+  const scope = cursorScope(loaded.revision, policy, editions);
   let result;
   if (name === "rules_list_sources") {
-    result = listRuleSources(index, { editions });
+    result = listRuleSources(index, { editions }).map(source => ({ ...source, revision: scope }));
   } else if (name === "rules_search") {
     const { query, source = "all", limit = 4, edition } = args;
     if (typeof query !== "string" || query.trim().length < 2 || query.length > 500 ||
@@ -177,7 +181,7 @@ export async function rulesQuery(name, args = {}, { foundryRole = 0,
   } else throw new Error("Unknown rules tool.");
   if (process.env.RULES_SEARCH_METRICS === "1")
     console.error(`[rules-mcp] ${name} ${Math.round(performance.now() - started)}ms`);
-  onScope?.(cursorScope(loaded.revision, policy));
+  onScope?.(scope);
   return result;
 }
 
