@@ -12,7 +12,7 @@ export const PRIMARY = Object.freeze({
 const numberOf = c => Number(c.system?.levels);
 const identifierOf = c => String(c.system?.identifier || "").toLowerCase();
 
-export function planMulticlass(actor, { incoming, existingItem, level }) {
+export function planMulticlass(actor, { incoming, existingItem, level, allowSingle = false }) {
   if (actor.type !== "character") throw new Error("Multiclassing requires an existing character.");
   const classes = (actor.items || []).filter(i => i.type === "class");
   if (!classes.length) throw new Error("Create the character's first class with build_actor or advance.");
@@ -30,7 +30,7 @@ export function planMulticlass(actor, { incoming, existingItem, level }) {
   const isNew = !existingItem;
   if (isNew && ids.includes(identifierOf(incoming)))
     throw new Error("That class already exists on the character; supply its embedded item ID instead.");
-  if (!isNew && (!classes.some(c => c._id === existingItem) || classes.length < 2))
+  if (!isNew && (!classes.some(c => c._id === existingItem) || (!allowSingle && classes.length < 2)))
     throw new Error("Use progress_actor for a single class; multiclass level-up requires an existing secondary class ID.");
   const previous = isNew ? 0 : numberOf(incoming);
   const next = level ?? previous + 1;

@@ -9,7 +9,7 @@ import { planActorEdits } from "../actor-edit.mjs";
 import { slotMax } from "../dnd5e.mjs";
 import { OUT, out, findActor } from "../tool-context.mjs";
 
-export async function runCharacterProgress({ fs, session, params, a, rulesAudience, runTool }) {
+export async function runCharacterProgress({ fs, session, params, a, rulesAudience, runTool, allowSingle = false }) {
   switch (params.name) {
     case "edit_actor": {
       const actor = await findActor(fs, a.actor);
@@ -52,6 +52,18 @@ export async function runCharacterProgress({ fs, session, params, a, rulesAudien
     case "progress_actor": {
       const actor = await findActor(fs, a.actor);
       const classes = (actor.items || []).filter(i => i.type === "class");
+      // The public progress_actor is the canonical entry point. Explicit
+      // class selection or strict spell choices use the one-level planner.
+      // Keep the historical single-class bulk/no-spells contract intact.
+      if (a.spells !== undefined && !["none", "selected"].includes(a.spells))
+        throw new Error("spells must be none or selected.");
+      if (a.item !== undefined || a.class_source !== undefined || a.spells === "selected") {
+        const routed = { ...a, actor: actor._id };
+        if (routed.item === undefined && routed.class_source === undefined && classes.length === 1)
+          routed.item = classes[0]._id;
+        return runCharacterProgress({ fs, session, params: { name: "multiclass_actor" },
+          a: routed, rulesAudience, runTool, allowSingle: true });
+      }
       if (actor.type !== "character" || classes.length !== 1)
         throw new Error("progress_actor requires an existing single-class character.");
       const cls = classes[0];
@@ -126,7 +138,7 @@ export async function runCharacterProgress({ fs, session, params, a, rulesAudien
         incoming = classes.find(c => c._id === a.item);
         if (!incoming) throw new Error("item must be the exact embedded ID of an existing class.");
       }
-      const plan = planMulticlass(actor, { incoming, existingItem: a.item, level: a.level });
+      const plan = planMulticlass(actor, { incoming, existingItem: a.item, level: a.level, allowSingle });
       // `advance` historically treats ANY spells:* choice as spells=all,
       // even if spells=none. Keep spell selections exclusively in this
       // class-scoped multiclass planner to avoid implicit bulk imports.

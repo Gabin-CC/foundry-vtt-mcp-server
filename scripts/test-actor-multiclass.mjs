@@ -589,3 +589,59 @@ test("official 2024 third-caster can add and explicitly replace its own spells w
 });
 
 after(async () => { await rm(process.env.SNAPSHOT_DIR, { recursive: true, force: true }); });
+
+test("canonical progression handles an explicit single class and preserves recovery", async () => {
+  const f = fixture();
+  const before = captureActorState(f.actor);
+  const args = {actor:ACTOR,item:PALADIN,level:9};
+  const preview = await call(f.fs,"progress_actor",args);
+  assert.equal(preview.pret,true);
+  assert.equal(preview.niveau_classe_apres,9);
+  assert.deepEqual(f.writes,[]);
+  const applied = await call(f.fs,"progress_actor",{...args,apply:true});
+  assert.equal(applied.simulation,false,JSON.stringify(applied));
+  assert.equal(f.actor.items.find(i=>i._id===PALADIN).system.levels,9);
+  await call(f.fs,"snapshots",{action:"restore",id:applied.instantane});
+  assert.deepEqual(captureActorState(f.actor),before);
+});
+
+test("canonical progression adds a second class and advances an owned class", async () => {
+  const f=fixture();
+  const args={actor:ACTOR,class_source:FIGHTER_SOURCE,level:1};
+  const old=await call(f.fs,"multiclass_actor",args);
+  const preview=await call(f.fs,"progress_actor",args);
+  assert.deepEqual(preview,old);
+  assert.deepEqual(f.writes,[]);
+  const applied=await call(f.fs,"progress_actor",{...args,apply:true});
+  assert.equal(applied.niveau_total_apres,9);
+  const fighter=f.actor.items.find(i=>i.system.identifier==="fighter");
+  const next=await call(f.fs,"progress_actor",{actor:ACTOR,item:fighter._id,level:2,apply:true});
+  assert.equal(next.niveau_total_apres,10);
+});
+
+test("canonical single-class selected spells use the class-specific planner without writes", async () => {
+  const f=casterFixture();
+  f.actor.items=[structuredClone(casters.wizard)];
+  const cls=f.actor.items[0];
+  cls.system.levels=1;
+  f.actor.system.details.originalClass=cls._id;
+  const preview=await call(f.fs,"progress_actor",{actor:ACTOR,level:2,spells:"selected"});
+  assert.equal(preview.pret,false);
+  assert.equal(preview.sorts.niveau_max_classe,1);
+  assert.ok(preview.choix_requis.some(x=>x.id==="spells:spellbook"&&x.nombre===2));
+  assert.deepEqual(f.writes,[]);
+});
+
+test("canonical progression rejects ambiguous class selection and level jumps without writes", async () => {
+  const f=fixture();
+  for(const args of [
+    {actor:ACTOR,item:PALADIN,class_source:FIGHTER_SOURCE,level:1},
+    {actor:ACTOR,item:PALADIN,level:10},
+    {actor:ACTOR,class_source:WIZARD_SOURCE,level:1},
+    {actor:ACTOR,level:9,spells:"all"}
+  ]){
+    const r=await handleTool(f.fs,{name:"progress_actor",arguments:args});
+    assert.equal(r.isError,true,r.content[0].text);
+  }
+  assert.deepEqual(f.writes,[]);
+});

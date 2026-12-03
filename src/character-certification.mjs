@@ -206,7 +206,7 @@ export async function replayCertificationRecipe(session,recipe,{env=process.env,
     for(const step of recipe.levels){
       stage="multiclass level "+step.level;
       const owned=current.items.find(i=>i.type==="class"&&src(i)===step.class_source);
-      await apply("multiclass_actor",{actor:guard.target,...(owned?{item:owned._id}:{class_source:step.class_source}),
+      await apply("progress_actor",{actor:guard.target,...(owned?{item:owned._id}:{class_source:step.class_source}),
         level:step.level,choices:step.choices,hp:step.hp,spells:step.spells});
       expectedLevels[step.class_source]=step.level;
       current=await readActor(session,guard.target);
