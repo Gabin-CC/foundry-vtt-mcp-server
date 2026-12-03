@@ -10,7 +10,6 @@ import { makeServer } from "./tool-dispatch.mjs";
 const PORT = Number(process.env.PORT || 8808);
 const HOST = process.env.HOST || "127.0.0.1";
 const TRUSTED_PROXY = process.env.TRUSTED_PROXY || ""; // IP du reverse proxy dont on accepte X-Forwarded-For
-const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/+$/, ""); // ex. https://foundry.example.com
 // L'écran de connexion de Foundry grise les comptes déjà actifs : tant que le MCP garde sa session, le joueur ne
 // peut pas (re)venir dans son navigateur. La connexion du MCP est donc relâchée quelques secondes après le dernier
 // appel (IDLE_SECONDS, défaut 10 s). Le MCP, lui, fonctionne même si le joueur est connecté.

@@ -2,6 +2,8 @@ import { message } from "../i18n.mjs";
 import { decodeUploadBase64, downloadPublicFile, validateUploadContent, validateUploadDestination } from "../upload.mjs";
 import { num0, out, findActor, postChat, esc, lootWeight } from "../tool-context.mjs";
 
+const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/+$/, ""); // ex. https://foundry.example.com
+
 export async function runWorldMisc({ fs, session, params, a, rulesAudience, runTool }) {
   switch (params.name) {
     case "give_loot": {
