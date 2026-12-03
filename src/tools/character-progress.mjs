@@ -61,7 +61,7 @@ export async function runCharacterProgress({ fs, session, params, a, rulesAudien
         const routed = { ...a, actor: actor._id };
         if (routed.item === undefined && routed.class_source === undefined && classes.length === 1)
           routed.item = classes[0]._id;
-        return runCharacterProgress({ fs, session, params: { ...params, name: "multiclass_actor" },
+        return runCharacterProgress({ fs, session, params: { name: "multiclass_actor" },
           a: routed, rulesAudience, runTool, allowSingle: true });
       }
       if (actor.type !== "character" || classes.length !== 1)
