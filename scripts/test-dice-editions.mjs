@@ -141,3 +141,34 @@ test("new 2024 subclass selection retains the corrected source UUID and rejects 
   fixed.system.classIdentifier = "fighter";
   await assert.rejects(resolveSubclassChoice2024(fs, uuid, { load }), /Invalid maintained/);
 });
+
+test("compendium search exposes exact UUIDs and distinguishes unknown from 2014 editions", async () => {
+  const {searchCompendium}=await import("../src/compendium-search.mjs");
+  const pack={id:"world.mixed24",type:"Item"};
+  const row=(id,rules)=>({_id:id,name:"Shield",name_fr:"Bouclier",type:"spell",system:{level:1,source:rules?{rules}:{}}});
+  const docs=[row("old","2014"),row("new","2024"),row("unknown")];
+  const options={catalog:async()=>[pack],indexOf:async()=>docs};
+  const r=await searchCompendium({}, {query:"Bouclier",item_type:"spell",level:1},options);
+  assert.equal(r.total,3);
+  assert.deepEqual(r.resultats.map(x=>x.rules),["2024","2014","unknown"]);
+  assert.equal(r.resultats[0].uuid,"Compendium.world.mixed24.Item.new");
+  const noOld=await searchCompendium({}, {query:"Shield"},{...options,indexOf:async()=>[docs[1],docs[2]]});
+  assert.equal(noOld.note,undefined);
+});
+
+test("strict compendium edition search rechecks exact documents, not pack suffix or cached index", async () => {
+  const {searchCompendium}=await import("../src/compendium-search.mjs");
+  const pack={id:"world.mixed24",type:"Item"};
+  const row=(id,rules)=>({_id:id,name:"Shield",type:"spell",system:{level:1,source:rules?{rules}:{}}});
+  const index=[row("stale","2024"),row("verified"),row("hidden","2024"),row("unknown")];
+  const live=[row("stale","2014"),row("verified","2024"),row("unknown")];
+  const calls=[];
+  const fs={async doc(action,type,opts){calls.push([action,type,opts]);return live;}};
+  const options={catalog:async()=>[pack],indexOf:async()=>index};
+  const r=await searchCompendium(fs,{query:"Shield",rules:"2024"},options);
+  assert.deepEqual(r.resultats.map(x=>[x._id,x.rules]),[["verified","2024"]]);
+  assert.equal(calls.length,4);
+  assert.ok(calls.every(([action,type,opts])=>action==="get"&&type==="Item"&&opts.pack===pack.id&&opts.query._id));
+  await assert.rejects(searchCompendium(fs,{query:"Shield",rules:"2025"},options),/2014 or 2024/);
+  await assert.rejects(searchCompendium(fs,{query:" ",rules:"2024"},options),/nonempty/);
+});
