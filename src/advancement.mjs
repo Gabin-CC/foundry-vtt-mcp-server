@@ -719,6 +719,14 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
     pending.push(...se.pending); warnings.push(...se.warnings);
     if (se.step && !se.pending.length) steps.push(se.step);
   }
+  for (const p of pending) {
+    if (p.choice_context) continue;
+    const adv=advList(item).find(a=>a._id===p.id?.split("@")[0]);
+    p.choice_context={owner_type:item.type,owner_identifier:item.system?.identifier||null,
+      owner_source:item.__pack&&item._id?"Compendium."+item.__pack+".Item."+item._id:null,
+      ...(adv?{advancement_id:adv._id,title:adv.title||"",restriction:adv.configuration?.restriction||null,
+        mode:adv.configuration?.mode||null,trait_choices:adv.configuration?.choices||[]}: {})};
+  }
   return { steps, pending, warnings };
 }
 /** A spell grant offering several casting abilities is a player choice: say when the first one is used by default. */

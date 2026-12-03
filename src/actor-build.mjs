@@ -91,7 +91,8 @@ export async function planActorBuild(fs, input = {}) {
     const spellActor = { ...virtualActor, items: [...virtualActor.items, ...plannedFeatures, ...plannedClassSpells] };
     const spellPlan = await planSelectedClassSpells(fs, spellActor, docs[0], level, choices,
       { grantedUuids: [...grantedSpells], grantedIdentifiers: [...grantedSpellIdentifiers] });
-    pending.push(...spellPlan.pending.map(x => ({ ...x, origine: docs[0].name })));
+    pending.push(...spellPlan.pending.map(x => ({ ...x, origine: docs[0].name,
+      choice_context: {owner_type:"class",owner_identifier:docs[0].system?.identifier} })));
     warnings.push(...(spellPlan.warnings || []));
     if (docs[0].system?.identifier === "wizard")
       warnings.push("Wizard spellbook: spells:spellbook holds the learned unprepared entries (6 + 2 per Wizard level, prepared spells included in that total); spells copied from scrolls or books are not added.");

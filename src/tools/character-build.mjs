@@ -1,6 +1,7 @@
 import { advancementBlueprint, compareAdvancementSheets } from "../advancement-replay.mjs";
 import { planActorRebuild, copyResidualItems, copyResidualActorEffects, syncRebuiltItemState, compareRebuiltItemDetails } from "../actor-rebuild.mjs";
 import { planActorBuild, equipStartingItems } from "../actor-build.mjs";
+import { recoverBuildChoices } from "../choice-recovery-2024.mjs";
 import { planSelectedClassSpells, applyClassSpells } from "../spells.mjs";
 import { message } from "../i18n.mjs";
 import { saveSnapshot, finalizeActorSnapshot } from "../snapshots.mjs";
@@ -60,11 +61,12 @@ export async function runCharacterBuild({ fs, session, params, a, rulesAudience,
       if (existing.length) throw new Error(message(
         `An actor named "${newName}" already exists; choose a distinct name.`,
         `Une fiche « ${newName} » existe déjà ; choisis un autre nom.`));
-      const plan = await planActorBuild(fs, a);
+      const plan = a.choices_from ? await recoverBuildChoices(fs,await findActor(fs,a.choices_from),a,planActorBuild) : await planActorBuild(fs,a);
       const preview = { simulation: !a.apply || !plan.pret, cible: plan.nom, niveau: plan.niveau,
         caracteristiques_initiales: plan.caracteristiques_initiales, etapes: plan.etapes,
         parametres_requis: plan.parametres_requis, choix_requis: plan.choix_requis,
         avertissements: plan.avertissements, pret: plan.pret,
+        ...(plan.recuperation_choix?{recuperation_choix:plan.recuperation_choix,choices:plan.choices}:{}),
         rappel: "Supply exact 2024 compendium UUIDs and pre-background ability scores; pass the requested choices and apply=true only when ready." };
       if (!a.apply || !plan.pret) return out(preview);
       const actorData = { name: newName, type: "character",
@@ -76,7 +78,7 @@ export async function runCharacterBuild({ fs, session, params, a, rulesAudience,
       const log = [];
       // advance interprets any spells:* choice as an implicit spells=all.
       // Defer spell choices until after class and origin features exist.
-      const coreChoices = Object.fromEntries(Object.entries(a.choices || {})
+      const coreChoices = Object.fromEntries(Object.entries(plan.choices || a.choices || {})
         .filter(([key]) => !key.startsWith("spells:")));
       try {
         let exactSpellUuids = [];
@@ -97,7 +99,7 @@ export async function runCharacterBuild({ fs, session, params, a, rulesAudience,
           if (!cls) throw new Error("Imported class is missing before spell selection.");
           const spellsResult = await runTool(session, { name: "advance", arguments: {
             actor: created._id, item: cls._id, level: plan.niveau,
-            choices: a.choices || {}, hp: a.hp || "avg", spells: "all"
+            choices: plan.choices || a.choices || {}, hp: a.hp || "avg", spells: "all"
           } });
           if (!spellsResult[OUT]) throw new Error(spellsResult.content?.[0]?.text || "Spell import failed.");
           if (spellsResult.value?.choix_requis?.length)
@@ -108,7 +110,7 @@ export async function runCharacterBuild({ fs, session, params, a, rulesAudience,
           const progressed = await findActor(fs, created._id);
           const cls = (progressed.items || []).find(x => x.type === "class");
           if (!cls) throw new Error("Imported class is missing before spell selection.");
-          const selected = await planSelectedClassSpells(fs, progressed, cls, plan.niveau, a.choices || {});
+          const selected = await planSelectedClassSpells(fs, progressed, cls, plan.niveau, plan.choices || a.choices || {});
           if (selected.pending.length)
             throw new Error(`Unresolved spell choices after preflight: ${selected.pending.map(x => x.id).join(", ")}`);
           const detail = await applyClassSpells(fs, progressed, selected.step, cls._id);

@@ -4,6 +4,7 @@
  * the old embedded item. No advancement is replayed and no actor is created.
  */
 import { discoverRootSources2024, publisherRootPack } from "./root-sources-2024.mjs";
+import { recordedMigrationInventory } from "./choice-recovery-2024.mjs";
 const ROOTS = ["class", "subclass", "race", "background"];
 
 const idOf = item => String(item?.system?.identifier || "").trim().toLowerCase();
@@ -128,7 +129,7 @@ export async function planActorMigration2024(fs, actor) {
   const species = handleOrigin("race");
   const backgrounds = handleOrigin("background");
   decisions.push({ code: "avancements_2024", cle: "avancements",
-    detail: "Rejouer les nouveaux avancements 2024 depuis les sources retenues : dons, caractéristiques, maîtrises, PV, aptitudes et choix historiques ne sont pas automatiquement transposables." });
+    detail: "Rejouer les nouveaux avancements 2024 depuis les sources retenues : dons, caractéristiques, maîtrises, PV, aptitudes et choix historiques peuvent être récupérés via build_actor choices_from s’ils sont enregistrés et compatibles ; les autres restent à résoudre." });
   if (items.some(i => i.type === "spell")) decisions.push({ code: "sorts_2024", cle: "sorts",
     detail: "Vérifier et resélectionner les sorts officiels 2024 par classe, niveau, historique et sous-classe ; les listes 2014 ne se copient pas telles quelles." });
   if (items.some(i => ["equipment", "weapon", "consumable", "loot", "container"].includes(i.type)))
@@ -148,6 +149,7 @@ export async function planActorMigration2024(fs, actor) {
       especes: possibilities("race"), historiques: possibilities("background")
     },
     toutes_origines_identifiees: originalSources.every(x => x.statut !== "choix_source_requis"),
+    choix_enregistres: recordedMigrationInventory(actor),
     decisions_requises: decisions, diagnostics: [...failures, ...diagnostics],
     volumes_source: {
       sorts: items.filter(i => i.type === "spell").length,
