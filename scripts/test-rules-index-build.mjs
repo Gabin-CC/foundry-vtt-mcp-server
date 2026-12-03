@@ -189,3 +189,15 @@ test("committed selection and editions are consistent", async () => {
   assert.deepEqual(Object.keys(classes).sort(), [...common, ...gm].sort(), "every selected source has an edition");
   assert.ok(Object.values(classes).every(edition => EDITIONS.includes(edition) && edition !== "unknown"));
 });
+
+test("systemd template uses persistent rules storage without overriding individual paths", async () => {
+  const unit = await readFile(path.join(root, "deploy", "foundry-mcp.service"), "utf8");
+  assert.match(unit, /^Environment=RULES_DIR=\/var\/lib\/foundry-mcp\/rules$/m);
+  assert.doesNotMatch(unit, /^Environment=RULES_(?:INDEX_PATH|ACCESS_FILE|EDITIONS_FILE)=/m);
+});
+
+test("invalid index diagnostic points to the current build instructions", async () => {
+  const invalid = path.join(dir, "invalid-index.json");
+  await writeFile(invalid, "{}");
+  await assert.rejects(loadRules(invalid), /rules-index\/README\.md/);
+});
