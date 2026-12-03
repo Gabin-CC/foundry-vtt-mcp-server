@@ -13,7 +13,9 @@ import { message } from "./i18n.mjs";
 import { captureActorState, restoreActorState } from "./actor-progress.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DIR = process.env.SNAPSHOT_DIR || path.join(ROOT, "data", "snapshots");
+// Read at call time: a test that sets SNAPSHOT_DIR after a static import must
+// never fall back to the production folder (prune() would empty it).
+const snapshotDir = () => process.env.SNAPSHOT_DIR || path.join(ROOT, "data", "snapshots");
 const KEEP = Number(process.env.SNAPSHOT_KEEP) || 500;
 const KEEP_DAYS = Number(process.env.SNAPSHOT_DAYS) || 90;
 
@@ -68,16 +70,17 @@ export function diffUpdates(docs, updates) {
   return { entries, preview };
 }
 
-async function ensureDir() { await fsp.mkdir(DIR, { recursive: true }); }
-const file = id => path.join(DIR, `${id}.json`);
+async function ensureDir() { await fsp.mkdir(snapshotDir(), { recursive: true }); }
+const file = id => path.join(snapshotDir(), `${id}.json`);
 
 async function prune() {
   try {
-    const names = (await fsp.readdir(DIR)).filter(n => n.endsWith(".json")).sort();   // id = horodatage en tête
+    const dir = snapshotDir();
+    const names = (await fsp.readdir(dir)).filter(n => n.endsWith(".json")).sort();   // id = horodatage en tête
     const old = Date.now() - KEEP_DAYS * 86400000;
     const drop = names.slice(0, Math.max(0, names.length - KEEP));
     for (const n of names) if (Number(n.slice(0, 13)) < old && !drop.includes(n)) drop.push(n);
-    for (const n of drop) await fsp.unlink(path.join(DIR, n)).catch(() => {});
+    for (const n of drop) await fsp.unlink(path.join(dir, n)).catch(() => {});
   } catch { /* dossier absent */ }
 }
 
@@ -120,12 +123,13 @@ const summary = s => ({ id: s.id, date: s.date, utilisateur: s.user_name, outil:
 
 export async function listSnapshots(fs, isGM, { limit = 30, tool } = {}) {
   let names = [];
-  try { names = (await fsp.readdir(DIR)).filter(n => n.endsWith(".json")).sort().reverse(); } catch { return []; }
+  const dir = snapshotDir();
+  try { names = (await fsp.readdir(dir)).filter(n => n.endsWith(".json")).sort().reverse(); } catch { return []; }
   const res = [];
   for (const n of names) {
     if (res.length >= limit) break;
     try {
-      const s = JSON.parse(await fsp.readFile(path.join(DIR, n), "utf8"));
+      const s = JSON.parse(await fsp.readFile(path.join(dir, n), "utf8"));
       if (!canSee(fs, s, isGM) || (tool && s.tool !== tool)) continue;
       res.push(summary(s));
     } catch { /* fichier illisible */ }
