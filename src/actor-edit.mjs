@@ -1,5 +1,6 @@
 /** Plan bounded D&D 2024 equipment and prepared-spell edits on an existing actor. */
-import { slotMax } from "./dnd5e.mjs";
+import { classMaxSpellLevel, LONG_REST_FULL_LIST } from "./class-spell-access.mjs";
+import { scaleBonus } from "./spells.mjs";
 
 const plain = x => x !== null && typeof x === "object" && !Array.isArray(x);
 const advList = cls => Array.isArray(cls.system?.advancement)
@@ -57,9 +58,6 @@ export function planActorEdits(actor, { equipment = {}, prepared_spells = {}, qu
     throw new Error("edit_actor requires an existing D&D 2024 character.");
   if (!plain(equipment) || !plain(prepared_spells) || !plain(quantities))
     throw new Error("equipment, prepared_spells and quantities must be objects mapping owned item IDs to values.");
-  if (classes.length !== 1 && Object.keys(prepared_spells).length)
-    throw new Error("Multiclass spell preparation is not yet supported; equipment and inventory edits are available.");
-  const cls = classes[0];
   const byId = new Map((actor.items || []).map(i => [i._id, i]));
   const updates = new Map(), gear = [], spells = [], inventory = [], warnings = [];
   const afterEquipment = new Map();
@@ -93,36 +91,50 @@ export function planActorEdits(actor, { equipment = {}, prepared_spells = {}, qu
     }
   }
 
-  const max = Object.keys(prepared_spells).length ? preparedMax(cls) : null;
-  if (Object.keys(prepared_spells).length && max == null)
-    throw new Error(`Cannot verify maximum prepared spells for ${cls.name}; edit refused.`);
-  const slots = slotMax(actor);
-  const unlocked = Math.max(0, Number(slots.pactLevel) || 0,
-    ...Object.keys(slots).filter(k => /^spell\d$/.test(k)).map(k => Number(k.slice(5))));
-  const afterSpells = new Map();
+  const afterSpells = new Map(), touched = new Map();
   for (const [id, flag] of Object.entries(prepared_spells)) {
     if (typeof flag !== "boolean") throw new Error(`prepared_spells.${id} must be a boolean.`);
     const item = byId.get(id);
+    const classId = item?.system?.sourceClass;
+    const matches = classes.filter(c=>c.system?.identifier === classId);
     if (!item || item.type !== "spell" || Number(item.system?.level) < 1 ||
-      item.system?.sourceClass !== cls.system?.identifier || item.system?.source?.rules !== "2024" ||
-      Number(item.system?.prepared) === 2)
+        typeof classId !== "string" || !classId || matches.length !== 1 ||
+        item.system?.source?.rules !== "2024" || ![0,1].includes(Number(item.system?.prepared)))
       throw new Error(`prepared_spells.${id}: not an editable owned 2024 class spell.`);
+    const cls=matches[0];
+    const rule=classId==="wizard"?"any":LONG_REST_FULL_LIST[classId];
+    if(!rule)throw new Error(`${cls.name}: prepared spells may only be changed through the appropriate class progression or another verified rules workflow.`);
+    const base=preparedMax(cls);
+    const max=base==null?null:base+scaleBonus(actor,classId,"max-prepared");
+    if(!Number.isSafeInteger(max)||max<0)
+      throw new Error(`Cannot verify maximum prepared spells for ${cls.name}; edit refused.`);
+    const unlocked=classMaxSpellLevel(cls);
     if (flag && Number(item.system?.level) > unlocked)
       throw new Error(`${item.name}: spell level exceeds unlocked class spell slots (${unlocked}).`);
-    const desired = flag ? 1 : 0;
-    afterSpells.set(id, desired);
-    if (Number(item.system?.prepared) !== desired) {
-      updates.set(id, { _id: id, "system.prepared": desired });
-      spells.push({ id, name: item.name, avant: Number(item.system?.prepared) || 0, apres: desired });
+    const desired=flag?1:0, old=Number(item.system.prepared);
+    afterSpells.set(id,desired);
+    if(!touched.has(classId))touched.set(classId,{cls,max,rule,added:0,removed:0});
+    if(old!==desired){
+      const change=touched.get(classId);
+      if(desired)change.added++;else change.removed++;
+      updates.set(id,{_id:id,"system.prepared":desired});
+      spells.push({id,name:item.name,avant:old,apres:desired});
     }
   }
-  const count = (actor.items || []).filter(i => i.type === "spell" && i.system?.sourceClass === cls.system?.identifier &&
-    (afterSpells.get(i._id) ?? Number(i.system?.prepared)) === 1).length;
-  if (max != null && count > max)
-    throw new Error(`Too many prepared class spells: ${count} > ${max}. Unprepare others in the same request.`);
+  const preparation=[];
+  for(const [classId,{cls,max,rule,added,removed}] of touched){
+    const count=(actor.items||[]).filter(i=>i.type==="spell"&&i.system?.sourceClass===classId&&
+      (afterSpells.get(i._id)??Number(i.system?.prepared))===1).length;
+    if(count>max)throw new Error(`Too many prepared class spells for ${cls.name}: ${count} > ${max}. Unprepare others in the same request.`);
+    if(rule==="one"&&(added!==removed||added>1))
+      throw new Error(`${cls.name}: replace at most one prepared spell after a Long Rest; provide both sides of the swap.`);
+    preparation.push({classe:cls.name,identifiant:classId,utilises:count,maximum:max});
+  }
+  if(spells.length)warnings.push("Preparation changes assume the appropriate Long Rest has occurred. Elapsed time and repeated calls within a rest are not tracked.");
   return { simulation: true, pret: true, acteur: { id: actor._id, name: actor.name },
     changements: { equipement: gear, sorts_prepares: spells, ...(inventory.length ? { inventaire: inventory } : {}) },
-    ...(max != null ? { preparation: { utilises: count, maximum: max } } : {}),
+    ...(preparation.length===1 ? { preparation: { utilises:preparation[0].utilises, maximum:preparation[0].maximum } } : {}),
+    ...(preparation.length&&classes.length>1 ? { preparation_classes:preparation } : {}),
     modifications: [...updates.values()],
     avertissements: warnings,
     rappel: "Preview is read-only. Set apply=true to commit these item states with a recovery snapshot." };
