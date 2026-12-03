@@ -220,7 +220,7 @@ export async function replayCertificationRecipe(session,recipe,{env=process.env,
       if(matches.length){
         require(matches.length===1&&Number(matches[0].system?.quantity??1)===item.quantity,"Starting equipment reconciliation required");
       }else{
-        await invoke("add_from_compendium",{actor:guard.target,entries:[{uuid:item.uuid,quantity:item.quantity}]});
+        await apply("give_loot",{actor:guard.target,compendium_items:[{uuid:item.uuid,quantity:item.quantity}]});
       }
       current=await readActor(session,guard.target);
       const imported=current.items.filter(i=>src(i)===item.uuid&&GEAR.has(i.type));

@@ -59,8 +59,10 @@ export function parseFoundryAuth(value) {
  * mutate its own actor and embedded items, or create/delete chat messages that
  * it directly recorded. This guard is active even if a tool is called by mistake.
  */
-export function protectSessionDocuments(session, { writes = false, fixtureName = "" } = {}) {
+export function protectSessionDocuments(session, { writes = false, fixtureName = "", exactItemSources = [] } = {}) {
   const original = session.doc.bind(session);
+  const sources=new Set(exactItemSources);
+  if([...sources].some(uuid=>!/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/.test(uuid)))throw new Error("Invalid exact test inventory source.");
   const state = { actorId: null, itemIds: new Set(), chatIds: new Set() };
   const deny = () => { throw new Error("Integration write blocked: outside the test fixture"); };
   const matchingIds = (ids, allowed) => Array.isArray(ids) && ids.length > 0 && ids.every(id => allowed.has(id));
@@ -80,9 +82,14 @@ export function protectSessionDocuments(session, { writes = false, fixtureName =
       } else if (type === "Actor" && action === "delete") {
         allowed = noOtherLocation && matchingIds(operation.ids, actorIds);
       } else if (type === "Item" && operation.parentUuid === actorParent && state.actorId && !operation.pack) {
-        if (action === "create")
-          allowed = operation.data?.length === 1 && operation.data[0].name?.startsWith(`${fixtureName} `)
-            && !operation.data[0]._id;
+        if (action === "create") {
+          const item=operation.data?.[0];
+          const namedFixture=item?.name?.startsWith(`${fixtureName} `)&&!item._id;
+          const exactInventory=sources.has(item?._stats?.compendiumSource)&&
+            ["weapon","equipment","consumable","loot","tool"].includes(item?.type)&&
+            operation.keepId===true&&/^[A-Za-z0-9]{16}$/.test(item?._id||"")&&!state.itemIds.has(item._id);
+          allowed=operation.data?.length===1&&(namedFixture||exactInventory);
+        }
         if (action === "update") allowed = matchingIds(operation.updates?.map(u => u._id), state.itemIds);
         if (action === "delete") allowed = matchingIds(operation.ids, state.itemIds);
       } else if (type === "ChatMessage" && noOtherLocation) {

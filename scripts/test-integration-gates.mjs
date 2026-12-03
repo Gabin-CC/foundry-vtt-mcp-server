@@ -153,3 +153,18 @@ test("offline v14 fixture exercises a real MCP read while blocking every mutatio
   await assert.rejects(f.session.doc("create", "Actor", { data: [actor] }), /blocks create Actor/);
   assert.equal(f.writes.length, 1, "Blocked write attempts remain observable to the test");
 });
+
+test("disposable fixture permits only an explicitly allowed exact-source inventory item",async()=>{
+  const uuid="Compendium.dnd5e.equipment24.Item.aaaaaaaaaaaaaaaa";
+  const history=[];
+  const session={async doc(action,type,op){history.push({action,type,op});return action==="create"&&type==="Actor"?[{_id:actorId,name:fixtureName}]:[{_id:itemId}];}};
+  protectSessionDocuments(session,{writes:true,fixtureName,exactItemSources:[uuid]});
+  await session.doc("create","Actor",{data:[{name:fixtureName,type:"character"}]});
+  const item={_id:itemId,name:"Sword",type:"weapon",_stats:{compendiumSource:uuid}};
+  const op={parentUuid:"Actor."+actorId,data:[item],keepId:true};
+  await assert.rejects(session.doc("create","Item",{...op,data:[{...item,type:"feat"}]}),/blocked/);
+  await assert.rejects(session.doc("create","Item",{...op,data:[{...item,_stats:{compendiumSource:"Compendium.world.other.Item.aaaaaaaaaaaaaaaa"}}]}),/blocked/);
+  await session.doc("create","Item",op);
+  await assert.rejects(session.doc("create","Item",op),/blocked/);
+  assert.equal(history.length,2);
+});
