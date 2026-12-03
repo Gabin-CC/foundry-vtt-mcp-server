@@ -89,8 +89,8 @@ To update the tool after a change of `deploy/backup/`, repeat step 2.
 The backup holds JSON; `restore.mjs` packs it back into LevelDB with the same
 CLI. **Foundry must be stopped** (LevelDB is locked by the running server).
 The backup has no password hashes: `--passwords-from` takes them from the world
-being replaced (matched by user id); users not found there get no password
-and are listed: set one in Foundry before opening the world to players.
+being replaced (matched by user id). Missing passwords or salts block promotion
+by default, as does a missing users database or absent GM account.
 
 ```bash
 WORLD=vecna
@@ -127,3 +127,14 @@ repository, key path, `MAX_FILE_MB`, `KEEP_PASSWORD_HASHES` (default `0`).
 ### Safe restoration gate
 
 Restoration compiles into a sibling temporary directory and promotes it only after successful compilation and password checks. Missing credentials fail closed. For an isolated, network-disconnected recovery only, `--offline-allow-passwordless` explicitly permits promotion; configure passwords before serving the world. The old world must remain stopped and retained until a smoke test succeeds.
+
+### Non-production recovery test
+
+CI exercises the real LevelDB unpack/restore round trip using only synthetic
+users and an actor, including credential removal, recovery, failed promotion
+and the explicit offline exception. Run locally with `cd deploy/backup && npm ci && node --test test-roundtrip.mjs`.
+This does not certify the current production backup. For a real recovery drill,
+use a separate offline environment, an exported backup revision, a copied
+password database if available, and a fresh destination outside live Data/.
+Verify document counts, embedded data, module versions and boot/login before
+considering an actual recovery. Never replace the live world for a drill.

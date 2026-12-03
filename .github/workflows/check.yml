@@ -23,3 +23,17 @@ jobs:
 
       - name: Test deployment CI gate
         run: bash deploy/test-ci-gate.sh
+
+  backup-roundtrip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: deploy/backup/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: deploy/backup
+      - run: node --test test-roundtrip.mjs
+        working-directory: deploy/backup

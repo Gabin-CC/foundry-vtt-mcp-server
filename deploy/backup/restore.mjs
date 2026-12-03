@@ -36,7 +36,8 @@ if (passwordsFrom) {
   const db = new ClassicLevel(path.join(passwordsFrom, "data", "users"),
     { keyEncoding: "utf8", valueEncoding: "json", createIfMissing: false });
   for await (const [, u] of db.iterator()) {
-    if (u.password) hashes.set(u._id, { password: u.password, passwordSalt: u.passwordSalt });
+    if (typeof u.password === "string" && u.password && typeof u.passwordSalt === "string" && u.passwordSalt)
+      hashes.set(u._id, { password: u.password, passwordSalt: u.passwordSalt });
   }
   await db.close();
 }
@@ -62,8 +63,27 @@ try {
       console.log(`${group}/${name}: packed`);
     }
   }
+  // Inspect the actual compiled users database. The CLI transform callback
+  // alone cannot establish that the users collection was packed correctly.
+  const usersPath = path.join(staging, "data", "users");
+  if (!fs.existsSync(path.join(usersPath, "CURRENT")))
+    throw new Error("Restore refused: compiled users database missing.");
+  const usersDb = new ClassicLevel(usersPath, { keyEncoding: "utf8", valueEncoding: "json", createIfMissing: false });
+  let count = 0, gm = false, missing = 0;
+  try {
+    for await (const [key, user] of usersDb.iterator()) {
+      if (!key.startsWith("!users!")) continue;
+      count++;
+      if (Number(user.role) === 4) gm = true;
+      if (typeof user.password !== "string" || !user.password ||
+          typeof user.passwordSalt !== "string" || !user.passwordSalt) missing++;
+    }
+  } finally { await usersDb.close(); }
+  if (!count || !gm) throw new Error("Restore refused: no Game Master in compiled users database.");
+  if (missing && !allowPasswordless)
+    throw new Error(`Restore refused: ${missing} compiled user(s) lack password or salt.`);
   guard.assertSafe({ allowPasswordless });
-  if (guard.missing.length) console.warn("OFFLINE ONLY: set passwords for every reported account before opening Foundry.");
+  if (missing || guard.missing.length) console.warn("OFFLINE ONLY: set passwords for every reported account before opening Foundry.");
   if (fs.existsSync(final)) fs.rmdirSync(final); // refuses a nonempty destination
   fs.renameSync(staging, final);
 } finally {
