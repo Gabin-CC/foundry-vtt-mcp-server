@@ -1,4 +1,4 @@
-import { planHitDice, rollHitDice } from "../rest-hit-dice.mjs";
+import { planHitDice, rollHitDice, restHpMaximum } from "../rest-hit-dice.mjs";
 import { captureActorState, sameActorState } from "../actor-progress.mjs";
 import { saveSnapshot, finalizeActorSnapshot } from "../snapshots.mjs";
 import { message } from "../i18n.mjs";
@@ -70,8 +70,9 @@ export async function runCombat({ fs, session, params, a, rulesAudience, runTool
       if (a.hit_dice !== undefined && a.type !== "court") throw new Error("Hit Point Dice can be spent only during a Short Rest.");
       if (a.apply !== undefined && typeof a.apply !== "boolean") throw new Error("apply must be a boolean.");
       const dicePlan=a.hit_dice===undefined?null:planHitDice(actor,a.hit_dice);
-      const sh = sheet(actor);
+      const longRestMax=a.type==="long"?restHpMaximum(actor):null;
       if(a.apply===false)return out({simulation:true,repos:a.type,pret:true,
+        ...(longRestMax!==null?{pv_avant:hp,pv_max:longRestMax}:{}),
         ...(dicePlan?{des_de_vie:dicePlan.dice.map(d=>({class_id:d.id,die:d.die})),pv_avant:hp,pv_max:dicePlan.max}:{}),
         note:"No dice rolled and no rest effects applied."});
       const before=dicePlan?captureActorState(actor):null;
@@ -82,14 +83,14 @@ export async function runCombat({ fs, session, params, a, rulesAudience, runTool
         lines.push(message(`Hit Point Dice: ${diceResult.details.length}; HP restored to ${diceResult.hp}`, `Dés de vie : ${diceResult.details.length} ; PV restaurés à ${diceResult.hp}`));
       }
       if (a.type === "long") {
-        upd["system.attributes.hp.value"] = sh.pv.max; upd["system.attributes.hp.temp"] = 0;
+        upd["system.attributes.hp.value"] = longRestMax; upd["system.attributes.hp.temp"] = 0;
         for (const [k, m] of Object.entries(slotMax(actor))) if (k !== "pactLevel") upd[`system.spells.${k}.value`] = m;
         const exhaustion = s.attributes?.exhaustion;
         if (Number.isInteger(exhaustion) && exhaustion > 0) {
           upd["system.attributes.exhaustion"] = exhaustion - 1;
           lines.push(message("Exhaustion reduced by one level", "Épuisement réduit d’un niveau"));
         }
-        lines.push(message(`HP restored to ${sh.pv.max}`, `PV restaurés à ${sh.pv.max}`),
+        lines.push(message(`HP restored to ${longRestMax}`, `PV restaurés à ${longRestMax}`),
           message("Spell slots restored", "Emplacements de sort restaurés"));
       } else {
         const mx = slotMax(actor); if (mx.pact) { upd["system.spells.pact.value"] = mx.pact; lines.push(message("Pact slots restored", "Emplacements de pacte restaurés")); }

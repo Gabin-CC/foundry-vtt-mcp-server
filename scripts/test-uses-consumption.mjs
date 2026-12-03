@@ -272,3 +272,37 @@ test("rest dice preview is write-free and invalid allocations abort before write
   }
   assert.deepEqual(writes,[]);
 });
+
+test("recorded variable Hit Point rolls, not estimated averages, define the sheet and long rest",async()=>{
+  const {recordedHpMaximum}=await import("../src/character-hp.mjs");
+  const cls={...structuredClone(wizardClass),system:{...wizardClass.system,levels:4,
+    source:{rules:"2024"},hd:{spent:0,denomination:"d8"},advancement:[{type:"HitPoints",value:{1:"max",2:2,3:3,4:6}}]}};
+  const actor=hero([cls],{abilities:abilities({con:14}),attributes:{hp:{value:12,max:null,bonuses:{}}}});
+  assert.equal(recordedHpMaximum(actor),27);
+  assert.equal(dnd.sheet(actor).pv.max,27);
+  assert.equal(dnd.sheet(actor).pv_max_source,"recorded_advancement");
+  const {session,writes}=fakeWorld({docs:{Actor:[actor],ChatMessage:[]}});
+  const preview=await call(session,"rest",{actor:ACTOR,type:"long",apply:false});
+  assert.equal(preview.error,undefined,preview.text);
+  assert.equal(preview.body.pv_max,27);
+  assert.deepEqual(writes,[]);
+  const applied=await call(session,"rest",{actor:ACTOR,type:"long"});
+  assert.equal(applied.error,undefined,applied.text);
+  assert.equal(writes.find(w=>w.action==="update"&&w.type==="Actor").op.updates[0]["system.attributes.hp.value"],27);
+});
+
+test("incomplete HP history is labeled an estimate and cannot authorize a long-rest HP write",async()=>{
+  const cls={...structuredClone(wizardClass),system:{...wizardClass.system,levels:4,source:{rules:"2024"},
+    hd:{denomination:"d8",spent:1},advancement:[{type:"HitPoints",value:{1:"max",2:"avg"}}]}};
+  const actor=hero([cls],{abilities:abilities({con:14}),attributes:{hp:{value:12,max:null}}});
+  assert.equal(dnd.sheet(actor).pv_max_source,"estimated");
+  const {session,writes}=fakeWorld({docs:{Actor:[actor],ChatMessage:[]}});
+  for(const apply of [false,true]){
+    const r=await call(session,"rest",{actor:ACTOR,type:"long",apply});
+    assert.equal(r.error,true,r.text);
+  }
+  assert.deepEqual(writes,[]);
+  actor.system.attributes.hp.max=32;
+  assert.equal(dnd.sheet(actor).pv_max_source,"stored");
+  assert.equal(dnd.sheet(actor).pv.max,32);
+});
