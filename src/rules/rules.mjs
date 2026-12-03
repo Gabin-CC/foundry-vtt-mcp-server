@@ -69,7 +69,7 @@ export function tokens(text) {
 export function validateIndex(index) {
   if (index?.version !== "5.2.1" || index?.pdf_sha256 !== SOURCE_SHA256 ||
       !Array.isArray(index.pages) || !index.pages.length) {
-    throw new Error("Invalid SRD 5.2.1 rules index; run npm run rules:setup");
+    throw new Error("Invalid SRD 5.2.1 rules index; restore a valid index or follow rules-index/README.md");
   }
   const privateSources = index.private_sources || [];
   if (!Array.isArray(privateSources)) {

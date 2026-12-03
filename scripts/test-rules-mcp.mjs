@@ -117,3 +117,42 @@ test("the real MCP tool dispatcher respects a downgraded Assistant GM audience",
 });
 
 after(async () => { await rm(dir, { recursive: true, force: true }); });
+
+test("shared assistant GM with player audience cannot call generic or GM world tools", async () => {
+  const account = { userId: "sharedGM", user: { role: 3 },
+    async doc() { throw new Error("must not reach Foundry"); } };
+  for (const name of ["world_info", "list_documents", "update_documents", "delete_documents", "gm_permissions", "upload_file"]) {
+    const result = await handleTool(account, { name, arguments: {} }, { rulesAudience: "player" });
+    assert.equal(result.isError, true, name);
+    assert.match(result.content[0].text, /restricted to rules lookup/);
+  }
+});
+
+test("stored rules pagination is invalidated on access-policy or corpus change", async () => {
+  const { render } = await import("../src/paging.mjs");
+  const account = { userId: "scopedCursorUser", user: { role: 3 }, world: { id: "fixture" } };
+  const ctx = { rulesAudience: "player" };
+  const owner = JSON.stringify(["fixture", account.userId, 3, "player"]);
+  const makeCursor = async () => {
+    let scope;
+    await rulesQuery("rules_list_sources", {}, { foundryRole: 3, audience: "player",
+      indexPath, accessPath, onScope: value => { scope = value; } });
+    assert.equal(typeof scope, "string");
+    return JSON.parse(render(Array.from({ length: 250 }, () => "fixture".repeat(100)), owner, scope)).curseur_suivant;
+  };
+  const request = cursor => handleTool(account, { name: "next_page", arguments: { cursor } }, ctx);
+  try {
+    let cursor = await makeCursor();
+    assert.ok(cursor);
+    assert.equal((await request(cursor)).isError, undefined);
+    await writeFile(accessPath, JSON.stringify({ version: 1, rules_for_all: [] }));
+    assert.equal((await request(cursor)).isError, true);
+    await writeFile(accessPath, JSON.stringify({ version: 1, rules_for_all: [privateSources[0]] }));
+    cursor = await makeCursor();
+    await writeFile(indexPath, JSON.stringify(index) + " ");
+    assert.equal((await request(cursor)).isError, true);
+  } finally {
+    await writeFile(indexPath, JSON.stringify(index));
+    await writeFile(accessPath, JSON.stringify({ version: 1, rules_for_all: [privateSources[0]] }));
+  }
+});
