@@ -27,8 +27,23 @@ const DEFAULT_PACK_OWNERSHIP = { PLAYER: "OBSERVER", ASSISTANT: "OWNER" };
 
 /** Types du monde soumis au champ ownership. */
 const OWNED = new Set(["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Cards", "Macro", "Playlist"]);
-/** Types du monde lisibles par tous (pas de droit par document). */
-const PUBLIC = new Set(["User", "Setting"]);
+// Public identity is deliberately not the entire User document. Password
+// metadata, module flags, private preferences and arbitrary settings must
+// never cross the MCP player boundary.
+const PUBLIC_USER_FIELDS = ["_id", "name", "role", "character", "color", "avatar"];
+const PUBLIC_SETTINGS = new Set(["dnd5e.metricLengthUnits", "dnd5e.metricWeightUnits", "dnd5e.metricVolumeUnits"]);
+const documentId = value => typeof value === "string" ? value : value?._id ?? value?.id;
+function publicFields(doc, fields) {
+  return Object.fromEntries(fields.filter(key => Object.hasOwn(doc, key)).map(key => [key, doc[key]]));
+}
+function publicSetting(doc) {
+  if (!PUBLIC_SETTINGS.has(doc.key)) return null;
+  let value;
+  try { value = typeof doc.value === "string" ? JSON.parse(doc.value) : doc.value; }
+  catch { return null; }
+  if (typeof value !== "boolean") return null;
+  return { _id: doc._id, key: doc.key, value: JSON.stringify(value) };
+}
 /** Collections embarquées : type → champ du parent. */
 export const COLLECTIONS = { JournalEntryPage: "pages", Item: "items", ActiveEffect: "effects", Token: "tokens", Note: "notes",
   Tile: "tiles", Drawing: "drawings", Wall: "walls", AmbientLight: "lights", AmbientSound: "sounds", MeasuredTemplate: "templates",
@@ -93,13 +108,15 @@ function viewJournal(doc, user) {
  */
 export function viewWorldDoc(type, doc, user, ctx = {}) {
   if (!doc || isGM(user)) return doc;
-  if (PUBLIC.has(type)) return doc;
+  if (type === "User") return publicFields(doc, PUBLIC_USER_FIELDS);
+  if (type === "Setting") return publicSetting(doc);
   if (type === "JournalEntry") return viewJournal(doc, user);
   if (type === "ChatMessage") {
     const whisper = doc.whisper || [];
-    if (!whisper.length) return doc;
-    if (whisper.includes(user._id)) return doc;
-    if (doc.author === user._id && !doc.blind) return doc;
+    if (!Array.isArray(whisper)) return null;
+    if (!whisper.length && !doc.blind) return doc;
+    if (whisper.some(id => documentId(id) === user._id)) return doc;
+    if ((documentId(doc.author) === user._id || documentId(doc.user) === user._id) && !doc.blind) return doc;
     return null;
   }
   if (type === "Combat") return { ...doc, combatants: (doc.combatants || []).filter(c => !c.hidden) };
@@ -111,7 +128,10 @@ export function viewWorldDoc(type, doc, user, ctx = {}) {
   if (type === "Scene") {
     const visibleNote = n => !n.entryId || !ctx.journalLevel || ctx.journalLevel(n.entryId, n.pageId) >= LEVEL.LIMITED;
     return { ...doc, tokens: (doc.tokens || []).filter(t => !t.hidden), tiles: (doc.tiles || []).filter(t => !t.hidden),
-      drawings: (doc.drawings || []).filter(d => !d.hidden), notes: (doc.notes || []).filter(visibleNote) };
+      drawings: (doc.drawings || []).filter(d => !d.hidden),
+      lights: (doc.lights || []).filter(d => !d.hidden),
+      sounds: (doc.sounds || []).filter(d => !d.hidden),
+      notes: (doc.notes || []).filter(visibleNote) };
   }
   return doc;
 }
@@ -163,28 +183,58 @@ export function restrictedSession(fs) {
     return list.filter(f => keep.has(f._id));
   }
   async function doc(action, type, operation = {}) {
-    const res = await raw(action, type, operation);
-    if (action !== "get" || !Array.isArray(res)) return res;
-    // compendium : droit du compendium selon le rôle
-    if (operation.pack) {
-      const lvl = packLevel(await packOf(operation.pack), user);
-      if (lvl < LEVEL.LIMITED) return [];
-      if (operation.parentUuid && lvl < LEVEL.OBSERVER) return [];
-      return res.map(d => viewPackDoc(d, lvl)).filter(Boolean);
-    }
+    if (action !== "get") return raw(action, type, operation);
+    // For embedded reads, resolve the complete parent chain from an already
+    // filtered root. A missing collection or unknown path is NOT permission
+    // to return the raw response from Foundry.
     if (operation.parentUuid) {
-      // document embarqué : vue du document racine, puis collection correspondante
-      const parts = String(operation.parentUuid).split(".");
-      const [rootType, rootId] = parts;
-      const root = (await raw("get", rootType, { query: { _id: rootId } })).find(d => d._id === rootId);
-      const view = root && (await filterWorld(rootType, [root]))[0];
-      if (!view) return [];
-      if (parts.length === 2) {
-        const coll = COLLECTIONS[type];
-        const allowed = coll && Array.isArray(view[coll]) ? new Map(view[coll].map(x => [x._id, x])) : null;
-        if (allowed) return res.filter(d => allowed.has(d._id)).map(d => isStub(allowed.get(d._id)) ? allowed.get(d._id) : d);
+      let parts = String(operation.parentUuid).split(".");
+      let pack = operation.pack || null;
+      if (parts[0] === "Compendium") {
+        const embeddedPack = parts.slice(1, 3).join(".");
+        if (pack && pack !== embeddedPack) return [];
+        pack = embeddedPack;
+        parts = parts.slice(3);
       }
-      return isStub(view) ? [] : res;
+      if (parts.length < 2 || parts.length % 2 !== 0 ||
+          parts.some(p => !p || ["__proto__", "prototype", "constructor"].includes(p))) return [];
+      const [rootType, rootId] = parts;
+      if (!OWNED.has(rootType) && rootType !== "Combat") return [];
+      let view;
+      if (pack) {
+        const descriptor = await packOf(pack);
+        if (!descriptor || descriptor.type !== rootType || packLevel(descriptor, user) < LEVEL.OBSERVER) return [];
+        view = (await raw("get", rootType, { pack, query: { _id: rootId } })).find(d => d._id === rootId);
+        if (rootType === "Scene" && view) {
+          // A compendium scene can contain hidden encounters as well.
+          view = viewWorldDoc(rootType, { ...view, ownership: { default: LEVEL.OBSERVER } }, user, await ctxFor());
+        }
+      } else {
+        const root = (await raw("get", rootType, { query: { _id: rootId } })).find(d => d._id === rootId);
+        view = root && (await filterWorld(rootType, [root]))[0];
+      }
+      if (!view) return [];
+      for (let i = 2; i < parts.length; i += 2) {
+        if (isStub(view)) return [];
+        const coll = Object.hasOwn(COLLECTIONS, parts[i]) ? COLLECTIONS[parts[i]] : null;
+        if (!coll || !Array.isArray(view[coll])) return [];
+        view = view[coll].find(d => d._id === parts[i + 1]);
+        if (!view) return [];
+      }
+      const coll = Object.hasOwn(COLLECTIONS, type) ? COLLECTIONS[type] : null;
+      if (!coll || !Array.isArray(view[coll])) return [];
+      const allowed = new Map(view[coll].map(d => [d._id, d]));
+      const res = await raw(action, type, operation);
+      return Array.isArray(res) ? res.filter(d => allowed.has(d._id)).map(d => allowed.get(d._id)) : [];
+    }
+    const res = await raw(action, type, operation);
+    if (!Array.isArray(res)) return [];
+    if (operation.pack) {
+      const descriptor = await packOf(operation.pack);
+      if (!descriptor || descriptor.type !== type) return [];
+      const lvl = packLevel(descriptor, user);
+      if (lvl < LEVEL.LIMITED) return [];
+      return res.map(d => viewPackDoc(d, lvl)).filter(Boolean);
     }
     if (type === "Folder") return visibleFolders(res);
     return filterWorld(type, res);

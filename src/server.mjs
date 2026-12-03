@@ -557,6 +557,8 @@ async function runTool(session, params, { rulesAudience } = {}) {
         case "next_page": {
           const owner = pageOwner(fs, rulesAudience);
           const storedScope = scopeForCursor(a.cursor, owner);
+          if (storedScope === null && Number(fs.user?.role) < GM_ROLE)
+            throw new Error(message("Cached world pages cannot be reauthorized after ownership changes; use list_documents with next_cursor or get_document with path.", "Les pages du monde en cache ne peuvent pas être réautorisées après un changement de droits ; utilise list_documents avec next_cursor ou get_document avec path."));
           const scope = storedScope === null ? null : await currentRulesCursorScope();
           return out(nextPage(a.cursor, owner, scope), scope);
         }
