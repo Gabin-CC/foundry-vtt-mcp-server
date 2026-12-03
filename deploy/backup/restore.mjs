@@ -7,17 +7,21 @@
 // <new-world-dir>     an EMPTY or missing directory; it receives the rebuilt world.
 // --passwords-from    a previous copy of the world whose data/users LevelDB still
 //                     holds the password hashes. The backup does not contain them:
-//                     users not found there get NO password and are listed.
+//                     missing passwords block promotion unless --offline-allow-passwordless is explicitly set.
 import fs from "node:fs";
 import path from "node:path";
 import { compilePack } from "@foundryvtt/foundryvtt-cli";
 import { ClassicLevel } from "classic-level";
+import { createPasswordRestoreGuard } from "./restore-policy.mjs";
 
 const args = process.argv.slice(2);
 const i = args.indexOf("--passwords-from");
 const passwordsFrom = i >= 0 ? args.splice(i, 2)[1] : null;
+const allowIndex = args.indexOf("--offline-allow-passwordless");
+const allowPasswordless = allowIndex >= 0;
+if (allowPasswordless) args.splice(allowIndex, 1);
 const [src, dest] = args;
-if (!src || !dest || (i >= 0 && !passwordsFrom)) {
+if (args.length !== 2 || !src || !dest || (i >= 0 && !passwordsFrom)) {
   console.error("usage: node restore.mjs <backup-world-dir> <new-world-dir> [--passwords-from <old-world-dir>]");
   process.exit(2);
 }
@@ -37,32 +41,31 @@ if (passwordsFrom) {
   await db.close();
 }
 
-const noPassword = [];
-const transformEntry = (doc, { documentType } = {}) => {
-  if (documentType !== "User" || doc.password) return;
-  const h = hashes.get(doc._id);
-  if (h) Object.assign(doc, h);
-  else noPassword.push(doc.name);
-};
-
-// Copy everything that is not an unpacked database (world.json, assets/, scenes/...).
-fs.mkdirSync(dest, { recursive: true });
-for (const entry of fs.readdirSync(src)) {
-  if (entry === "data" || entry === "packs") continue;
-  fs.cpSync(path.join(src, entry), path.join(dest, entry), { recursive: true });
-}
-
-for (const group of ["data", "packs"]) {
-  const root = path.join(src, group);
-  if (!fs.existsSync(root)) continue;
-  for (const name of fs.readdirSync(root).sort()) {
-    const dir = path.join(root, name);
-    if (!fs.statSync(dir).isDirectory()) continue;
-    await compilePack(dir, path.join(dest, group, name), { transformEntry });
-    console.log(`${group}/${name}: packed`);
+const guard = createPasswordRestoreGuard(hashes);
+// Build in a sibling temporary directory, never in the final world path.
+// Promotion occurs only after all packs compile and credentials pass the gate.
+const final = path.resolve(dest);
+fs.mkdirSync(path.dirname(final), { recursive: true });
+const staging = fs.mkdtempSync(path.join(path.dirname(final), ".foundry-restore-"));
+try {
+  for (const entry of fs.readdirSync(src)) {
+    if (entry === "data" || entry === "packs") continue;
+    fs.cpSync(path.join(src, entry), path.join(staging, entry), { recursive: true });
   }
-}
-if (noPassword.length) {
-  console.warn(`WARNING: no password hash for ${noPassword.length} user(s): ${noPassword.join(", ")}`);
-  console.warn("They can log in WITHOUT a password: set one in Foundry (Configure Players) before opening the world to players.");
+  for (const group of ["data", "packs"]) {
+    const root = path.join(src, group);
+    if (!fs.existsSync(root)) continue;
+    for (const name of fs.readdirSync(root).sort()) {
+      const dir = path.join(root, name);
+      if (!fs.statSync(dir).isDirectory()) continue;
+      await compilePack(dir, path.join(staging, group, name), { transformEntry: guard.transformEntry });
+      console.log(`${group}/${name}: packed`);
+    }
+  }
+  guard.assertSafe({ allowPasswordless });
+  if (guard.missing.length) console.warn("OFFLINE ONLY: set passwords for every reported account before opening Foundry.");
+  if (fs.existsSync(final)) fs.rmdirSync(final); // refuses a nonempty destination
+  fs.renameSync(staging, final);
+} finally {
+  if (fs.existsSync(staging)) fs.rmSync(staging, { recursive: true, force: true });
 }
