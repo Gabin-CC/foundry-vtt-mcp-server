@@ -71,7 +71,7 @@ export class FoundrySession {
     const j = await r.json().catch(() => ({}));
     if (j.status !== "success") return null;
     const { socket, info } = await connectSocket(session);
-    if (!info?.userId) { socket.close(); return null; }
+    if (info?.userId !== user._id) { socket.close(); return null; }
     const s = new FoundrySession();
     Object.assign(s, { socket, session, userId: info.userId, user: { id: user._id, name: user.name, role: user.role }, world: join.world });
     return s;

@@ -123,3 +123,21 @@ test("2024 import prefers a maintained correction with an exact replacement UUID
   candidates = [{ ...fixed, system: { source: { rules: "2014" } } }];
   await assert.rejects(resolveImportEntry(session, [world, corrections], args, async () => []), /Invalid maintained/);
 });
+
+test("new 2024 subclass selection retains the corrected source UUID and rejects incompatible class", async () => {
+  const { resolveSubclassChoice2024 } = await import("../src/advancement.mjs");
+  const world = { id: "world.classes-and-sous-classes", type: "Item" };
+  const corrected = { id: "correctifs-dnd5e-2024.classes-et-sous-classes", type: "Item" };
+  const uuid = `Compendium.${world.id}.Item.${OLD_ID}`;
+  const target = `Compendium.${corrected.id}.Item.${NEW_ID}`;
+  const original = { _id: OLD_ID, __pack: world.id, type: "subclass", system: { classIdentifier: "wizard" } };
+  const fixed = { _id: NEW_ID, __pack: corrected.id, type: "subclass", system: { classIdentifier: "wizard", source: { rules: "2024" } },
+    flags: { vecna: { custom: { remplace: uuid, maintenu: "à la main", version: 1 } } } };
+  const fs = { async worldData() { return { packs: [world, corrected] }; }, async doc() { return [fixed]; } };
+  const load = async (_, value) => value === uuid ? original : fixed;
+  const selected = await resolveSubclassChoice2024(fs, uuid, { load });
+  assert.equal(selected.uuid, target);
+  assert.equal(selected.replaces, uuid);
+  fixed.system.classIdentifier = "fighter";
+  await assert.rejects(resolveSubclassChoice2024(fs, uuid, { load }), /Invalid maintained/);
+});

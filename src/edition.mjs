@@ -77,12 +77,13 @@ export async function approvedCorrection2024(fs, packs, pack, source) {
       if (provenance?.remplace !== original) continue;
       if (!/^[A-Za-z0-9]{16}$/.test(row._id || "") ||
           row.type !== source.type || row.system?.source?.rules !== "2024" ||
+          (source.type === "subclass" && row.system?.classIdentifier !== source.system?.classIdentifier) ||
           !provenance.maintenu || !Number.isInteger(provenance.version) || provenance.version < 1)
         throw new Error(`Invalid maintained 2024 correction for ${original}`);
       hits.push({ pack: candidate, source: row, id: row._id, replaces: original });
     }
   }
-  if (hits.length > 1) throw new Error(`Ambiguous maintained 2024 correction for ${original}`);
+  if (hits.length > 1) throw new Error(`Ambiguous maintained 2024 correction for ${original}; choose an exact correction UUID (an original feature may have been split).`);
   return hits[0] || null;
 }
 

@@ -27,13 +27,13 @@ import { englishToolMetadata } from "./tool-english.mjs";
 import { message } from "./i18n.mjs";
 import { responseAliases } from "./response-aliases.mjs";
 import { scrollFromSpell } from "./scroll.mjs";
-import { render, nextPage, MAX_OUT } from "./paging.mjs";
+import { render, nextPage, scopeForCursor, MAX_OUT } from "./paging.mjs";
 import { auditTranslation, searchText, findReferences } from "./corpus.mjs";
 import { TABLE_TOOLS, CARD_TOOLS, handleTable, handleCards } from "./tables.mjs";
 import { resolveTarget, propose, applyDamage } from "./targets.mjs";
 import { diffUpdates, saveSnapshot, finalizeActorSnapshot, currentDocs, listSnapshots, showSnapshot, restoreSnapshot } from "./snapshots.mjs";
 import { captureActorState, summarizeLevelPlan } from "./actor-progress.mjs";
-import { rulesQuery, rulesGlossary } from "./rules-api.mjs";
+import { rulesQuery, rulesGlossary, currentRulesCursorScope } from "./rules-api.mjs";
 import { planMulticlass } from "./actor-multiclass.mjs";
 import { planMulticlassSpells } from "./actor-multiclass-spells.mjs";
 import { serverInstructions } from "./instructions.mjs";
@@ -45,6 +45,7 @@ import { planActorMigration2024 } from "./actor-migration-2024.mjs";
 import { actorRollData, spentAfterRest } from "./uses.mjs";
 import { rollFormula, derive, checkBonus, sheet, slotMax, useItem, withEffects, translations, translateDoc, trFor, refreshUnits, localizeItem, actorTranslationContext, actorMetricUpdates, UNITS, ABIL, SKILLS } from "./dnd5e.mjs";
 import { setSafePath } from "./security.mjs";
+import { FoundrySessionStore } from "./http-session.mjs";
 import { restrictedSession, isStub, limitedError } from "./access.mjs";
 import { decodeUploadBase64, downloadPublicFile, validateUploadContent, validateUploadDestination } from "./upload.mjs";
 
@@ -64,23 +65,10 @@ const TYPES = ["Actor", "Item", "JournalEntry", "Scene", "Folder", "User", "Play
   "Drawing", "MeasuredTemplate", "Region", "Level", "PlaylistSound", "TableResult", "Combatant"];
 
 // ---------- sessions Foundry en cache ----------
-const sessions = new Map(); // key -> {s, last, pending}
-const keyOf = (u, p) => crypto.createHash("sha256").update(u.toLowerCase() + "\0" + p).digest("hex");
-async function getSession(user, pass) {
-  const k = keyOf(user, pass);
-  const e = sessions.get(k);
-  if (e?.s?.alive) { e.last = Date.now(); return e.s; }
-  if (e?.pending) return e.pending;
-  const pending = FoundrySession.login(user, pass).then(s => {
-    if (s) sessions.set(k, { s, last: Date.now() }); else sessions.delete(k);
-    return s;
-  }).catch(err => { sessions.delete(k); throw err; });
-  sessions.set(k, { pending });
-  return pending;
-}
-if (process.env.NO_LISTEN !== "1") setInterval(() => {
-  for (const [k, e] of sessions) if (e.s && !e.busy && Date.now() - e.last > IDLE_MS) { e.s.close(); sessions.delete(k); }
-}, 2000).unref();
+const sessionStore = new FoundrySessionStore({
+  login: (user, pass) => FoundrySession.login(user, pass), idleMs: IDLE_MS
+});
+if (process.env.NO_LISTEN !== "1") setInterval(() => sessionStore.prune(), 2000).unref();
 
 // ---------- anti brute-force ----------
 const fails = new Map(); // ip -> [timestamps]
@@ -90,13 +78,19 @@ const clientIp = req => {
   return remote === TRUSTED_PROXY && xff ? String(xff).split(",")[0].trim() : remote;
 };
 const recentFails = ip => (fails.get(ip) || []).filter(t => Date.now() - t < 15 * 60 * 1000);
+if (process.env.NO_LISTEN !== "1") setInterval(() => {
+  for (const ip of fails.keys()) {
+    const active = recentFails(ip);
+    if (active.length) fails.set(ip, active); else fails.delete(ip);
+  }
+}, 60000).unref();
 
 // ---------- helpers ----------
 const num0 = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const getPath = (o, p) => p ? p.split(".").reduce((a, k) => a?.[k], o) : o;
 // Réponse d'un outil : la mise en forme (et le découpage en pages si elle est trop grosse) se fait dans handleTool.
 const OUT = Symbol("out");
-const out = v => ({ [OUT]: true, value: v });
+const out = (v, scope = null) => ({ [OUT]: true, value: v, scope });
 const pick = (doc, fields) => {
   if (!fields?.length) return doc;
   const r = { _id: doc._id };
@@ -442,11 +436,17 @@ const randomId = () => { const c = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqr
 const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 const setPath = setSafePath;
 
+// A shared GM account may answer player rules questions, never act as a GM
+// on a player's behalf. Other operations require actual player credentials.
+const sharedRulesOnly = (fs, audience) => audience === "player" && (Number(fs.user?.role) || 0) >= GM_ROLE;
+const rulesOnlyTool = name => ["rules_list_sources", "rules_search", "rules_read_page", "next_page"].includes(name);
+const pageOwner = (fs, audience) => JSON.stringify([fs.world?.id ?? null, fs.userId, Number(fs.user?.role) || 0, audience === "player" ? "player" : "default"]);
+
 export function makeServer(fs, rulesAudience) {
   const server = new Server({ name: "foundry-vtt", version: "1.0.0" },
     { capabilities: { tools: {} }, instructions: serverInstructions() });
   const isGM = (Number(fs.user?.role) || 0) >= GM_ROLE;
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS.filter(t => !t.gm || isGM).map(({ gm, ...t }) => t) }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS.filter(t => (!t.gm || isGM) && (!sharedRulesOnly(fs, rulesAudience) || rulesOnlyTool(t.name))).map(({ gm, ...t }) => t) }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => handleTool(fs, params, { rulesAudience }));
   return server;
 }
@@ -454,12 +454,13 @@ export function makeServer(fs, rulesAudience) {
 export async function handleTool(fs, params, context = {}) {
   const r = await runTool(fs, params, context);
   if (!r?.[OUT]) return r;
-  return { content: [{ type: "text", text: r.value === undefined ? message("(empty)", "(vide)") : render(responseAliases(params.name, r.value), fs.userId) }] };
+  return { content: [{ type: "text", text: r.value === undefined ? message("(empty)", "(vide)") : render(responseAliases(params.name, r.value), pageOwner(fs, context.rulesAudience), r.scope) }] };
 }
 
 async function runTool(session, params, { rulesAudience } = {}) {
   // comptes non MJ : lectures filtrées selon les droits Foundry (voir access.mjs) ; `session` (non filtrée) ne sert
   // qu'au calcul des cibles de use_item / apply_damage (CA, sauvegardes), qui ne renvoie pas les fiches des cibles.
+  if (sharedRulesOnly(session, rulesAudience) && !rulesOnlyTool(params.name)) return { isError: true, content: [{ type: "text", text: "Player requests with shared GM credentials are restricted to rules lookup; use the player’s own Foundry credentials for world operations." }] };
   const fs = restrictedSession(session);
   if (!params.name.startsWith("rules_")) {
     try { await refreshUnits(fs); } catch { /* pas bloquant */ }
@@ -480,7 +481,12 @@ async function runTool(session, params, { rulesAudience } = {}) {
                 return pack ? packIndex(fs, pack) : [];
               } });
             } : undefined;
-          try { return out(await rulesQuery(params.name, a, { foundryRole: fs.user?.role, audience: rulesAudience, glossary })); }
+          try {
+            let scope = null;
+            const value = await rulesQuery(params.name, a, { foundryRole: fs.user?.role, audience: rulesAudience,
+              glossary, onScope: value => { scope = value; } });
+            return out(value, scope);
+          }
           catch (error) {
             console.error(`[rules-mcp] ${params.name} failed: ${error.message}`);
             return { isError: true, content: [{ type: "text", text:
@@ -537,7 +543,12 @@ async function runTool(session, params, { rulesAudience } = {}) {
             next_offset: end < total ? end : null, documents: page,
             ...(incrementalChat ? { latest_timestamp: latestTimestamp < 0 ? null : latestTimestamp } : {}) });
         }
-        case "next_page": return out(nextPage(a.cursor, fs.userId));
+        case "next_page": {
+          const owner = pageOwner(fs, rulesAudience);
+          const storedScope = scopeForCursor(a.cursor, owner);
+          const scope = storedScope === null ? null : await currentRulesCursorScope();
+          return out(nextPage(a.cursor, owner, scope), scope);
+        }
         case "get_document": {
           // le filtre _id n'est pas appliqué par Foundry sur les collections embarquées : on filtre ici
           const d = (await fs.doc("get", a.type, { query: { _id: a.id }, ...parentOpt(a.parent, a.pack) })).find(x => x._id === a.id);
@@ -1491,7 +1502,7 @@ async function runTool(session, params, { rulesAudience } = {}) {
           const from = isClass ? current + 1 : 0;
           // inclut les avancements de la sous-classe existante
           const { steps, pending, warnings } = onlySpells ? { steps: [], pending: [], warnings: [] }
-            : await advPlan(fs, actor, root, { fromLevel: from, toLevel: target, choices: effectiveChoices, isFirstClass, skipStartingEquipment: !!a.skip_starting_equipment });
+            : await advPlan(fs, actor, root, { fromLevel: from, toLevel: target, choices: effectiveChoices, isFirstClass, skipStartingEquipment: !!a.skip_starting_equipment, preferMaintained2024: !a.replay_from });
           warnings.unshift(...notes);
           // niveaux déjà acquis d'une classe complétée : aptitudes et maîtrises reconstruites qui manquent sur la fiche
           if (retro && current > 0) {
@@ -1683,11 +1694,14 @@ app.use(async (req, res) => {
   } else {
     return deny(res, 401, message("Authentication required", "Authentification requise"), bearerChallenge);
   }
-  let fs;
-  try { fs = user && pass ? await getSession(user, pass) : null; }
-  catch (e) { return deny(res, 503, message(`Foundry unavailable: ${e.message}`, `Foundry indisponible : ${e.message}`)); }
-  const ent = sessions.get(keyOf(user, pass));
-  if (ent) { ent.busy = (ent.busy || 0) + 1; res.on("close", () => { ent.busy--; ent.last = Date.now(); }); }
+  let lease;
+  try { lease = await sessionStore.acquire(user, pass); }
+  catch (e) { return deny(res, 503, message("Foundry authentication unavailable", "Authentification Foundry indisponible")); }
+  const fs = lease?.session;
+  if (lease) {
+    if (res.destroyed) { lease.release(); return; }
+    res.once("close", lease.release);
+  }
   if (!fs) {
     fails.set(ip, [...recentFails(ip), Date.now()]);
     console.warn(`[auth] échec pour "${user}" depuis ${ip}`);

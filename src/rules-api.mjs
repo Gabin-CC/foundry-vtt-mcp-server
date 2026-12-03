@@ -5,7 +5,7 @@ import { performance } from "node:perf_hooks";
 import { GM_ROLE } from "./gm.mjs";
 import { RULES_INDEX_FILENAME, LEGACY_RULES_INDEX_FILENAME,
   loadRules, listRuleSources, readRulePage, searchRules, validateEditions } from "./rules/rules.mjs";
-import { loadAccessPolicy, visibleRulesIndex } from "./rules/rules-access.mjs";
+import { loadAccessPolicy, visibleRulesIndex, policyRevision } from "./rules/rules-access.mjs";
 import { loadGlossary } from "./rules/rules-glossary.mjs";
 import { FOUNDRY } from "./foundry.mjs";
 import { translationFiles } from "./dnd5e.mjs";
@@ -36,17 +36,23 @@ async function revisionOf(path) {
     statPath = join(dirname(path), other);
     info = await stat(statPath);
   }
-  return `${statPath}:${info.size}:${info.mtimeMs}`;
+  return JSON.stringify([statPath, info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]);
 }
 
 async function corpus(path) {
   const revision = await revisionOf(path);
   const existing = cache.get(path);
-  if (existing?.revision === revision) return existing.promise;
+  if (existing?.revision === revision) return { index: await existing.promise, revision };
   const promise = loadRules(path);
   cache.set(path, { revision, promise });
-  try { return await promise; }
-  catch (error) { cache.delete(path); throw error; }
+  try { return { index: await promise, revision }; }
+  catch (error) { if (cache.get(path)?.promise === promise) cache.delete(path); throw error; }
+}
+
+const cursorScope = (revision, policy) => JSON.stringify([revision, policyRevision(policy)]);
+// Revalidate stored rules pages without loading or searching the corpus.
+export async function currentRulesCursorScope(indexPath = INDEX_PATH, accessPath = ACCESS_PATH) {
+  return cursorScope(await revisionOf(indexPath), await loadAccessPolicy(accessPath));
 }
 
 const editionsCache = new Map();
@@ -135,12 +141,13 @@ function viewFor(index, policy, role) {
  */
 export async function rulesQuery(name, args = {}, { foundryRole = 0,
   audience, indexPath = INDEX_PATH, accessPath = ACCESS_PATH,
-  editionsPath = EDITIONS_PATH, glossary } = {}) {
+  editionsPath = EDITIONS_PATH, glossary, onScope } = {}) {
   const started = performance.now();
   const policy = await loadAccessPolicy(accessPath);
   const editions = await loadEditions(editionsPath);
   const role = effectiveRulesRole(foundryRole, audience);
-  const index = viewFor(await corpus(indexPath), policy, role);
+  const loaded = await corpus(indexPath);
+  const index = viewFor(loaded.index, policy, role);
   let result;
   if (name === "rules_list_sources") {
     result = listRuleSources(index, { editions });
@@ -170,6 +177,7 @@ export async function rulesQuery(name, args = {}, { foundryRole = 0,
   } else throw new Error("Unknown rules tool.");
   if (process.env.RULES_SEARCH_METRICS === "1")
     console.error(`[rules-mcp] ${name} ${Math.round(performance.now() - started)}ms`);
+  onScope?.(cursorScope(loaded.revision, policy));
   return result;
 }
 

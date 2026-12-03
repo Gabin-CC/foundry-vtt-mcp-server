@@ -68,7 +68,7 @@ export async function planActorBuild(fs, input = {}) {
     docs.push(doc);
     const p = await advancementPlan(fs, virtualActor, doc, {
       fromLevel: root.type === "class" ? 1 : 0,
-      toLevel: level, choices, isFirstClass: root.type === "class"
+      toLevel: level, choices, isFirstClass: root.type === "class", preferMaintained2024: true
     });
     pending.push(...p.pending.map(x => ({ ...x, origine: doc.name })));
     warnings.push(...p.warnings.map(x => `${doc.name}: ${x}`));

@@ -20,3 +20,6 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: MCP_LOCALE=en npm run check
+
+      - name: Test deployment CI gate
+        run: bash deploy/test-ci-gate.sh

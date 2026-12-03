@@ -13,6 +13,8 @@ Environment=HOST=127.0.0.1
 Environment=TRUSTED_PROXY=
 # Public Foundry URL used for uploaded-file links.
 Environment=PUBLIC_URL=
+# Persistent rules data, outside the Git checkout. Local drop-ins may override it.
+Environment=RULES_DIR=/var/lib/foundry-mcp/rules
 ExecStart=/usr/bin/node /opt/foundry-vtt-mcp-server/src/server.mjs
 Restart=always
 RestartSec=5

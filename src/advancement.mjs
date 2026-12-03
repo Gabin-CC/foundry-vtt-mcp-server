@@ -6,6 +6,7 @@ import { message } from "./i18n.mjs";
 import { fixId, sanitizeItemData } from "./repair.mjs";
 import { applyPatches } from "./patches.mjs";
 import { book2024 } from "./book-sources.mjs";
+import { approvedCorrection2024 } from "./edition.mjs";
 import { synthesize, officialEquivalent, grantsFeatures, scaleUsesFormula, rebuiltAdvancements } from "./synth.mjs";
 import { eligible2024AdvancementSpells, verifyExactSpellSource } from "./imported-2024-spells.mjs";
 
@@ -62,6 +63,28 @@ async function findById(fs, type, id) {
     }
   }
   return null;
+}
+
+/** Resolve an explicit subclass choice for a new 2024 advancement, preserving
+ * the actual selected source UUID. Historical replay intentionally opts out. */
+export async function resolveSubclassChoice2024(fs, uuid, { load = fetchUuid } = {}) {
+  const sub = await load(fs, uuid);
+  const p = parseUuid(uuid);
+  if (!p || p.type !== "Item" || !p.pack.startsWith("world.") ||
+      sub.__pack !== p.pack || sub._id !== p.id || sub.type !== "subclass")
+    return { doc: sub, uuid };
+  const packs = (fs._packs2 ??= ((await fs.worldData()).packs || []));
+  const pack = packs.find(x => x.id === p.pack && x.type === "Item");
+  if (!pack) return { doc: sub, uuid };
+  const correction = await approvedCorrection2024(fs, packs, pack, sub);
+  if (!correction) return { doc: sub, uuid };
+  const chosen = `Compendium.${correction.pack.id}.Item.${correction.id}`;
+  const doc = await load(fs, chosen);
+  if (doc.__pack !== correction.pack.id || doc._id !== correction.id ||
+      doc.type !== "subclass" || doc.system?.source?.rules !== "2024" ||
+      doc.system?.classIdentifier !== sub.system?.classIdentifier)
+    throw new Error("Maintained subclass source changed during resolution");
+  return { doc, uuid: chosen, replaces: uuid };
 }
 
 // ---------- classes des compendiums du monde (Plutonium) ----------
@@ -308,7 +331,7 @@ export async function planStartingEquipment(fs, item, choices) {
  * @returns {steps, pending} — pending = choix manquants à demander.
  */
 export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, isFirstClass, depth = 0,
-  skipStartingEquipment = false, traitContext = null }) {
+  skipStartingEquipment = false, traitContext = null, preferMaintained2024 = false }) {
   const steps = [], pending = [], warnings = [];
   const selected2024Feats = new Set();
   const isClass = item.type === "class", isSub = item.type === "subclass";
@@ -650,8 +673,12 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
             aide: message("Subclass UUID (search_compendium item_type=subclass), e.g. Compendium.dnd5e.classes24.Item.phbclcLifeDomain", "UUID de la sous-classe (search_compendium item_type=subclass), ex. Compendium.dnd5e.classes24.Item.phbclcLifeDomain") });
           break;
         }
-        const sub = await fetchUuid(fs, val);
-        steps.push({ kind: "subclass", item, adv, level: l, doc: sub, uuid: val });
+        const selected = preferMaintained2024 && item.system?.source?.rules === "2024"
+          ? await resolveSubclassChoice2024(fs, val)
+          : { doc: await fetchUuid(fs, val), uuid: val };
+        const sub = selected.doc;
+        if (selected.replaces) warnings.push(`Maintained 2024 subclass: ${selected.replaces} -> ${selected.uuid}`);
+        steps.push({ kind: "subclass", item, adv, level: l, doc: sub, uuid: selected.uuid });
         const p = await plan(fs, actor, sub, { fromLevel: 0, toLevel, choices, isFirstClass, depth: depth + 1, traitContext: nestedTraits });
         steps.push(...p.steps.map(s => ({ ...s, ofSubclass: true }))); pending.push(...p.pending); warnings.push(...p.warnings);
         break;
