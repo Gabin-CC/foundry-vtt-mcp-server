@@ -97,7 +97,7 @@ export async function handleTool(fs, params, context = {}) {
   return { content: [{ type: "text", text: r.value === undefined ? message("(empty)", "(vide)") : render(responseAliases(params.name, r.value), pageOwner(fs, context.rulesAudience), r.scope) }] };
 }
 
-async function runTool(session, params, { rulesAudience } = {}) {
+async function runTool(session, params, { rulesAudience, profile = DEFAULT_TOOL_PROFILE } = {}) {
   // comptes non MJ : lectures filtrées selon les droits Foundry (voir access.mjs) ; `session` (non filtrée) ne sert
   // qu'au calcul des cibles de use_item / apply_damage (CA, sauvegardes), qui ne renvoie pas les fiches des cibles.
   if (sharedRulesOnly(session, rulesAudience) && !rulesOnlyTool(params.name)) return { isError: true, content: [{ type: "text", text: "Player requests with shared GM credentials are restricted to rules lookup; use the player’s own Foundry credentials for world operations." }] };
@@ -108,7 +108,7 @@ async function runTool(session, params, { rulesAudience } = {}) {
     const a = params.arguments || {};
     try {
       const handler = handlers.get(params.name);
-      if (handler) return await handler({fs,session,params,a,rulesAudience,runTool});
+      if (handler) return await handler({fs,session,params,a,rulesAudience,runTool,profile});
           if (params.name.startsWith("gm_")) {
             if ((Number(fs.user?.role) || 0) < GM_ROLE) return out(message("This tool is restricted to Gamemaster or Assistant Gamemaster accounts.", "Outil réservé aux comptes MJ ou assistant MJ."));
             return out(await handleGm(fs, params.name, a));

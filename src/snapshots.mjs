@@ -9,6 +9,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { levelFor, LEVEL, isStub } from "./access.mjs";
 import { message } from "./i18n.mjs";
 import { captureActorState, restoreActorState } from "./actor-progress.mjs";
 
@@ -70,7 +71,7 @@ export function diffUpdates(docs, updates) {
   return { entries, preview };
 }
 
-async function ensureDir() { await fsp.mkdir(snapshotDir(), { recursive: true }); }
+async function ensureDir() { await fsp.mkdir(snapshotDir(), { recursive: true, mode: 0o700 }); }
 const file = id => path.join(snapshotDir(), `${id}.json`);
 
 async function prune() {
@@ -94,8 +95,8 @@ export async function saveSnapshot(fs, tool, label, ops) {
   if (!ops.length) return null;
   await ensureDir();
   const id = `${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
-  const snap = { id, date: new Date().toISOString(), user: fs.userId, user_name: fs.user?.name, tool, label, ops };
-  await fsp.writeFile(file(id), JSON.stringify(snap));
+  const snap = { id, date: new Date().toISOString(), user: fs.userId, user_name: fs.user?.name, world_id: fs.world?.id ?? null, tool, label, ops };
+  await fsp.writeFile(file(id), JSON.stringify(snap), { flag: "wx", mode: 0o600 });
   prune();
   return id;
 }
@@ -114,14 +115,33 @@ async function load(id) {
   if (!/^\d{13}-[0-9a-f]{6}$/.test(String(id))) throw new Error(message(`Invalid snapshot ID: ${id}`, `Identifiant d'instantané invalide : ${id}`));
   try { return JSON.parse(await fsp.readFile(file(id), "utf8")); } catch { throw new Error(message(`Snapshot not found: ${id}`, `Instantané introuvable : ${id}`)); }
 }
-const canSee = (fs, s, isGM) => isGM || s.user === fs.userId;
+async function canSee(fs,s,isGM,{strict=false}={}) {
+  if(s.world_id!=null && s.world_id!==fs.world?.id)return false;
+  if((strict||!isGM)&&(!s.world_id||s.world_id!==fs.world?.id))return false;
+  if(isGM)return true;
+  if(s.user!==fs.userId||!s.ops.every(o=>o.action==="actor_state"))return false;
+  // Do not expose a player's historical snapshot after ownership is revoked.
+  for(const o of s.ops){
+    const actor=(await fs.doc("get","Actor",{query:{_id:o.actor_id}})).find(d=>d._id===o.actor_id);
+    if(!actor||isStub(actor)||levelFor(actor,{_id:fs.userId,role:fs.user?.role})<LEVEL.OWNER)return false;
+  }
+  return true;
+}
+const deniedSnapshot=()=>new Error(message("Snapshot unavailable for this account, world or profile.", "Instantané inaccessible pour ce compte, monde ou profil."));
+function inverseUpdates(o) {
+  return o.entries.map(e=>{
+    const u={_id:e._id,...e.avant};
+    for(const p of e.absents){const ks=p.split(".");u[[...ks.slice(0,-1),`-=${ks.at(-1)}`].join(".")]=null;}
+    return u;
+  });
+}
 const summary = s => ({ id: s.id, date: s.date, utilisateur: s.user_name, outil: s.tool, libelle: s.label,
   operations: s.ops.map(o => o.action === "actor_state"
     ? message(`Character state: ${o.actor_id} (${o.after ? "restorable" : "not finalized"})`, `État du personnage : ${o.actor_id} (${o.after ? "restaurable" : "non finalisé"})`)
     : message(`${o.action} ${o.type}${o.parent ? ` (in ${o.parent})` : ""}${o.pack ? ` [${o.pack}]` : ""}: ${(o.entries || o.docs).length} document(s)`, `${o.action} ${o.type}${o.parent ? ` (dans ${o.parent})` : ""}${o.pack ? ` [${o.pack}]` : ""} : ${(o.entries || o.docs).length} document(s)`)),
   restaure: s.restored || undefined });
 
-export async function listSnapshots(fs, isGM, { limit = 30, tool } = {}) {
+export async function listSnapshots(fs, isGM, { limit = 30, tool, strict = false } = {}) {
   let names = [];
   const dir = snapshotDir();
   try { names = (await fsp.readdir(dir)).filter(n => n.endsWith(".json")).sort().reverse(); } catch { return []; }
@@ -130,16 +150,16 @@ export async function listSnapshots(fs, isGM, { limit = 30, tool } = {}) {
     if (res.length >= limit) break;
     try {
       const s = JSON.parse(await fsp.readFile(path.join(dir, n), "utf8"));
-      if (!canSee(fs, s, isGM) || (tool && s.tool !== tool)) continue;
+      if ((tool && s.tool !== tool) || !(await canSee(fs,s,isGM,{strict}))) continue;
       res.push(summary(s));
     } catch { /* fichier illisible */ }
   }
   return res;
 }
 
-export async function showSnapshot(fs, isGM, id) {
+export async function showSnapshot(fs, isGM, id, {strict=false}={}) {
   const s = await load(id);
-  if (!canSee(fs, s, isGM)) throw new Error(message("Snapshot belongs to another user", "Instantané d'un autre utilisateur"));
+  if (!(await canSee(fs,s,isGM,{strict}))) throw deniedSnapshot();
   return { ...summary(s), detail: s.ops.map(o => o.action === "actor_state"
     ? { action: "actor_state", type: "Actor", acteur: o.actor_id, restaurable: !!o.after,
       objets_avant: o.before.items.length, objets_apres: o.after?.items.length }
@@ -162,9 +182,20 @@ export async function currentDocs(fs, o, ids) {
 }
 
 /** Restaure un instantané (ou le simule avec dryRun). La restauration est elle-même enregistrée comme instantané. */
-export async function restoreSnapshot(fs, isGM, id, { dryRun = false } = {}) {
+export async function restoreSnapshot(fs, isGM, id, { dryRun = false, strict = false, authorizeGeneric } = {}) {
   const s = await load(id);
-  if (!canSee(fs, s, isGM)) throw new Error(message("Snapshot belongs to another user", "Instantané d'un autre utilisateur"));
+  if (!(await canSee(fs,s,isGM,{strict}))) throw deniedSnapshot();
+  // Authorize every inverse operation before the first write.
+  if(strict){
+    for(const o of s.ops){
+      if(o.action==="actor_state")continue;
+      if(!authorizeGeneric)throw deniedSnapshot();
+      const args={type:o.type,pack:o.pack,parent:o.parent};
+      if(o.action==="update")await authorizeGeneric("update_documents",{...args,updates:inverseUpdates(o)});
+      else if(o.action==="delete")await authorizeGeneric("create_documents",{...args,data:o.docs});
+      else throw deniedSnapshot();
+    }
+  }
   const report = [], undoOps = [];
   // ordre inverse : la dernière opération est annulée en premier
   for (const o of [...s.ops].reverse()) {
@@ -180,11 +211,7 @@ export async function restoreSnapshot(fs, isGM, id, { dryRun = false } = {}) {
           before: o.after, after: captureActorState(restored) });
       }
     } else if (o.action === "update") {
-      const updates = o.entries.map(e => {
-        const u = { _id: e._id, ...e.avant };
-        for (const p of e.absents) { const ks = p.split("."); u[[...ks.slice(0, -1), `-=${ks.at(-1)}`].join(".")] = null; }
-        return u;
-      });
+      const updates = inverseUpdates(o);
       const docs = await currentDocs(fs, o, updates.map(u => u._id));
       const { entries, preview } = diffUpdates(docs, updates);
       report.push({ action: "update", type: o.type, parent: o.parent, documents: preview });
