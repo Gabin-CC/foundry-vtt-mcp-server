@@ -48,6 +48,7 @@ import { rollFormula, derive, checkBonus, sheet, slotMax, useItem, withEffects, 
 import { setSafePath } from "./security.mjs";
 import { FoundrySessionStore } from "./http-session.mjs";
 import { restrictedSession, isStub, limitedError } from "./access.mjs";
+import { packsOf, packIndex } from "./pack-catalog.mjs";
 import { decodeUploadBase64, downloadPublicFile, validateUploadContent, validateUploadDestination } from "./upload.mjs";
 
 export const SERVER_VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -395,24 +396,6 @@ async function postChat(fs, { actor, flavor, content, rolls = [], mode, extra = 
   return m?._id;
 }
 const esc = t => String(t ?? "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-async function packsOf(fs) {
-  if (!fs._packs || Date.now() - fs._packsAt > 10 * 60 * 1000) {
-    const w = await fs.worldData();
-    fs._packs = w.packs || []; fs._packsAt = Date.now(); fs._idx = new Map();
-  }
-  return fs._packs;
-}
-async function packIndex(fs, pack) {
-  await packsOf(fs);
-  if (!fs._idx.has(pack.id)) {
-    const fields = ["_id", "name", "type", "img", "system.level", "system.rarity", "system.price"];
-    let idx = [];
-    try { idx = await fs.doc("get", pack.type, { pack: pack.id, query: {}, index: true, indexFields: fields }); } catch { idx = []; }
-    const tr = await translations(pack.id);
-    fs._idx.set(pack.id, idx.map(e => ({ ...e, name_fr: trFor(tr, e)?.name || null })));
-  }
-  return fs._idx.get(pack.id);
-}
 /** Surcharges (notation pointée) ; le nom du jeton suit le nom final de l'acteur s'il valait l'ancien nom. */
 function applyOverrides(d, overrides) {
   const before = d.name;

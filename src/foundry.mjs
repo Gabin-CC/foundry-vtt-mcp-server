@@ -146,9 +146,10 @@ export class FoundrySession {
    * un appel trop rapproché reçoit `{ retryAfter: <ms> }` au lieu des données, ce qui faisait croire qu'aucun
    * compendium n'était installé. Réponse gardée en cache (WORLD_CACHE_MS) et requête rejouée après le délai demandé.
    */
-  async worldData({ fresh = false } = {}) {
+  async worldData({ fresh = false, requireFresh = false } = {}) {
     const now = Date.now();
-    if (!fresh && this._world && now - this._worldAt < WORLD_CACHE_MS) return this._world;
+    if (!fresh && !requireFresh && this._world && now - this._worldAt < WORLD_CACHE_MS) return this._world;
+    for (let retry = 0; retry < (requireFresh ? 3 : 1); retry++) {
     this._worldP ??= (async () => {
       try {
         for (let attempt = 0; attempt < 4; attempt++) {
@@ -156,15 +157,20 @@ export class FoundrySession {
           const wait = Number(w?.retryAfter);
           if (w && typeof w === "object" && !(Number.isFinite(wait) && wait > 0 && !w.packs)) {
             this._world = w; this._worldAt = Date.now();
-            return w;
+            return { world: w, stale: false };
           }
-          if (this._world) return this._world;   // limité : dernière réponse valide plutôt qu'un monde vide
+          if (this._world) return { world: this._world, stale: true, retryAfter: wait };
           await new Promise(r => setTimeout(r, Math.min(Math.max(wait || 1000, 250), 15000)));
         }
         throw new Error(message("Foundry world data unavailable (rate limited)", "Données du monde Foundry indisponibles (limitation de fréquence)"));
       } finally { this._worldP = null; }
     })();
-    return this._worldP;
+    const result = await this._worldP;
+    if (!requireFresh || (!result.stale && Array.isArray(result.world?.packs))) return result.world;
+    if (!result.stale) throw new Error("Fresh Foundry pack authorization unavailable");
+    if (retry < 2) await new Promise(r => setTimeout(r, Math.min(Math.max(result.retryAfter || 1000, 250), 5000)));
+    }
+    throw new Error("Fresh Foundry pack authorization unavailable (rate limited)");
   }
   async files(data, options = {}) {
     const r = await emit(this.socket, "manageFiles", data, options);
