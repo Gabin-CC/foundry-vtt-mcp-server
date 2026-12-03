@@ -209,3 +209,58 @@ test("players cannot retrieve cached world content after ownership may have chan
   assert.equal(reply.isError, true);
   assert.match(reply.content[0].text, /list_documents/);
 });
+
+test("canonical document reader infers pack type and preserves raw and translated reads", async () => {
+  const {readDocument}=await import("../src/document-read.mjs");
+  const pack="fixture.canonical-read";
+  const doc={_id:"entry",name:"Original",type:"spell",system:{description:{value:"Original text"}}};
+  const calls=[];
+  const session={async worldData(){return {packs:[{id:pack,type:"Item"}]};},
+    async doc(action,type,opts){calls.push([action,type,opts]);return [doc,{...doc,_id:"other"}];}};
+  const originalFetch=globalThis.fetch;
+  globalThis.fetch=async url=>{
+    assert.ok(String(url).includes(pack));
+    return {ok:true,json:async()=>({entries:{entry:{name:"Traduit",description:"Texte traduit"}}})};
+  };
+  try {
+    assert.equal(await readDocument(session,{pack,id:"entry",path:"name"}),"Original");
+    assert.equal(await readDocument(session,{pack,id:"entry",translate:true,path:"name"}),"Traduit");
+    assert.equal(await readDocument(session,{pack,id:"entry",translate:true,path:"system.description.value"}),"Texte traduit");
+    assert.equal(doc.name,"Original");
+    assert.ok(calls.every(([action,type,opts])=>action==="get"&&type==="Item"&&opts.pack===pack&&opts.query._id==="entry"));
+    await assert.rejects(readDocument(session,{pack,id:"entry",type:"Actor",translate:true}),/does not match/);
+    await assert.rejects(readDocument(session,{id:"entry",translate:true,type:"Item"}),/root compendium/);
+    await assert.rejects(readDocument(session,{id:"entry"}),/type required/);
+    await assert.rejects(readDocument(session,{pack,id:"entry",translate:"false"}),/boolean/);
+  } finally {globalThis.fetch=originalFetch;}
+});
+
+test("canonical translated reads honor changing player pack rights and never translate limited stubs", async () => {
+  const {readDocument}=await import("../src/document-read.mjs");
+  const {restrictedSession}=await import("../src/access.mjs");
+  const pack="fixture.restricted-read";
+  let ownership="LIMITED", translationCalls=0;
+  const raw={userId:"p",user:{role:1},async worldData(){return {packs:[{id:pack,type:"Item",ownership:{PLAYER:ownership}}]};},
+    async doc(){return [{_id:"entry",name:"Visible title",type:"spell",system:{description:{value:"Private content"}}}];}};
+  const originalFetch=globalThis.fetch;
+  globalThis.fetch=async()=>{translationCalls++;return {ok:true,json:async()=>({entries:{entry:{name:"Translated",description:"Private translation"}}})};};
+  try {
+    const read=args=>readDocument(restrictedSession(raw),{pack,id:"entry",translate:true,...args});
+    const limited=await read({});
+    assert.equal(limited.name,"Visible title");
+    assert.equal(limited.system,undefined);
+    assert.equal(translationCalls,0);
+    await assert.rejects(read({path:"system.description.value"}),/Permission denied|Accès refusé/);
+    ownership="NONE";
+    const denied=await read({});
+    assert.equal(typeof denied,"string");
+    assert.equal(translationCalls,0);
+    ownership="OBSERVER";
+    assert.equal(await read({path:"name"}),"Translated");
+    assert.ok(translationCalls>0);
+    ownership="LIMITED";
+    assert.equal(await read({path:"name"}),"Visible title");
+    await assert.rejects(read({path:"system.description.value"}),/Permission denied|Accès refusé/);
+    await assert.rejects(read({parent:"Actor.root",type:"Item"}),/root compendium/);
+  } finally {globalThis.fetch=originalFetch;}
+});
