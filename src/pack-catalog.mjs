@@ -11,7 +11,7 @@ export async function packIndex(fs, pack) {
   const current = (await packsOf(fs)).find(p => p.id === pack.id && p.type === pack.type);
   if (!current) return [];
   if (!fs._idx.has(pack.id)) {
-    const fields = ["_id", "name", "type", "img", "system.level", "system.rarity", "system.price"];
+    const fields = ["_id", "name", "type", "img", "system.level", "system.rarity", "system.price", "system.source.rules"];
     let idx = [];
     try { idx = await fs.doc("get", pack.type, { pack: pack.id, query: {}, index: true, indexFields: fields }); } catch { idx = []; }
     const tr = await translations(pack.id);
