@@ -90,6 +90,12 @@ const clientIp = req => {
   return remote === TRUSTED_PROXY && xff ? String(xff).split(",")[0].trim() : remote;
 };
 const recentFails = ip => (fails.get(ip) || []).filter(t => Date.now() - t < 15 * 60 * 1000);
+if (process.env.NO_LISTEN !== "1") setInterval(() => {
+  for (const ip of fails.keys()) {
+    const active = recentFails(ip);
+    if (active.length) fails.set(ip, active); else fails.delete(ip);
+  }
+}, 60000).unref();
 
 // ---------- helpers ----------
 const num0 = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -442,11 +448,17 @@ const randomId = () => { const c = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqr
 const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 const setPath = setSafePath;
 
+// A shared GM account may answer player rules questions, never act as a GM
+// on a player's behalf. Other operations require actual player credentials.
+const sharedRulesOnly = (fs, audience) => audience === "player" && (Number(fs.user?.role) || 0) >= GM_ROLE;
+const rulesOnlyTool = name => ["rules_list_sources", "rules_search", "rules_read_page", "next_page"].includes(name);
+const pageOwner = (fs, audience) => JSON.stringify([fs.userId, Number(fs.user?.role) || 0, audience === "player" ? "player" : "default"]);
+
 export function makeServer(fs, rulesAudience) {
   const server = new Server({ name: "foundry-vtt", version: "1.0.0" },
     { capabilities: { tools: {} }, instructions: serverInstructions() });
   const isGM = (Number(fs.user?.role) || 0) >= GM_ROLE;
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS.filter(t => !t.gm || isGM).map(({ gm, ...t }) => t) }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS.filter(t => (!t.gm || isGM) && (!sharedRulesOnly(fs, rulesAudience) || rulesOnlyTool(t.name))).map(({ gm, ...t }) => t) }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => handleTool(fs, params, { rulesAudience }));
   return server;
 }
@@ -454,12 +466,13 @@ export function makeServer(fs, rulesAudience) {
 export async function handleTool(fs, params, context = {}) {
   const r = await runTool(fs, params, context);
   if (!r?.[OUT]) return r;
-  return { content: [{ type: "text", text: r.value === undefined ? message("(empty)", "(vide)") : render(responseAliases(params.name, r.value), fs.userId) }] };
+  return { content: [{ type: "text", text: r.value === undefined ? message("(empty)", "(vide)") : render(responseAliases(params.name, r.value), pageOwner(fs, context.rulesAudience)) }] };
 }
 
 async function runTool(session, params, { rulesAudience } = {}) {
   // comptes non MJ : lectures filtrées selon les droits Foundry (voir access.mjs) ; `session` (non filtrée) ne sert
   // qu'au calcul des cibles de use_item / apply_damage (CA, sauvegardes), qui ne renvoie pas les fiches des cibles.
+  if (sharedRulesOnly(session, rulesAudience) && !rulesOnlyTool(params.name)) return { isError: true, content: [{ type: "text", text: "Player requests with shared GM credentials are restricted to rules lookup; use the player’s own Foundry credentials for world operations." }] };
   const fs = restrictedSession(session);
   if (!params.name.startsWith("rules_")) {
     try { await refreshUnits(fs); } catch { /* pas bloquant */ }
@@ -537,7 +550,7 @@ async function runTool(session, params, { rulesAudience } = {}) {
             next_offset: end < total ? end : null, documents: page,
             ...(incrementalChat ? { latest_timestamp: latestTimestamp < 0 ? null : latestTimestamp } : {}) });
         }
-        case "next_page": return out(nextPage(a.cursor, fs.userId));
+        case "next_page": return out(nextPage(a.cursor, pageOwner(fs, rulesAudience)));
         case "get_document": {
           // le filtre _id n'est pas appliqué par Foundry sur les collections embarquées : on filtre ici
           const d = (await fs.doc("get", a.type, { query: { _id: a.id }, ...parentOpt(a.parent, a.pack) })).find(x => x._id === a.id);
