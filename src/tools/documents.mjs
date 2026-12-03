@@ -6,8 +6,7 @@ import { message } from "../i18n.mjs";
 import { render, nextPage, scopeForCursor, MAX_OUT } from "../paging.mjs";
 import { diffUpdates, saveSnapshot, currentDocs } from "../snapshots.mjs";
 import { currentRulesCursorScope } from "../rules-api.mjs";
-import { isStub, limitedError } from "../access.mjs";
-import { ROLES, getPath, out, pick, matches, parentOpt, norm, pageOwner } from "../tool-context.mjs";
+import { ROLES, out, pick, matches, parentOpt, norm, pageOwner } from "../tool-context.mjs";
 
 export async function runDocuments({ fs, session, params, a, rulesAudience, runTool }) {
   switch (params.name) {
