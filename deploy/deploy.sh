@@ -94,6 +94,11 @@ $dirty"
     return 0
   fi
 
+  if [[ "${REQUIRE_CI:-0}" == 1 ]] && ! ci_approved "$target"; then
+    log 4 "$SERVICE: waiting for successful push CI for ${target:0:7}; no checkout changed"
+    return 0
+  fi
+
   local deps=0
   if ! as_owner git diff --quiet "$prev" "$target" -- package.json package-lock.json \
      || [[ ! -d "$REPO_DIR/node_modules" ]]; then
@@ -131,6 +136,22 @@ as_owner() {
     npm_config_cache="$OWNER_HOME/npm" npm_config_update_notifier=false "$@")
 }
 
+ci_approved() {
+  local target="$1"
+  [[ "${CI_REPO:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "${CI_WORKFLOW:-}" =~ ^[A-Za-z0-9_.-]+[.]ya?ml$ ]] || return 1
+  [[ "$target" =~ ^[a-f0-9]{40}$ ]] || return 1
+  curl -fsS --proto '=https' --max-time 15 \
+    "https://api.github.com/repos/$CI_REPO/actions/workflows/$CI_WORKFLOW/runs?head_sha=$target&event=push&per_page=10" |
+    node -e 'let s=""; process.stdin.on("data", c=>s+=c); process.stdin.on("end",()=>{
+      try {
+        const [sha, branch] = process.argv.slice(1);
+        const runs=JSON.parse(s).workflow_runs.filter(r=>r.head_sha===sha && r.head_branch===branch && r.event==="push");
+        const latest=runs.sort((a,b)=>b.id-a.id)[0];
+        process.exitCode=latest?.status==="completed" && latest.conclusion==="success"?0:1;
+      } catch { process.exitCode=1; }
+    });' "$target" "$BRANCH"
+}
+
 deploy_steps() {
   local deps="$1"
   if [[ "$deps" == 1 ]]; then
@@ -163,9 +184,17 @@ mcp_probe() {
     -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
     --data "$body" "$url")"
   if [[ -n "${MCP_AUTH_FILE:-}" ]]; then
-    [[ "$code" == 200 ]] && grep -q '"serverInfo"' "$STATE_DIR/$SERVICE.probe"
+    [[ "$code" == 200 ]] && grep -q '"serverInfo"' "$STATE_DIR/$SERVICE.probe" || return 1
+    curl -fsS --max-time 20 "${auth[@]}" \
+      -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+      --data '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"world_info","arguments":{}}}' "$url" |
+      node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{try{
+        const r=JSON.parse(s); if(r.error||r.result?.isError)throw Error();
+        const t=JSON.parse(r.result.content.find(c=>c.type==="text").text);
+        process.exitCode=typeof t.world?.id==="string"&&(!process.argv[1]||t.world.id===process.argv[1])?0:1;
+      }catch{process.exitCode=1;}});' "${MCP_EXPECTED_WORLD:-}"
   else
-    [[ "$code" == 401 ]] # the MCP handler answers and asks for credentials
+    [[ "${REQUIRE_MCP_AUTH:-0}" != 1 && "$code" == 401 ]] # anonymous probe is explicitly optional
   fi
 }
 
@@ -200,4 +229,4 @@ health_check() {
   log 6 "$SERVICE healthy${url:+ ($url)}"
 }
 
-main "$@"; exit $?
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; exit $?; fi

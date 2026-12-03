@@ -60,3 +60,7 @@ Update the installed script after a change of `deploy/deploy.sh`:
   the change is committed upstream or stashed.
 
 See also [backup/README.md](backup/README.md) for the daily world backup.
+
+### CI and authenticated health gate
+
+Update the installed root-owned deploy script and `/etc/foundry-deploy/*.env` together. Set `REQUIRE_CI=1`, `CI_REPO` and `CI_WORKFLOW` as in the example to require a successful push workflow for the exact candidate SHA. Pending, failed or unavailable CI leaves the checkout unchanged; `--force` does not bypass this gate. Public GitHub API access is required. With an MCP authentication file the probe now performs a read-only `world_info` tool call; `REQUIRE_MCP_AUTH=1` refuses anonymous-only probes and `MCP_EXPECTED_WORLD` optionally checks world identity. A successful agent liveness check still does not certify dialogue functionality.
