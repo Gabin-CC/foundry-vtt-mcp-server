@@ -1,3 +1,4 @@
+import { readDocument } from "../document-read.mjs";
 import { chatTimestamp, compareChatMessages } from "../chat-history.mjs";
 import { GM_ROLE } from "../gm.mjs";
 import { sanitizeItemData, itemWarnings, planKeepIds } from "../repair.mjs";
@@ -68,13 +69,7 @@ export async function runDocuments({ fs, session, params, a, rulesAudience, runT
       const scope = storedScope === null ? null : await currentRulesCursorScope();
       return out(nextPage(a.cursor, owner, scope), scope);
     }
-    case "get_document": {
-      // le filtre _id n'est pas appliqué par Foundry sur les collections embarquées : on filtre ici
-      const d = (await fs.doc("get", a.type, { query: { _id: a.id }, ...parentOpt(a.parent, a.pack) })).find(x => x._id === a.id);
-      if (!d) return out(message(`Not found: ${a.type} ${a.id}`, `Introuvable : ${a.type} ${a.id}`));
-      if (isStub(d) && a.path && !(a.path.split(".")[0] in d)) throw limitedError(d.name);
-      return out(getPath(d, a.path));
-    }
+    case "get_document": return out(await readDocument(fs, a));
     case "create_documents": {
       // comme un import de compendium : identifiants d'avancement/activité/effet corrigés avant création
       // (Foundry v14 exige 16 alphanumériques ; un seul identifiant invalide fait disparaître l'objet de la fiche).
