@@ -174,7 +174,7 @@ test("opaque rules source revision changes on corpus, policy or edition override
   const changed = await list();
   assert.notEqual(changed[0].revision, initial[0].revision);
   assert.deepEqual(changed.map(row => row.id), initial.map(row => row.id));
-  await writeFile(localEditions, JSON.stringify({ [privateSources[0]]: "2024" }));
+  await writeFile(localEditions, JSON.stringify({ version: 1, editions: { [privateSources[0]]: "2024" } }));
   const editions = await list();
   assert.notEqual(editions[0].revision, changed[0].revision);
   await writeFile(localAccess, JSON.stringify({ version: 1, rules_for_all: [] }));
