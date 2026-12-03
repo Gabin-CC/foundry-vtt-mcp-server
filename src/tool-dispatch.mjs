@@ -11,6 +11,7 @@ import { TOOLS } from "./tool-definitions.mjs";
 import { OUT,out,pageOwner,rulesOnlyTool,sharedRulesOnly } from "./tool-context.mjs";
 import { SERVER_VERSION } from "./server-version.mjs";
 import { DEFAULT_TOOL_PROFILE, parseToolProfile, toolVisible } from "./tool-profiles.mjs";
+import { assertCharacterWriteBoundary } from "./character-write-boundary.mjs";
 import { parseMetricsInterval, startToolUsageMetrics, observeToolCall } from "./tool-usage-metrics.mjs";
 import { runRules } from "./tools/rules.mjs";
 import { runDocuments } from "./tools/documents.mjs";
@@ -86,6 +87,10 @@ export async function handleTool(fs, params, context = {}) {
     const tool = TOOLS.find(t => t.name === params.name);
     if (!tool || !toolVisible(tool, fs, context.rulesAudience, profile))
       return { isError: true, content: [{ type: "text", text: message("Tool unavailable in this profile.", "Outil indisponible dans ce profil.") }] };
+  }
+  if (!sharedRulesOnly(fs, context.rulesAudience)) {
+    try { await assertCharacterWriteBoundary(restrictedSession(fs), params.name, params.arguments || {}, profile); }
+    catch (e) { return { isError: true, content: [{ type: "text", text: e.message }] }; }
   }
   const r = await runTool(fs, params, context);
   if (!r?.[OUT]) return r;
