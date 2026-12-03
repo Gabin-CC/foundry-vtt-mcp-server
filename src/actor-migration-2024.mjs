@@ -5,13 +5,6 @@
  */
 import { discoverRootSources2024, publisherRootPack } from "./root-sources-2024.mjs";
 const ROOTS = ["class", "subclass", "race", "background"];
-const OFFICIAL_PACKS = new Set(["dnd5e.classes24", "dnd5e.origins24"]);
-const WORLD_PACKS = {
-  class: "world.classes-and-sous-classes",
-  subclass: "world.classes-and-sous-classes",
-  race: "world.especes",
-  background: "world.historiques"
-};
 
 const idOf = item => String(item?.system?.identifier || "").trim().toLowerCase();
 const sourceOf = item => item?._stats?.compendiumSource || item?.flags?.dnd5e?.sourceId ||
@@ -30,19 +23,6 @@ const entry = (pack, item) => ({
   ...(item.type === "subclass" ? { classe: String(item.system?.classIdentifier || "").toLowerCase() } : {})
 });
 const sortEntries = list => list.sort((a, b) => a.uuid.localeCompare(b.uuid));
-
-async function indexPack(fs, pack, failures) {
-  try {
-    const docs = await fs.doc("get", "Item", { pack, query: {}, index: true,
-      indexFields: ["_id", "name", "type", "system.identifier", "system.classIdentifier",
-        "system.source.rules", "flags.plutonium.source"] });
-    if (!Array.isArray(docs)) throw new Error("The compendium returned no index array.");
-    return docs.filter(x => x && /^[A-Za-z0-9]{16}$/.test(x._id || "") && ROOTS.includes(x.type));
-  } catch {
-    failures.push({ code: "compendium_inaccessible", pack });
-    return [];
-  }
-}
 
 function exactMatch(owned, available) {
   const identifier = idOf(owned);

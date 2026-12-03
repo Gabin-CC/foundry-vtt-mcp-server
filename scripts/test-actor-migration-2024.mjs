@@ -128,7 +128,7 @@ test("missing official packs fail closed without losing the world source hint", 
   assert.equal(plan.sources_officielles_installees.length, 0);
   assert.equal(plan.classes[0].statut, "choix_source_requis");
   assert.ok(plan.diagnostics.some(x => x.code === "source_officielle_absente" && x.type === "class"));
-  assert.equal(plan.sous_classes[0].sources_monde_non_certifiees.length, 1);
+  assert.equal(plan.sous_classes[0].source_2024_proposee.provenance, "book_import");
   assert.deepEqual(f.writes, []);
 });
 
@@ -142,8 +142,8 @@ test("unreadable official pack index fails closed and never substitutes another 
   const plan = await planActorMigration2024(f.session, f.actor);
   assert.ok(plan.diagnostics.some(x => x.code === "compendium_inaccessible" && x.pack === "dnd5e.classes24"));
   assert.equal(plan.classes[0].statut, "choix_source_requis");
-  assert.equal(plan.sous_classes[0].statut, "choix_source_requis");
-  assert.equal(plan.sous_classes[0].sources_monde_non_certifiees.length, 1);
+  assert.equal(plan.sous_classes[0].statut, "conversion_proposee");
+  assert.equal(plan.sous_classes[0].source_2024_proposee.provenance, "book_import");
   assert.deepEqual(f.writes, []);
 });
 

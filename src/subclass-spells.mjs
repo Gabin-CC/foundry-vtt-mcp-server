@@ -29,10 +29,10 @@ export function isOfficial2024ClassUuid(uuid) {
 export async function verifySubclass(fs, sub, parent) {
   const uuid = sourceUuid(sub);
   let evidence;
-  try { evidence=await loadRoot2024(fs,uuid,{type:"subclass",parent:rootIdentifier(parent),load:fetchUuid}); }
+  try { evidence=await loadRoot2024(fs,uuid,{load:fetchUuid}); }
   catch(error) { return { ...(ITEM_UUID.test(uuid||"")?{source:uuid}:{}), reason:`No verifiable 2024 book source: ${error.message}.` }; }
   const doc=evidence.doc;
-  if(rootIdentifier(doc)!==rootIdentifier(sub)||parentIdentifier(doc)!==parentIdentifier(sub))
+  if(doc.type!=="subclass"||rootIdentifier(doc)!==rootIdentifier(sub)||parentIdentifier(doc)!==parentIdentifier(sub)||parentIdentifier(doc)!==rootIdentifier(parent))
     return {mismatch:true,source:uuid,reason:"The recorded subclass source disagrees with its class, identifier or edition."};
   return {source:uuid,doc,book:evidence.evidence.book};
 

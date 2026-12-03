@@ -59,10 +59,11 @@ export async function loadRoot2024(fs,uuid,{type,parent,load}={}){
   if(!m)throw Error("Expected an exact 2024 character-origin compendium UUID.");
   const pack=((await fs.worldData()).packs||[]).find(p=>p.id===m[1]&&p.type==="Item");
   if(!pack)throw Error("The exact source compendium "+m[1]+" is unavailable.");
+  if(typeof load!=="function")throw Error("Source loader required.");
   const doc=await load(fs,uuid);
-  if(doc.__pack!==m[1]||doc._id!==m[2])throw Error("The exact source compendium "+m[1]+" is unavailable; refusing cross-pack fallback.");
+  if(!doc||doc.__pack!==m[1]||doc._id!==m[2])throw Error("The exact source compendium "+m[1]+" is unavailable; refusing cross-pack fallback.");
   if(type&&doc.type!==type)throw Error(uuid+" is "+doc.type+", expected "+type+".");
-  if(parent&&parentIdentifier(doc)!==parent)throw Error("Subclass does not belong to the selected class: "+uuid);
+  if(type==="subclass"&&parent!==undefined&&(!parent||parentIdentifier(doc)!==parent))throw Error("Subclass does not belong to the selected class: "+uuid);
   const evidence=rootEvidence2024(pack,doc);
   if(!evidence.ok)throw Error(uuid+": "+evidence.reason);
   if(evidence.kind==="maintained"){

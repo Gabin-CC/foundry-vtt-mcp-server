@@ -38,3 +38,14 @@ test("2024 advancement offers every eligible source, not a single hardcoded SRD 
   assert.ok(p.pending[0].options.some(x=>x.includes(uuid("world.subs","light"))));
   assert.ok(p.pending[0].options.some(x=>x.includes(uuid("plutonium.extra","light"))));
 });
+
+test("maintained source requires a linked, accessible 2024 book original",async()=>{
+  const {fs,packs,load}=fixture();
+  const original=uuid("world.subs","blade");
+  const correction={...sub("blade2024","wizard","FRHoF"),flags:{vecna:{custom:{remplace:original,maintenu:"manual",version:1}}}};
+  packs["correctifs-dnd5e-2024.classes"]=[correction];
+  const chosen=uuid("correctifs-dnd5e-2024.classes","blade2024");
+  assert.equal((await loadRoot2024(fs,chosen,{type:"subclass",parent:"wizard",load})).evidence.kind,"maintained");
+  packs["world.subs"].find(x=>x.name==="blade").system.source.book="";
+  await assert.rejects(loadRoot2024(fs,chosen,{type:"subclass",parent:"wizard",load}),/identified/);
+});
