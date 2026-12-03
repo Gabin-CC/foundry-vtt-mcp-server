@@ -152,8 +152,13 @@ export function restrictedSession(fs) {
   const user = { _id: fs.userId, role: fs.user?.role };
   if (isGM(user)) return fs;
   const raw = (...args) => fs.doc(...args);
-  let packsP = null, journalsP = null;
-  const packs = () => (packsP ??= fs.worldData().then(w => w?.packs || []));
+  let worldP = null, journalsP = null;
+  // Each tool request gets one fresh authorization view. Cached content must
+  // never decide whether its own pack is still readable.
+  const currentWorld = () => (worldP ??= fs.worldData({ fresh: true }));
+  const packs = () => currentWorld().then(w => w?.packs || []);
+  const localCache = new Map();
+  const catalogFields = new Set(["_packs", "_packsAt", "_idx", "_packs2", "_knownNames"]);
   const packOf = async id => (await packs()).find(p => p.id === id);
   const journals = () => (journalsP ??= raw("get", "JournalEntry", { query: {} }).then(list => new Map(list.map(j => [j._id, j]))).catch(() => new Map()));
   const ctxFor = async () => {
@@ -240,7 +245,7 @@ export function restrictedSession(fs) {
     return filterWorld(type, res);
   }
   async function worldData() {
-    const w = await fs.worldData();
+    const w = await currentWorld();
     if (!w || !Array.isArray(w.packs)) return w;
     return { ...w, packs: w.packs.filter(p => packLevel(p, user) >= LEVEL.LIMITED) };
   }
@@ -250,10 +255,14 @@ export function restrictedSession(fs) {
       if (key === "worldData") return worldData;
       if (key === "restricted") return true;
       if (key === "raw") return target;
+      if (catalogFields.has(key)) return localCache.get(key);
       const v = Reflect.get(target, key, target);
       return typeof v === "function" ? v.bind(target) : v;
     },
-    set(target, key, value) { return Reflect.set(target, key, value, target); }
+    set(target, key, value) {
+      if (catalogFields.has(key)) { localCache.set(key, value); return true; }
+      return Reflect.set(target, key, value, target);
+    }
   });
 }
 

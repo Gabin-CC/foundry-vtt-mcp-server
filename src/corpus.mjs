@@ -7,6 +7,7 @@
 import { translations, trFor, localizeItem } from "./dnd5e.mjs";
 import { textFields, applyBabele, plain, detectLang, norm, snippet } from "./texts.mjs";
 import { message } from "./i18n.mjs";
+import { GM_ROLE, LEVEL, packLevel } from "./access.mjs";
 
 export const WORLD_TYPES = ["Actor", "Item", "JournalEntry", "RollTable", "Cards", "Scene", "Macro", "Playlist"];
 const PACK_TTL = 10 * 60 * 1000;
@@ -83,7 +84,16 @@ export async function packCorpus(fs, pack) {
   const session = fs.raw || fs;
   let sessionCache = packCache.get(session);
   if (!sessionCache) { sessionCache = new Map(); packCache.set(session, sessionCache); }
-  const key = `${Number(fs.user?.role) || 0}|${pack.id}`;
+  const role = Number(fs.user?.role) || 0;
+  let level = LEVEL.OWNER;
+  if (role < GM_ROLE) {
+    // The restricted proxy shares a fresh world view within this tool call.
+    const current = (await fs.worldData()).packs?.find(p => p.id === pack.id && p.type === pack.type);
+    level = packLevel(current, fs.user);
+    if (level < LEVEL.LIMITED) return { records: [], links: [], count: 0, translated: false };
+  }
+  const key = `${role}|${level}|${pack.id}`;
+  // Never reuse a full-content cache after downgrade to LIMITED.
   const c = sessionCache.get(key);
   if (c && Date.now() - c.at < PACK_TTL) return c.data;
   let docs = [];

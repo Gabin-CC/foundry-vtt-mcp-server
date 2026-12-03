@@ -539,3 +539,25 @@ test("gm_sync_items : index de repli construit à la demande, en parallèle, une
   assert.equal(indexCalls, 3, "index réutilisé d'une session à l'autre");
   assert.equal(r.complets, 1);
 });
+
+test("confidentialité : révocation des droits de pack dans une session existante", async () => {
+  const packId = "world.revoked", pack = { id: packId, type: "Item", ownership: { PLAYER: "OBSERVER" } };
+  const secret = { _id: id("revokeditem"), name: "Visible Before", type: "loot",
+    system: { description: { value: "<p>synthetic revocation marker</p>" } } };
+  const { session, writes } = fakeWorld({role:1,packs:[pack],packDocs:{[packId]:[secret]}});
+  let freshCalls = 0;
+  session.worldData = async ({fresh}={}) => {
+    if (fresh) freshCalls++;
+    return {packs:[structuredClone(pack)]};
+  };
+  const query = () => call(session,"search_text",{scope:"packs",query:"synthetic revocation marker"});
+  assert.equal((await query()).body.total,1);
+  pack.ownership.PLAYER = "LIMITED";
+  assert.equal((await query()).body.total,0);
+  assert.equal((await call(session,"search_compendium",{query:"Visible Before"})).body.total,1);
+  pack.ownership.PLAYER = "NONE";
+  assert.equal((await query()).body.total,0);
+  assert.equal((await call(session,"search_compendium",{query:"Visible Before"})).body.total,0);
+  assert.ok(freshCalls>=5);
+  assert.deepEqual(writes,[]);
+});
