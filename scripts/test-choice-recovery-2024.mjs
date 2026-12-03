@@ -48,3 +48,56 @@ test("inventory records values per owned advancement, including colliding keys",
   assert.deepEqual(r.conflicts,["old4@4"]);
   assert.equal(r.choices.filter(x=>x.key==="old4@4").length,2);
 });
+
+const id=s=>(s.replace(/[^A-Za-z0-9]/g,"")+"0000000000000000").slice(0,16);
+function importedFixture(){
+  const mk=(type,name,level)=>({_id:id(name),name,type,system:{identifier:name,level,source:{rules:"2024",book:"PHB 2024"}},flags:{plutonium:{source:"XPHB",hash:name+"_xphb"}}});
+  const spell=mk("spell","fixture-spell",1),feat=mk("feat","fixture-feat");
+  const pack="world.imports",docs=[spell,feat],uuid=d=>"Compendium."+pack+".Item."+d._id;
+  const fs={async worldData(){return {packs:[{id:pack,type:"Item",packageName:"world"}]};},
+    async doc(action,type,o){assert.equal(action,"get");return structuredClone(docs.filter(d=>!o.query?._id||d._id===o.query._id));}};
+  return {fs,spell,feat,docs,uuid};
+}
+test("source-less class spell from identified book maps to exact eligible pool, never to another level",async()=>{
+  const f=importedFixture(),source=structuredClone(actor);
+  source.items.push({...structuredClone(f.spell),_id:id("ownedspell"),system:{...f.spell.system,sourceClass:"cleric",prepared:1}});
+  const p={id:"spells:prepared",type:"Spells",nombre:1,choice_context:ctx,options:[f.uuid(f.spell)]};
+  const plan=async(_,input)=>({pret:!!input.choices[p.id],choix_requis:input.choices[p.id]?[]:[p]});
+  const r=await recoverBuildChoices(f.fs,source,{},plan);
+  assert.deepEqual(r.choices[p.id],[f.uuid(f.spell)]);
+  source.items.at(-1).system.level=2;
+  const bad=await recoverBuildChoices(f.fs,source,{},plan);
+  assert.equal(bad.pret,false);
+});
+test("linked Plutonium sibling feature recovers a choice but unrelated owned feat is never selected",async()=>{
+  const f=importedFixture(),source=structuredClone(actor);
+  const owner={_id:id("owner"),type:"feat",system:{identifier:"versatile"},flags:{dnd5e:{advancementOrigin:"race.grant"}}};
+  const child={...structuredClone(f.feat),_id:id("ownedfeat"),flags:{...f.feat.flags,dnd5e:{advancementOrigin:"race.grant"}}};
+  source.items.push(owner,child);
+  const p={id:"newchoice",type:"ItemChoice",niveau:0,nombre:1,choice_context:{owner_type:"feat",owner_identifier:"versatile"},options:[f.uuid(f.feat)]};
+  const plan=async(_,input)=>({pret:!!input.choices[p.id],choix_requis:input.choices[p.id]?[]:[p]});
+  assert.deepEqual((await recoverBuildChoices(f.fs,source,{},plan)).choices[p.id],[f.uuid(f.feat)]);
+  child.flags.dnd5e.advancementOrigin="other.grant";
+  assert.equal((await recoverBuildChoices(f.fs,source,{},plan)).pret,false);
+});
+test("missing ASI level stays unresolved even when a general feat is owned",async()=>{
+  const f=importedFixture(),source=structuredClone(actor);
+  source.items.push({...f.feat,system:{...f.feat.system,type:{value:"feat",subtype:"general"}}});
+  const r=await recoverBuildChoices(f.fs,source,{},planner);
+  const missing=r.recuperation_choix.unresolved.find(x=>x.id==="new12@12");
+  assert.equal(missing.reason,"asi_or_feat_acquisition_level_unknown");
+  assert.equal(missing.candidates[0].acquisition_level,null);
+  assert.ok(!r.choices["new12@12"]);
+});
+
+test("duplicate matching imported spells with the same hash remain ambiguous",async()=>{
+  const f=importedFixture(),source=structuredClone(actor);
+  source.items.push({...structuredClone(f.spell),_id:id("ownedspell"),system:{...f.spell.system,sourceClass:"cleric",prepared:1}});
+  const duplicate={...structuredClone(f.spell),_id:id("duplicate")};
+  f.docs.push(duplicate);
+  const p={id:"spells:prepared",type:"Spells",nombre:1,choice_context:ctx,options:[f.uuid(f.spell),f.uuid(duplicate)]};
+  const plan=async(_,input)=>({pret:!!input.choices[p.id],choix_requis:input.choices[p.id]?[]:[p]});
+  const result=await recoverBuildChoices(f.fs,source,{},plan);
+  assert.equal(result.pret,false);
+  assert.ok(!result.choices[p.id]);
+});

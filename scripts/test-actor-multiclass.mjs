@@ -645,3 +645,21 @@ test("canonical progression rejects ambiguous class selection and level jumps wi
   }
   assert.deepEqual(f.writes,[]);
 });
+
+test("progress_actor recovers a changed ASI key from a distinct original, previews without writes, and retains exact class scope",async()=>{
+  const f=fixture(),originalId="originalChoice01";
+  f.actor.items.push(classDoc(FIGHTER,"fighter",3,{newASI:{_id:"newASI",type:"AbilityScoreImprovement",level:4,configuration:{points:2,cap:2},value:{}}}));
+  const original={_id:originalId,name:"Original",type:"character",items:[
+    classDoc(FIGHTER,"fighter",4,{oldASI:{_id:"oldASI",type:"AbilityScoreImprovement",level:4,value:{type:"asi",assignments:{str:2}}}}),
+    classDoc(PALADIN,"paladin",8,{otherASI:{_id:"otherASI",type:"AbilityScoreImprovement",level:4,value:{type:"asi",assignments:{cha:2}}}})]};
+  const before=structuredClone(original),doc=f.fs.doc.bind(f.fs);
+  f.fs.doc=async(action,type,opts={})=>{
+    if(action==="get"&&type==="Actor"&&opts.query?._id===originalId)return [structuredClone(original)];
+    return doc(action,type,opts);
+  };
+  const r=await call(f.fs,"progress_actor",{actor:ACTOR,item:FIGHTER,level:4,choices_from:originalId,apply:false});
+  assert.equal(r.pret,true);
+  assert.deepEqual(r.choices["newASI@4"],{str:2});
+  assert.deepEqual(f.writes,[]);
+  assert.deepEqual(original,before);
+});

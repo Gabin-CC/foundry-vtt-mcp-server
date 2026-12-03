@@ -2,8 +2,9 @@
 // Never guess an ASI/feat allocation from final ability scores.
 import { recordedActorChoices } from "./advancement-replay.mjs";
 import { fetchUuid } from "./advancement.mjs";
-import { verifiedSource2024 } from "./book-sources.mjs";
+import { verifiedSource2024, book2024 } from "./book-sources.mjs";
 const UUID=/^Compendium\.([^.]+\.[^.]+)\.Item\.([A-Za-z0-9]{16})$/;
+const hash=i=>String(i?.flags?.plutonium?.hash||"").trim().toLowerCase();
 const src=i=>i?._stats?.compendiumSource||i?.flags?.dnd5e?.sourceId||i?.flags?.core?.sourceId||null;
 const norm=s=>String(s||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
 const ident=i=>norm(i?.system?.identifier);
@@ -14,12 +15,16 @@ const optionUuids=p=>uniq((p.options||[]).flatMap(x=>String(x).match(/Compendium
 export function recordedMigrationInventory(actor){
   const {records,conflicts}=recordedActorChoices(actor,null,{allowConflicts:true});
   const byId=new Map((actor.items||[]).map(i=>[i._id,i]));
-  return {choices:records.map(r=>({...r,owner_name:byId.get(r.owner_id)?.name,owner_type:byId.get(r.owner_id)?.type,
+  const classes=(actor.items||[]).filter(i=>i.type==="class");
+  const primary=classes.filter(i=>i._id===actor.system?.details?.originalClass);
+  return {chronology:{primary_class:classes.length===1?ident(classes[0]):primary.length===1?ident(primary[0]):null,
+    exact_order_known:classes.length===1, requires_explicit_order:classes.length>1},choices:records.map(r=>({...r,owner_name:byId.get(r.owner_id)?.name,owner_type:byId.get(r.owner_id)?.type,
     owner_identifier:ident(byId.get(r.owner_id)),owner_source:src(byId.get(r.owner_id))})),conflicts,
     classes:(actor.items||[]).filter(i=>i.type==="class").map(i=>({id:i._id,identifier:ident(i),level:Number(i.system?.levels),
       hp:structuredClone(advs(i).find(a=>a.type==="HitPoints")?.value||{})})),
+    unplaced_general_feats:(actor.items||[]).filter(i=>i.type==="feat"&&i.system?.type?.value==="feat"&&i.system?.type?.subtype==="general"&&!i.flags?.dnd5e?.advancementOrigin).map(i=>({id:i._id,identifier:ident(i),source:src(i),hash:hash(i),book:book2024(i).ok?book2024(i).book:null,acquisition_level:null})),
     spells:(actor.items||[]).filter(i=>i.type==="spell").map(i=>({id:i._id,source:src(i),identifier:ident(i),
-      class:i.system?.sourceClass||null,level:Number(i.system?.level),prepared:i.system?.prepared??null}))};
+      class:i.system?.sourceClass||null,level:Number(i.system?.level),prepared:i.system?.prepared??null,hash:hash(i),book:book2024(i).ok?book2024(i).book:null}))};
 }
 function ownerFor(items,p){
   const ctx=p.choice_context;
@@ -51,22 +56,81 @@ async function exact2024(fs,uuid,type){
   return !!(e.ok&&e.doc?._id===m[2]&&e.doc?.__pack===m[1]&&
     e.doc?.system?.source?.rules==="2024"&&(!type||e.doc.type===type));
 }
+// An embedded document with no compendium UUID can still identify a book
+// import; never resolve by translated name, nor let an unrelated local ID
+// stand in for a compendium UUID.
+function embeddedIdentity(doc){
+  if(!doc||!ident(doc))return null;
+  const book=book2024(doc);
+  return {type:doc.type,id:ident(doc),hash:hash(doc),book:book.ok?book.book:null,level:doc.type==="spell"?Number(doc.system?.level):null};
+}
 async function choiceIdentity(fs,items,uuid){
-  const owners=items.filter(i=>src(i)===uuid);
-  if(owners.length&&uniq(owners.map(i=>i.type+":"+ident(i))).length===1&&ident(owners[0]))return {type:owners[0].type,id:ident(owners[0])};
+  const local=/^\.([A-Za-z0-9]{16})$/.exec(uuid||"");
+  const matches=local?items.filter(i=>i._id===local[1]):items.filter(i=>src(i)===uuid);
+  if(matches.length===1){
+    const value=embeddedIdentity(matches[0]);
+    if(value&&(!local||value.book))return value;
+  }
   const m=UUID.exec(uuid||"");if(!m)return null;
-  try{const d=await fetchUuid(fs,uuid);if(d.__pack!==m[1]||d._id!==m[2]||!ident(d))return null;return {type:d.type,id:ident(d)};}catch{return null;}
+  try{const d=await fetchUuid(fs,uuid);if(d.__pack!==m[1]||d._id!==m[2])return null;return embeddedIdentity(d);}catch{return null;}
+}
+// Read indexed identities once per pack rather than downloading every
+// unrelated spell/feat. Exact source is verified only for matching candidates.
+async function candidateIdentity(fs,uuid,cache){
+  const m=UUID.exec(uuid||"");if(!m)return null;
+  const key="pack:"+m[1];
+  if(!cache.has(key)){
+    let rows=[];
+    try{rows=await fs.doc("get","Item",{pack:m[1],query:{},index:true,indexFields:["_id","type","system.identifier","system.level","system.source.rules","system.source.book","flags.plutonium.source","flags.plutonium.hash"]});}catch{}
+    cache.set(key,new Map((Array.isArray(rows)?rows:[]).map(d=>[d._id,embeddedIdentity(d)])));
+  }
+  const indexed=cache.get(key).get(m[2]);
+  if(indexed)return indexed;
+  // Some Foundry indexes omit nested metadata. Full read only as fallback.
+  if(!cache.has(uuid))cache.set(uuid,await choiceIdentity(fs,[],uuid));
+  return cache.get(uuid);
+}
+async function resolveIdentity(fs,old,options,cache){
+  if(!old)return null;
+  const matches=[];
+  for(const candidate of options){
+    const c=await candidateIdentity(fs,candidate,cache);
+    if(c?.type!==old.type||c.id!==old.id||(old.type==="spell"&&c.level!==old.level))continue;
+    if(old.book&&c.book&&old.book!==c.book)continue;
+    if(await exact2024(fs,candidate,old.type))matches.push({uuid:candidate,hash:c.hash});
+  }
+  const hashed=old.hash?matches.filter(m=>m.hash===old.hash):[];
+  return hashed.length===1?hashed[0].uuid:hashed.length>1?null:matches.length===1?matches[0].uuid:null;
 }
 async function translateOption(fs,items,uuid,options,cache){
   if(options.includes(uuid)&&await exact2024(fs,uuid))return uuid;
-  const old=await choiceIdentity(fs,items,uuid);if(!old)return null;
-  const matches=[];
-  for(const candidate of options){
-    let c=cache.get(candidate);
-    if(c===undefined){c=await choiceIdentity(fs,[],candidate);cache.set(candidate,c);}
-    if(c?.type===old.type&&c.id===old.id&&await exact2024(fs,candidate,old.type))matches.push(candidate);
+  return resolveIdentity(fs,await choiceIdentity(fs,items,uuid),options,cache);
+}
+// Imported grants often store ".<embedded ID>" instead of an Item UUID.
+// Recover a linked choice only when the old item's grant/lineage proves
+// ownership and the new planner's eligible pool identifies a unique source.
+function linkedItems(items,owner,allowSibling){
+  const origin=owner.flags?.dnd5e?.advancementOrigin;
+  const byId=new Map(items.map(i=>[i._id,i]));
+  const direct=new Set();
+  for(const a of advs(owner))if(a.type==="ItemGrant")
+    for(const [id,value] of Object.entries(a.value?.added||{}))
+      if(value==="."+id||src(byId.get(id))===value)direct.add(id);
+  return items.filter(i=>i._id!==owner._id&&(
+    direct.has(i._id)||i.flags?.dnd5e?.advancementOrigin?.startsWith(owner._id+".")||
+    (allowSibling&&origin&&i.flags?.dnd5e?.advancementOrigin===origin)));
+}
+async function implicitItemChoice(fs,items,owner,p,cache){
+  const options=optionUuids(p),found=[];
+  for(const child of linkedItems(items,owner,owner.type==="feat")){
+    const identity=embeddedIdentity(child);
+    if(!identity?.book)continue;
+    const mapped=await resolveIdentity(fs,identity,options,cache);
+    if(mapped)found.push({id:child._id,uuid:mapped});
   }
-  return matches.length===1?matches[0]:null;
+  if(found.length!==p.nombre||uniq(found.map(f=>f.uuid)).length!==found.length)
+    return {reason:"implicit_item_choice_missing_or_ambiguous",candidates:found};
+  return {value:found.map(f=>f.uuid),evidence:{owner_id:owner._id,kind:"linked_book_import",items:found.map(f=>f.id)}};
 }
 async function proposal(fs,actor,inventory,p,cache){
   const items=actor.items||[];
@@ -77,9 +141,13 @@ async function proposal(fs,actor,inventory,p,cache){
       (mode==="cantrips"?s.level===0:mode==="prepared"?s.level>0&&Number(s.prepared)===1:s.level>0&&Number(s.prepared)===0));
     const options=optionUuids(p),values=[];
     for(const row of rows){
-      if(!row.source)continue;
-      if(options.includes(row.source)&&await exact2024(fs,row.source,"spell"))values.push(row.source);
-      else if(row.identifier){const found=await translateOption(fs,items,row.source,options,cache);if(found)values.push(found);}
+      if(row.source&&options.includes(row.source)&&await exact2024(fs,row.source,"spell"))values.push(row.source);
+      else if(row.identifier){
+        const embedded=items.find(i=>i._id===row.id);
+        const found=row.source?await translateOption(fs,items,row.source,options,cache):
+          row.book?await resolveIdentity(fs,embeddedIdentity(embedded),options,cache):null;
+        if(found)values.push(found);
+      }
     }
     const selected=uniq(values);
     return selected.length===p.nombre?{value:selected,evidence:"class_attributed_spells"}:{reason:"spell_count_or_source_not_proven",candidates:selected};
@@ -100,14 +168,33 @@ async function proposal(fs,actor,inventory,p,cache){
     if(!found)return {reason:"subclass_source_missing_or_ambiguous"};
     return {value:found.uuid,evidence:evidence||{owner_id:sub._id,kind:"linked_subclass"}};
   }
-  if(picked==null)return {reason:"choice_not_recorded"};
+  if(picked==null){
+    if(p.type==="ItemChoice")return implicitItemChoice(fs,items,owner,p,cache);
+    if(p.type==="AbilityScoreImprovement"&&inventory.unplaced_general_feats.length)
+      return {reason:"asi_or_feat_acquisition_level_unknown",candidates:inventory.unplaced_general_feats};
+    return {reason:"choice_not_recorded"};
+  }
   if(p.type==="AbilityScoreImprovement"){
     if(picked.feat){
-      if(!await exact2024(fs,picked.feat,"feat"))return {reason:"feat_requires_exact_2024_source",candidates:[picked.feat]};
-      const feat=await fetchUuid(fs,picked.feat),old=items.filter(i=>i.type==="feat"&&src(i)===picked.feat);
-      if(old.length!==1||!ident(feat)||ident(feat)!==ident(old[0]))return {reason:"feat_not_uniquely_recorded"};
+      const local=/^\.([A-Za-z0-9]{16})$/.exec(picked.feat);
+      const old=items.filter(i=>i.type==="feat"&&(local?i._id===local[1]:src(i)===picked.feat));
+      if(old.length!==1)return {reason:"feat_not_uniquely_recorded"};
+      let chosen=picked.feat;
+      if(!await exact2024(fs,chosen,"feat")){
+        const identity=embeddedIdentity(old[0]);
+        if(!identity?.book)return {reason:"feat_requires_exact_2024_source",candidates:[picked.feat]};
+        const packs=(await fs.worldData()).packs||[],options=[];
+        for(const pack of packs.filter(p=>p.type==="Item")){
+          let rows=[];try{rows=await fs.doc("get","Item",{pack:pack.id,query:{},index:true,indexFields:["_id","type","system.identifier"]});}catch{}
+          for(const row of rows||[])if(row.type==="feat"&&ident(row)===identity.id&&/^[A-Za-z0-9]{16}$/.test(row._id))options.push("Compendium."+pack.id+".Item."+row._id);
+        }
+        chosen=await resolveIdentity(fs,identity,options,cache);
+        if(!chosen)return {reason:"feat_requires_unique_2024_source",candidates:[picked.feat]};
+      }
+      const feat=await fetchUuid(fs,chosen);
+      if(!ident(feat)||ident(feat)!==ident(old[0]))return {reason:"feat_not_uniquely_recorded"};
       if(Number(feat.system?.prerequisites?.level||0)>Number(p.niveau||0))return {reason:"feat_level_requirement"};
-      return {value:picked,evidence};
+      return {value:{feat:chosen},evidence};
     }
     const entries=Object.entries(picked);
     if(!entries.length||entries.some(([k,v])=>!["str","dex","con","int","wis","cha"].includes(k)||!Number.isInteger(v)||v<1||v>p.max_par_carac||(p.verrouillees||[]).includes(k))||

@@ -167,6 +167,7 @@ export const TOOL_DEFINITIONS = [
       spells: { type: "string", enum: ["none", "selected"], default: "none", description: "selected : choix de sorts vérifiés pour cette classe uniquement." },
       level: { type: "integer", minimum: 1, maximum: 20, description: "Niveau cible de la classe ; exactement le niveau suivant en mode explicite, sinon niveau supérieur pour une classe unique." },
       choices: { type: "object", description: "Choix exacts de la simulation, y compris spells:cantrips, spells:prepared, spells:spellbook et spells:replace lorsque pris en charge." },
+      choices_from: { type: "string", description: "Acteur source distinct et lisible ; récupère les choix prouvés pour le niveau de la classe sélectionnée. Ne déduit pas la chronologie multiclasse." },
       hp: { type: "string", enum: ["avg", "max"], default: "avg" },
       apply: { type: "boolean", default: false, description: "Appliquer à la fiche existante uniquement une fois tous les choix vérifiés" }
     } } },
