@@ -130,8 +130,8 @@ test("new 2024 subclass selection retains the corrected source UUID and rejects 
   const corrected = { id: "correctifs-dnd5e-2024.classes-et-sous-classes", type: "Item" };
   const uuid = `Compendium.${world.id}.Item.${OLD_ID}`;
   const target = `Compendium.${corrected.id}.Item.${NEW_ID}`;
-  const original = { _id: OLD_ID, __pack: world.id, type: "subclass", system: { classIdentifier: "wizard" } };
-  const fixed = { _id: NEW_ID, __pack: corrected.id, type: "subclass", system: { classIdentifier: "wizard", source: { rules: "2024" } },
+  const original = { _id: OLD_ID, __pack: world.id, type: "subclass", system: { identifier: "bladesinger", classIdentifier: "wizard", source: { rules: "2024", book: "FRHoF" } } };
+  const fixed = { _id: NEW_ID, __pack: corrected.id, type: "subclass", system: { identifier: "bladesinger-2024", classIdentifier: "wizard", source: { rules: "2024", book: "FRHoF" } },
     flags: { vecna: { custom: { remplace: uuid, maintenu: "à la main", version: 1 } } } };
   const fs = { async worldData() { return { packs: [world, corrected] }; }, async doc() { return [fixed]; } };
   const load = async (_, value) => value === uuid ? original : fixed;

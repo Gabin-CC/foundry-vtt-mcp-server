@@ -12,7 +12,7 @@ export function publisherRootPack(pack){
 }
 export function rootEvidence2024(pack,doc){
   if(!pack||pack.type!=="Item"||!ROOTS.has(doc?.type)||doc.system?.source?.rules!=="2024")
-    return {ok:false,reason:"Expected a character origin declaring 2024 rules."};
+    return {ok:false,reason:"Expected a character origin declaring D&D 2024 rules."};
   if(doc.type==="subclass"&&(!rootIdentifier(doc)||!parentIdentifier(doc)))
     return {ok:false,reason:"Subclass identifier or parent class is missing."};
   if(publisherRootPack(pack))return {ok:true,kind:"publisher",book:"dnd5e 2024"};
