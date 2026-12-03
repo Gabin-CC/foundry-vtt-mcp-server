@@ -1,3 +1,4 @@
+import { readDocument } from "../document-read.mjs";
 import { fetchUuid, spellLists } from "../advancement.mjs";
 import { ensureCastSpells } from "../cast.mjs";
 import { sanitizeItemData } from "../repair.mjs";
@@ -73,14 +74,7 @@ export async function runCompendium({ fs, session, params, a, rulesAudience, run
       return out({ total: hits.length, ...(rules ? { note: rules } : {}),
         resultats: hits.slice(0, a.limit || 25).map(({ score, _r, _p, ...h }) => h) });
     }
-    case "get_compendium_entry": {
-      const pack = (await packsOf(fs)).find(p => p.id === a.pack);
-      if (!pack) return out(message(`Unknown compendium: ${a.pack}`, `Compendium inconnu : ${a.pack}`));
-      const d = (await fs.doc("get", pack.type, { pack: pack.id, query: { _id: a.id } })).find(x => x._id === a.id);
-      if (!d) return out(message("Entry not found", "Entrée introuvable"));
-      if (isStub(d) && a.path && !(a.path.split(".")[0] in d)) throw limitedError(d.name);
-      return out(getPath(await translateDoc(pack.id, d), a.path));
-    }
+    case "get_compendium_entry": return out(await readDocument(fs, { ...a, translate: true }, { legacyCompendium: true }));
     case "localize_actor": {
       const act = await findActor(fs, a.actor);
       await refreshUnits(fs);
