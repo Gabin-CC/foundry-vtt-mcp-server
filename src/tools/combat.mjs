@@ -59,11 +59,20 @@ export async function runCombat({ fs, session, params, a, rulesAudience, runTool
     }
     case "rest": {
       const actor = await findActor(fs, a.actor);
-      const s = actor.system, d = derive(actor), upd = {}, lines = [];
+      if (!["long", "court"].includes(a.type)) throw new Error(message("Invalid rest type.", "Type de repos invalide."));
+      const s = actor.system, upd = {}, lines = [];
+      const hp = s?.attributes?.hp?.value;
+      if (typeof hp !== "number" || !Number.isFinite(hp) || hp < 1)
+        throw new Error(message("A creature must have at least 1 HP to start a rest (2024 rules).", "Une créature doit avoir au moins 1 PV pour commencer un repos (règles 2024)."));
       const sh = sheet(actor);
       if (a.type === "long") {
         upd["system.attributes.hp.value"] = sh.pv.max; upd["system.attributes.hp.temp"] = 0;
         for (const [k, m] of Object.entries(slotMax(actor))) if (k !== "pactLevel") upd[`system.spells.${k}.value`] = m;
+        const exhaustion = s.attributes?.exhaustion;
+        if (Number.isInteger(exhaustion) && exhaustion > 0) {
+          upd["system.attributes.exhaustion"] = exhaustion - 1;
+          lines.push(message("Exhaustion reduced by one level", "Épuisement réduit d’un niveau"));
+        }
         lines.push(message(`HP restored to ${sh.pv.max}`, `PV restaurés à ${sh.pv.max}`),
           message("Spell slots restored", "Emplacements de sort restaurés"));
       } else {
@@ -77,7 +86,8 @@ export async function runCombat({ fs, session, params, a, rulesAudience, runTool
         const u = {};
         const spent = spentAfterRest(i.system?.uses, rd, per);
         if (spent !== null) u["system.uses.spent"] = spent;
-        if (i.type === "class" && a.type === "long") { const spent = Math.max(0, num0(i.system.hd?.spent) - Math.max(1, Math.floor(num0(i.system.levels) / 2))); u["system.hd.spent"] = spent; }
+        // D&D 2024: recover every spent class Hit Point Die on a Long Rest.
+        if (i.type === "class" && a.type === "long" && num0(i.system?.hd?.spent) > 0) u["system.hd.spent"] = 0;
         for (const [aid, act] of Object.entries(i.system?.activities || {})) {
           const aSpent = spentAfterRest(act.uses, rd, per);
           if (aSpent !== null) u[`system.activities.${aid}.uses.spent`] = aSpent;
