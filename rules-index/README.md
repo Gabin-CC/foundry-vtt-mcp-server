@@ -95,9 +95,12 @@ chapters are indexed as `1000000 + N` and cited `section N`.
 
 ## Install on the server
 
-The MCP reads `RULES_DIR` (default `.rules` in its working directory), or the
-individual files from `RULES_INDEX_PATH` and `RULES_ACCESS_FILE`. A suggested
-location owned by the MCP service account is `/var/lib/foundry-mcp/rules`:
+The systemd service template sets `RULES_DIR=/var/lib/foundry-mcp/rules`,
+outside the checkout. When launched directly without that environment variable,
+the MCP defaults to `.rules` in its working directory. Explicit
+`RULES_INDEX_PATH` and `RULES_ACCESS_FILE` override the derived paths.
+Existing systemd drop-ins and `RULES_EDITIONS_FILE` overrides remain supported.
+For a new installation, use the directory owned by the MCP service account:
 
 ```sh
 install -d -o foundrymcp -g foundrymcp -m 750 /var/lib/foundry-mcp/rules

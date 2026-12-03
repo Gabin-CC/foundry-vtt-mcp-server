@@ -64,3 +64,25 @@ See also [backup/README.md](backup/README.md) for the daily world backup.
 ### CI and authenticated health gate
 
 Update the installed root-owned deploy script and `/etc/foundry-deploy/*.env` together. Set `REQUIRE_CI=1`, `CI_REPO` and `CI_WORKFLOW` as in the example to require a successful push workflow for the exact candidate SHA. Pending, failed or unavailable CI leaves the checkout unchanged; `--force` does not bypass this gate. Public GitHub API access is required. With an MCP authentication file the probe now performs a read-only `world_info` tool call; `REQUIRE_MCP_AUTH=1` refuses anonymous-only probes and `MCP_EXPECTED_WORLD` optionally checks world identity. A successful agent liveness check still does not certify dialogue functionality.
+
+### Persistent rules corpus
+
+The shipped `foundry-mcp.service` uses `RULES_DIR=/var/lib/foundry-mcp/rules`.
+For a new installation, provision this directory for the service user and
+install the index, sidecar and access policy following
+[the rules-index instructions](../rules-index/README.md).
+The deployment timer must never regenerate or delete this data.
+
+For an existing installation, inspect the effective configuration with
+`systemctl cat foundry-mcp`. Keep existing host-specific drop-ins; explicit
+`RULES_INDEX_PATH`, `RULES_ACCESS_FILE` and `RULES_EDITIONS_FILE` settings take
+precedence over the derived defaults. Do not copy an old unit over a customized
+service. If the existing corpus is elsewhere, back it up and deliberately
+migrate it or preserve its location with a drop-in before changing the unit.
+A repository update does not install a changed systemd template automatically.
+
+Before restarting, verify that the effective service user can read
+`rules-index.json`, `search-v1.json` and `access.json` in the configured
+location. After `systemctl daemon-reload` and restart, check the rules tools
+with both GM and player identities (including a denied GM-only source).
+An HTTP liveness check alone does not establish rules availability.
