@@ -54,7 +54,7 @@ apt-get install -y acl && setfacl -m u:foundry-backup:x /opt/foundry
 # 2. Tool: an installed copy (root-owned) of deploy/backup with its dependencies.
 install -d -m 755 /opt/foundry-backup
 install -m 755 /opt/foundry-vtt-mcp-server/deploy/backup/backup.sh /opt/foundry-backup/
-install -m 644 /opt/foundry-vtt-mcp-server/deploy/backup/{unpack.mjs,restore.mjs,package.json,package-lock.json} /opt/foundry-backup/
+install -m 644 /opt/foundry-vtt-mcp-server/deploy/backup/{unpack.mjs,restore.mjs,restore-policy.mjs,package.json,package-lock.json} /opt/foundry-backup/
 (cd /opt/foundry-backup && npm ci --omit=dev --no-audit --no-fund)
 
 # 3. Deploy key and GitHub host key.
@@ -123,3 +123,7 @@ Every other entry is identical.
 `/etc/foundry-backup/backup.env` (see `backup.env.example`): worlds, `DATA_PATHS`,
 repository, key path, `MAX_FILE_MB`, `KEEP_PASSWORD_HASHES` (default `0`).
 `PUSH=0` commits locally without pushing (tests).
+
+### Safe restoration gate
+
+Restoration compiles into a sibling temporary directory and promotes it only after successful compilation and password checks. Missing credentials fail closed. For an isolated, network-disconnected recovery only, `--offline-allow-passwordless` explicitly permits promotion; configure passwords before serving the world. The old world must remain stopped and retained until a smoke test succeeds.

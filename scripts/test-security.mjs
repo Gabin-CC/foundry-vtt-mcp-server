@@ -127,3 +127,16 @@ test("the upload_file tool checks data before calling Foundry", async () => {
   assert.equal(invalid.isError, true);
   assert.equal(uploads.length, 1);
 });
+
+test("restoration refuses to promote a passwordless user by default", async () => {
+  const { createPasswordRestoreGuard } = await import("../deploy/backup/restore-policy.mjs");
+  const guard = createPasswordRestoreGuard(new Map([["known", { password: "hash", passwordSalt: "salt" }]]));
+  const known = { _id: "known", name: "Known" };
+  guard.transformEntry(known, { documentType: "User" });
+  assert.equal(known.password, "hash");
+  guard.transformEntry({ _id: "item", name: "Not a user" }, { documentType: "Item" });
+  guard.assertSafe();
+  guard.transformEntry({ _id: "new", name: "Missing" }, { documentType: "User" });
+  assert.throws(() => guard.assertSafe(), /Restore refused/);
+  assert.doesNotThrow(() => guard.assertSafe({ allowPasswordless: true }));
+});
