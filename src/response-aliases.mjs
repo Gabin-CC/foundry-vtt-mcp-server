@@ -71,7 +71,7 @@ const TOOL_SCHEMAS = Object.freeze({
     effets_modifies: "effects_modified", effets: "effects", acteur_modifie: "actor_changed",
     simulation: "dry_run", instantane: "snapshot" }),
   add_from_compendium: schema({ ajoutes: "added", a: "destination" }),
-  give_loot: schema({ a: "recipient", recu: "received" }),
+  give_loot: schema({ a: "recipient", recu: "received", articles: "items", simulation: "dry_run", instantane: "snapshot" }),
   upload_file: schema({ chemin: "path" }),
   advance: schema({ choix_requis: "required_choices", avertissements: "warnings", rappel: "reminder",
     applique: "applied", niveau: "level", pv_max: "max_hp", caracs: "abilities", rappel_sorts: "spell_reminder" },

@@ -1,3 +1,4 @@
+import { acquireInventory } from "../inventory-acquisition.mjs";
 import { message } from "../i18n.mjs";
 import { decodeUploadBase64, downloadPublicFile, validateUploadContent, validateUploadDestination } from "../upload.mjs";
 import { num0, out, findActor, postChat, esc, lootWeight } from "../tool-context.mjs";
@@ -8,6 +9,13 @@ export async function runWorldMisc({ fs, session, params, a, rulesAudience, runT
   switch (params.name) {
     case "give_loot": {
       const actor = await findActor(fs, a.actor);
+      if (a.compendium_items !== undefined) {
+        if (a.currency !== undefined || a.items !== undefined)
+          throw new Error("Exact-source acquisitions must be submitted separately from currency and descriptive loot.");
+        return out(await acquireInventory(fs, actor, a.compendium_items, {
+          apply: a.apply ?? false, readActor: id => findActor(fs,id)
+        }));
+      }
       const lines = [];
       if (a.currency) {
         const cur = { ...(actor.system.currency || {}) }, upd = {};
