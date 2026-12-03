@@ -28,9 +28,10 @@ export const TOOL_DEFINITIONS = [
       offset: { type: "number", description: "Alternative au curseur : position de départ (ordre par _id)" } } } },
   { name: "next_page", description: "Suite d'une réponse trop grosse découpée en pages (champ curseur_suivant d'une réponse précédente).",
     inputSchema: { type: "object", required: ["cursor"], properties: { cursor: { type: "string" } } } },
-  { name: "get_document", description: "Lit un document complet (ou une sous-partie via 'path').",
-    inputSchema: { type: "object", required: ["type", "id"], properties: {
+  { name: "get_document", description: "Lit un document complet ou une sous-partie. Pour une entrée de compendium racine, type est facultatif et translate=true utilise la traduction française disponible. Lecture brute par défaut.",
+    inputSchema: { type: "object", required: ["id"], properties: {
       type: typeProp, pack: packProp, id: { type: "string" }, parent: parentProp,
+      translate: { type: "boolean", default: false, description: "Traduction française disponible, uniquement pour une entrée racine de compendium." },
       path: { type: "string", description: "Sous-partie à renvoyer, ex. 'system.abilities'" } } } },
   { name: "create_documents", description: "Crée un ou plusieurs documents.",
     inputSchema: { type: "object", required: ["type", "data"], properties: {
