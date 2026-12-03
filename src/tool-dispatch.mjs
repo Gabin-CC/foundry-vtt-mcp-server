@@ -10,6 +10,7 @@ import { restrictedSession } from "./access.mjs";
 import { TOOLS } from "./tool-definitions.mjs";
 import { OUT,out,pageOwner,rulesOnlyTool,sharedRulesOnly } from "./tool-context.mjs";
 import { SERVER_VERSION } from "./server-version.mjs";
+import { DEFAULT_TOOL_PROFILE, parseToolProfile, toolVisible } from "./tool-profiles.mjs";
 import { runRules } from "./tools/rules.mjs";
 import { runDocuments } from "./tools/documents.mjs";
 import { runWorldActions } from "./tools/world-actions.mjs";
@@ -65,16 +66,24 @@ const handlers = new Map([
 ]);
 export const HANDLED_TOOL_NAMES = Object.freeze([...handlers.keys()]);
 
-export function makeServer(fs, rulesAudience) {
+export function makeServer(fs, rulesAudience, profile = DEFAULT_TOOL_PROFILE) {
+  parseToolProfile(profile);
   const server = new Server({ name: "foundry-vtt", version: SERVER_VERSION },
     { capabilities: { tools: {} }, instructions: serverInstructions() });
-  const isGM = (Number(fs.user?.role) || 0) >= GM_ROLE;
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS.filter(t => (!t.gm || isGM) && (!sharedRulesOnly(fs, rulesAudience) || rulesOnlyTool(t.name))).map(({ gm, ...t }) => t) }));
-  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => handleTool(fs, params, { rulesAudience }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS.filter(t => toolVisible(t, fs, rulesAudience, profile)).map(({ gm, ...t }) => t) }));
+  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => handleTool(fs, params, { rulesAudience, profile }));
   return server;
 }
 
 export async function handleTool(fs, params, context = {}) {
+  const profile = parseToolProfile(context.profile ?? DEFAULT_TOOL_PROFILE);
+  // Public entry point only: internal domain calls keep the established role and
+  // audience checks in runTool, but need not expose the underlying primitives.
+  if (profile !== "legacy" && !sharedRulesOnly(fs, context.rulesAudience)) {
+    const tool = TOOLS.find(t => t.name === params.name);
+    if (!tool || !toolVisible(tool, fs, context.rulesAudience, profile))
+      return { isError: true, content: [{ type: "text", text: message("Tool unavailable in this profile.", "Outil indisponible dans ce profil.") }] };
+  }
   const r = await runTool(fs, params, context);
   if (!r?.[OUT]) return r;
   return { content: [{ type: "text", text: r.value === undefined ? message("(empty)", "(vide)") : render(responseAliases(params.name, r.value), pageOwner(fs, context.rulesAudience), r.scope) }] };

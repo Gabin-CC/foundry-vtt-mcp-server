@@ -1,0 +1,59 @@
+# Tool surface rationalization (P2)
+
+The tool count is not a quality target. Keep the underlying domain engines and
+separate discovery from implementation. This is the first compatibility-safe
+step, not completion of the rationalization.
+
+## Server-controlled profiles
+
+Set `MCP_TOOL_PROFILE` in the MCP server service environment and restart it.
+
+| Profile | Personal player/trusted player | Assistant GM | GM |
+| --- | ---: | ---: | ---: |
+| legacy (default during migration) | Existing surface | Existing surface | 53 |
+| focused | 24 | 45 | 45 |
+| maintenance | 24 | 45 | 53 |
+
+An invalid profile fails startup. Profiles cannot be chosen by an incoming
+HTTP header, request argument, or client prompt. Shared GM credentials with a
+player rules audience remain limited to the three rules tools and pagination.
+A hidden tool is rejected at public dispatch, not just omitted from discovery.
+Nested domain calls still use the existing dispatcher and authorization.
+
+The existing `legacy` profile is intentionally the default until client
+migration and live acceptance are complete. No tool schema, response alias,
+or operation is removed in this change. Maintenance is a deployment setting,
+not a new Foundry role or an escalation path for assistant GMs.
+
+## Classification
+
+- Player: world/document reads, rules, compendium reads, character sheet,
+  build/progress/multiclass/edit/validate/complete, snapshots, dice, checks,
+  item use, damage application, rests, chat.
+- GM: world CRUD, generic compendium imports, loot, media, tables/cards,
+  text/reference searches, localization, migration/reconstruction/comparison,
+  scene/music/show/tile/token/combat/pause.
+- Maintenance: source and translation diagnostics, old advancement blueprint,
+  low-level advance, permission administration and ID/item repair tools.
+
+This is not a claim that the remaining tools are mechanically correct, nor
+that hiding tools replaces document-level authorization. In particular GM
+generic writes and imports remain powerful, and player inventory import needs
+a constrained workflow before exposure in focused mode. Existing snapshot and
+damage permissions still apply.
+
+## Remaining acceptance
+
+1. Inspect actual tool-use frequencies on the host without recording arguments,
+   results, credentials, or campaign content. Check each client for hard-coded
+   tool names, including the AI agent and certification script.
+2. Unify class progression while retaining single-class, multiclass, spell
+   selection, chronological choices, preview and snapshot semantics. Retire
+   legacy paths only after migration.
+3. Reconcile read/search wrappers without losing translation, exact source,
+   pagination or permission behavior. Add safe player inventory operations.
+4. Audit all game mechanics against official 2024 sources (including rests),
+   test failure/partial-write recovery and the generic-write boundary.
+5. Run isolated-world acceptance for personal player, assistant GM, GM and
+   shared rules-only credentials. Then explicitly opt in to focused mode in
+   deployment. Do not equate passing CI with production acceptance.
