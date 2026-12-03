@@ -1,0 +1,29 @@
+import { GM_ROLE } from "../gm.mjs";
+import { message } from "../i18n.mjs";
+import { auditTranslation, searchText, findReferences } from "../corpus.mjs";
+import { handleTable, handleCards } from "../tables.mjs";
+import { applyDamage } from "../targets.mjs";
+import { listSnapshots, showSnapshot, restoreSnapshot } from "../snapshots.mjs";
+import { packsOf, packIndex } from "../pack-catalog.mjs";
+import { out, postChat } from "../tool-context.mjs";
+
+export async function runWorldActions({ fs, session, params, a, rulesAudience, runTool }) {
+  switch (params.name) {
+    case "apply_damage": return out(await applyDamage(session, a, { postChat }));
+    case "roll_table": return out(await handleTable(fs, a, { postChat }));
+    case "cards": return out(await handleCards(fs, a, { postChat }));
+    case "audit_translation": return out(await auditTranslation(fs, a, { packsOf, packIndex }));
+    case "search_text": return out(await searchText(fs, a, { packsOf }));
+    case "find_references": return out(await findReferences(fs, a, { packsOf }));
+    case "snapshots": {
+      const isGM = (Number(fs.user?.role) || 0) >= GM_ROLE;
+      if (!a.action || a.action === "list") return out(await listSnapshots(fs, isGM, { limit: a.limit || 30, tool: a.tool }));
+      if (!a.id) throw new Error(message("Specify 'id'", "Préciser 'id'"));
+      if (a.action === "show") return out(await showSnapshot(fs, isGM, a.id));
+      if (a.action === "restore") return out(await restoreSnapshot(fs, isGM, a.id, { dryRun: !!a.dry_run }));
+      throw new Error(message(`Unknown action: ${a.action}`, `Action inconnue : ${a.action}`));
+    }
+
+    default: throw new Error("Unregistered tool in world-actions handler");
+  }
+}
