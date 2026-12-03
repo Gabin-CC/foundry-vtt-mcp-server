@@ -263,3 +263,43 @@ test("multiclass equipment and inventory edits do not rely on shared spell slots
   assert.match(denied.content[0].text,/Multiclass spell preparation/);
   assert.deepEqual(f.writes,[]);
 });
+
+test("exact inventory acquisition is GM-only, preview-first, exact-source and reversible", async () => {
+  const f=fixture(), pack="dnd5e.equipment24", sid=id("sourceSword"), uuid=`Compendium.${pack}.Item.${sid}`;
+  const source={_id:sid,name:"Sword source",type:"weapon",system:{source:{rules:"2024"},quantity:1,equipped:true,attuned:true}};
+  const oldDoc=f.fs.doc.bind(f.fs);
+  f.fs.worldData=async()=>({packs:[{id:pack,type:"Item"}]});
+  f.fs.doc=async(action,type,opts={})=>{
+    if(action==="get"&&opts.pack)return opts.pack===pack?[structuredClone(source)]:[];
+    return oldDoc(action,type,opts);
+  };
+  const oldFetch=globalThis.fetch;
+  globalThis.fetch=async()=>({ok:false});
+  try {
+    const before=captureActorState(f.actor);
+    const args={actor:AID,compendium_items:[{uuid,quantity:2}]};
+    const preview=await call(f.fs,"give_loot",args);
+    assert.equal(preview.simulation,true);
+    assert.deepEqual(f.writes,[]);
+    const applied=await call(f.fs,"give_loot",{...args,apply:true});
+    assert.equal(applied.simulation,false,JSON.stringify(applied));
+    const i=f.actor.items.find(x=>x._id===applied.articles[0].id);
+    assert.equal(i.system.quantity,2);
+    assert.equal(i.system.equipped,false);
+    assert.equal(i.system.attuned,false);
+    assert.equal(i._stats.compendiumSource,uuid);
+    await call(f.fs,"snapshots",{action:"restore",id:applied.instantane});
+    assert.deepEqual(captureActorState(f.actor),before);
+    f.writes.length=0;
+    for(const entries of [[{uuid,overrides:{name:"Fake"}}],[{uuid:"Compendium.world.fake.Item."+sid}],[{uuid,quantity:0}]]){
+      const r=await handleTool(f.fs,{name:"give_loot",arguments:{actor:AID,compendium_items:entries,apply:true}});
+      assert.equal(r.isError,true);
+    }
+    source.type="feat";
+    const denied=await handleTool(f.fs,{name:"give_loot",arguments:{...args,apply:true}});
+    assert.equal(denied.isError,true);
+    const {planInventoryAcquisition}=await import("../src/inventory-acquisition.mjs");
+    await assert.rejects(planInventoryAcquisition({...f.fs,user:{role:1}},f.actor,args.compendium_items),/require a GM/);
+    assert.deepEqual(f.writes,[]);
+  } finally {globalThis.fetch=oldFetch;}
+});
