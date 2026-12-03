@@ -51,15 +51,17 @@ function checkEquipment(actor, resulting, warnings) {
     warnings.push("Multiple weapons are marked equipped; check how many hands are used when actually attacking.");
 }
 
-export function planActorEdits(actor, { equipment = {}, prepared_spells = {} } = {}) {
+export function planActorEdits(actor, { equipment = {}, prepared_spells = {}, quantities = {} } = {}, { allowIncrease = false } = {}) {
   const classes = (actor.items || []).filter(i => i.type === "class");
-  if (actor.type !== "character" || classes.length !== 1 || classes[0].system?.source?.rules !== "2024")
-    throw new Error("edit_actor requires an existing single-class D&D 2024 character.");
-  if (!plain(equipment) || !plain(prepared_spells))
-    throw new Error("equipment and prepared_spells must be objects mapping owned item IDs to booleans.");
+  if (actor.type !== "character" || !classes.length || classes.some(c=>c.system?.source?.rules !== "2024"))
+    throw new Error("edit_actor requires an existing D&D 2024 character.");
+  if (!plain(equipment) || !plain(prepared_spells) || !plain(quantities))
+    throw new Error("equipment, prepared_spells and quantities must be objects mapping owned item IDs to values.");
+  if (classes.length !== 1 && Object.keys(prepared_spells).length)
+    throw new Error("Multiclass spell preparation is not yet supported; equipment and inventory edits are available.");
   const cls = classes[0];
   const byId = new Map((actor.items || []).map(i => [i._id, i]));
-  const updates = new Map(), gear = [], spells = [], warnings = [];
+  const updates = new Map(), gear = [], spells = [], inventory = [], warnings = [];
   const afterEquipment = new Map();
   for (const [id, flag] of Object.entries(equipment)) {
     if (typeof flag !== "boolean") throw new Error(`equipment.${id} must be a boolean.`);
@@ -73,6 +75,23 @@ export function planActorEdits(actor, { equipment = {}, prepared_spells = {} } =
     }
   }
   if (Object.keys(equipment).length) checkEquipment(actor, afterEquipment, warnings);
+
+  // Positive stock edits only. Use use_item for actual consumption and
+  // a GM-authorized workflow for acquisitions or removal of the final item.
+  for (const [id, quantity] of Object.entries(quantities)) {
+    const item = byId.get(id);
+    if (!item || !["loot","consumable","weapon","equipment","tool","container"].includes(item.type))
+      throw new Error(`quantities.${id}: not an owned inventory item.`);
+    const old = item.system?.quantity;
+    if (!Number.isSafeInteger(old) || old < 1 || !Number.isSafeInteger(quantity) || quantity < 1)
+      throw new Error(`quantities.${id}: existing and desired quantities must be positive integers.`);
+    if (quantity > old && !allowIncrease) throw new Error("Only a GM can increase inventory stock.");
+    if (item.type === "container" && quantity !== old) throw new Error("Container quantities cannot be changed through this workflow.");
+    if (quantity !== old) {
+      updates.set(id,{...(updates.get(id)||{_id:id}),"system.quantity":quantity});
+      inventory.push({id,name:item.name,avant:old,apres:quantity});
+    }
+  }
 
   const max = Object.keys(prepared_spells).length ? preparedMax(cls) : null;
   if (Object.keys(prepared_spells).length && max == null)
@@ -102,7 +121,7 @@ export function planActorEdits(actor, { equipment = {}, prepared_spells = {} } =
   if (max != null && count > max)
     throw new Error(`Too many prepared class spells: ${count} > ${max}. Unprepare others in the same request.`);
   return { simulation: true, pret: true, acteur: { id: actor._id, name: actor.name },
-    changements: { equipement: gear, sorts_prepares: spells },
+    changements: { equipement: gear, sorts_prepares: spells, ...(inventory.length ? { inventaire: inventory } : {}) },
     ...(max != null ? { preparation: { utilises: count, maximum: max } } : {}),
     modifications: [...updates.values()],
     avertissements: warnings,

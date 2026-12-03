@@ -83,3 +83,43 @@ test("aggregate metrics retain only allowlisted tool names and protocol counts",
   assert.equal(parseMetricsInterval("3600"),3600);
   for(const x of ["-1","1","3600.5","86401","garbage"]) assert.throws(()=>parseMetricsInterval(x));
 });
+
+test("focused generic writes refuse protected character changes before touching Foundry writes", async () => {
+  const {assertCharacterWriteBoundary}=await import("../src/character-write-boundary.mjs");
+  const pc={_id:"character",name:"PC",type:"character",items:[]};
+  const npc={_id:"npc",name:"NPC",type:"npc",items:[]};
+  const writes=[];
+  const fs={userId:"gm",user:{role:4},world:{id:"test"},async doc(action,type,opts){
+    if(action!=="get"){writes.push({action,type,opts});throw Error("unexpected write");}
+    if(type==="Actor")return [pc,npc].filter(d=>!opts.query?._id||d._id===opts.query._id);
+    return [];
+  }};
+  const cases=[
+    ["create_documents",{type:"Actor",data:[{type:"character"}]}],
+    ["update_documents",{type:"Actor",updates:[{_id:"npc",name:"Allowed alone"},{_id:"character","system.abilities.str.value":20}]}],
+    ["update_documents",{type:"Actor",updates:[{_id:"npc",type:"character"}]}],
+    ["update_documents",{type:"Actor",updates:[{_id:"missing",name:"Unknown"}]}],
+    ["delete_documents",{type:"Actor",ids:["npc","character"]}],
+    ["create_documents",{type:"Item",parent:"Actor.character",data:[{type:"class"}]}],
+    ["update_documents",{type:"ActiveEffect",parent:"Actor.character.Item.weapon",updates:[{_id:"effect",disabled:false}]}],
+    ["delete_documents",{type:"Item",parent:"Compendium.world.actors.Actor.character",ids:["item"]}],
+    ["add_from_compendium",{actor:"character",entries:[{uuid:"Compendium.dnd5e.classes24.Item.example"}]}],
+    ["give_loot",{actor:"character",items:[{name:"Fake feat",type:"feat"}]}],
+    ["give_loot",{actor:"character",currency:{"invalid":10}}]
+  ];
+  for(const [name,args] of cases){
+    const r=await handleTool(fs,{name,arguments:args},{profile:"focused"});
+    assert.equal(r.isError,true,name);
+    assert.doesNotMatch(r.content[0].text,/unexpected write/);
+  }
+  assert.deepEqual(writes,[]);
+  for(const [name,args] of [
+    ["create_documents",{type:"Actor",data:[{type:"npc"}]}],
+    ["update_documents",{type:"Actor",updates:[{_id:"character",name:"New name"}]}],
+    ["update_documents",{type:"Item",parent:"Actor.npc",updates:[{_id:"item",name:"Claw"}]}],
+    ["give_loot",{actor:"character",currency:{gp:10},items:[{name:"Gem",quantity:2}]}]
+  ]) await assert.doesNotReject(assertCharacterWriteBoundary(fs,name,args,"focused"));
+  await assert.doesNotReject(assertCharacterWriteBoundary(fs,...cases[0],"legacy"));
+  await assert.doesNotReject(assertCharacterWriteBoundary(fs,...cases[0],"maintenance"));
+  await assert.rejects(assertCharacterWriteBoundary({...fs,user:{role:3}},...cases[0],"maintenance"),/specialized tools/);
+});

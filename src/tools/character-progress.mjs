@@ -1,3 +1,4 @@
+import { GM_ROLE } from "../gm.mjs";
 import { fetchUuid } from "../advancement.mjs";
 import { applyClassSpells, spellKey } from "../spells.mjs";
 import { message } from "../i18n.mjs";
@@ -13,11 +14,11 @@ export async function runCharacterProgress({ fs, session, params, a, rulesAudien
   switch (params.name) {
     case "edit_actor": {
       const actor = await findActor(fs, a.actor);
-      const plan = planActorEdits(actor, { equipment: a.equipment, prepared_spells: a.prepared_spells });
+      const plan = planActorEdits(actor, { equipment: a.equipment, prepared_spells: a.prepared_spells, quantities: a.quantities }, { allowIncrease: Number(fs.user?.role) >= GM_ROLE });
       if (!a.apply || !plan.modifications.length) return out({ ...plan,
         ...(a.apply && !plan.modifications.length ? { note: "No changes required; no snapshot was created." } : {}) });
       const before = captureActorState(actor);
-      const snapshot = await saveSnapshot(fs, "edit_actor", `${actor.name}: equipment and spell preparation`,
+      const snapshot = await saveSnapshot(fs, "edit_actor", `${actor.name}: equipment, spell preparation and inventory`,
         [{ action: "actor_state", type: "Actor", actor_id: actor._id, before }]);
       let finalized = false;
       try {
@@ -30,7 +31,7 @@ export async function runCharacterProgress({ fs, session, params, a, rulesAudien
         for (const update of plan.modifications) {
           const item = byId.get(update._id);
           if (!item || Object.entries(update).some(([k, v]) => k !== "_id" &&
-            (k === "system.equipped" ? !!item.system?.equipped !== v : Number(item.system?.prepared) !== v)))
+            (k === "system.equipped" ? !!item.system?.equipped !== v : Number(item.system?.[k === "system.quantity" ? "quantity" : "prepared"]) !== v)))
             throw new Error(`Item ${update._id} did not retain the requested state.`);
         }
         return out({ simulation: false, acteur: plan.acteur,

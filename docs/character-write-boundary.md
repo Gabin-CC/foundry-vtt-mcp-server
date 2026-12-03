@@ -1,0 +1,31 @@
+# Focused character write boundary
+
+The `focused` profile and the non-full-GM `maintenance` profile reject direct
+generic creation/deletion of character sheets, generic character mechanical
+updates (including embedded documents) and character-targeted generic
+compendium imports. Direct name and image updates are allowed. The complete
+Actor batch is checked before writes. NPC, vehicle and group workflows remain
+available; Actor types cannot be changed through generic updates in these profiles.
+
+The full GM maintenance profile and legacy profile retain the existing raw
+operations for migrations, repairs and backward compatibility. This is a
+workflow guard, not a comprehensive sandbox or a replacement for Foundry
+ownership enforcement. Synthetic token data, historical snapshot restores,
+scene operations and other indirect mutation paths need separate review.
+
+## Inventory
+
+`edit_actor` accepts `quantities`, a map of exact owned item IDs to positive
+integer quantities. Preview is the default, with a pre-write snapshot and
+post-write verification on apply. Players may reduce stock; a GM may increase
+it. Class, feat and spell quantities, changing containers' quantity, and
+deleting the last item are not supported. Equipment/quantity edits work for
+multiclass characters with 2024 classes; prepared spell edits remain
+single-class-only pending per-class preparation validation.
+
+In focused mode, `give_loot` targeting a character is limited to descriptive
+loot and integer standard currency changes, rather than fabricated functional
+items. Exact-source inventory acquisition still requires a specialized import
+workflow; until that is implemented, use full-GM maintenance for legitimate
+functional item imports and exceptional cleanup. Do not enable focused mode
+globally until live acceptance and client migration have been completed.

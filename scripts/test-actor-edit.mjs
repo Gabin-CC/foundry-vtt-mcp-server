@@ -221,3 +221,45 @@ test("invalid spell ownership or gear conflicts abort combined edits without par
 });
 
 after(async () => { await rm(process.env.SNAPSHOT_DIR, { recursive: true, force: true }); });
+
+test("inventory quantities are previewed, applied and restored without changing item mechanics", async () => {
+  const f=fixture(), item=f.actor.items.find(i=>i._id===SWORD);
+  item.system.quantity=3;
+  const before=captureActorState(f.actor);
+  const args={actor:AID,quantities:{[SWORD]:2},equipment:{[SWORD]:false}};
+  const preview=await call(f.fs,"edit_actor",args);
+  assert.equal(preview.changements.inventaire[0].apres,2);
+  assert.deepEqual(f.writes,[]);
+  const applied=await call(f.fs,"edit_actor",{...args,apply:true});
+  assert.equal(applied.objets_modifies,1);
+  assert.equal(item.system.quantity,2);
+  assert.equal(item.system.equipped,false);
+  await call(f.fs,"snapshots",{action:"restore",id:applied.instantane});
+  assert.deepEqual(captureActorState(f.actor),before);
+});
+
+test("stock increases require GM and noninventory, zero or container edits are denied", async () => {
+  const {planActorEdits}=await import("../src/actor-edit.mjs");
+  const f=fixture(), item=f.actor.items.find(i=>i._id===SWORD);
+  item.system.quantity=3;
+  const container=id("container");
+  f.actor.items.push({_id:container,type:"container",name:"Bag",system:{quantity:1}});
+  assert.throws(()=>planActorEdits(f.actor,{quantities:{[SWORD]:4}}),/Only a GM/);
+  assert.doesNotThrow(()=>planActorEdits(f.actor,{quantities:{[SWORD]:4}},{allowIncrease:true}));
+  for(const [key,value] of [[SWORD,0],[SWORD,1.5],[CID,2],[BLESS,2],[container,2]]){
+    assert.throws(()=>planActorEdits(f.actor,{quantities:{[key]:value}},{allowIncrease:true}));
+  }
+  assert.deepEqual(f.writes,[]);
+});
+
+test("multiclass equipment and inventory edits do not rely on shared spell slots", async () => {
+  const f=fixture();
+  f.actor.items.push({_id:id("secondclass"),type:"class",name:"Wizard",system:{identifier:"wizard",levels:1,source:{rules:"2024"}}});
+  f.actor.items.find(i=>i._id===SWORD).system.quantity=3;
+  const preview=await call(f.fs,"edit_actor",{actor:AID,equipment:{[SWORD]:false},quantities:{[SWORD]:2}});
+  assert.equal(preview.pret,true);
+  const denied=await handleTool(f.fs,{name:"edit_actor",arguments:{actor:AID,prepared_spells:{[BLESS]:false},apply:true}});
+  assert.equal(denied.isError,true);
+  assert.match(denied.content[0].text,/Multiclass spell preparation/);
+  assert.deepEqual(f.writes,[]);
+});
