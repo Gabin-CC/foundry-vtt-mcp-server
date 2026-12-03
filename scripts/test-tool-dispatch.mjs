@@ -64,3 +64,22 @@ test("MCP discovery and direct dispatch deny hidden tools before touching Foundr
   const direct = await handleTool(fixture(1),{name:"advance",arguments:{}},{profile:"focused"});
   assert.equal(direct.isError,true);
 });
+
+test("aggregate metrics retain only allowlisted tool names and protocol counts", async () => {
+  const {createToolUsageMetrics,observeToolCall,parseMetricsInterval} = await import("../src/tool-usage-metrics.mjs");
+  const m=createToolUsageMetrics(["progress_actor","rest"]);
+  const result={content:[{text:"private character data"}]};
+  assert.equal(await observeToolCall(m,"progress_actor",async()=>result),result);
+  await observeToolCall(m,"progress_actor",async()=>({isError:true}));
+  await assert.rejects(observeToolCall(m,"rest",async()=>{throw Error("private secret")}),/private secret/);
+  await observeToolCall(m,"untrusted player name",async()=>({isError:true}));
+  const counts=m.drain();
+  assert.deepEqual(counts.map(c=>c.tool).sort(),["__unknown__","progress_actor","rest"]);
+  assert.deepEqual(counts.find(c=>c.tool==="progress_actor"),{tool:"progress_actor",calls:2,protocol_errors:1});
+  assert.equal(counts.find(c=>c.tool==="rest").protocol_errors,1);
+  assert.deepEqual(m.drain(),[]);
+  assert.equal(parseMetricsInterval(undefined),0);
+  assert.equal(parseMetricsInterval("0"),0);
+  assert.equal(parseMetricsInterval("3600"),3600);
+  for(const x of ["-1","1","3600.5","86401","garbage"]) assert.throws(()=>parseMetricsInterval(x));
+});

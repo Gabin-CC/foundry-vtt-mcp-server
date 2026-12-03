@@ -11,6 +11,7 @@ import { TOOLS } from "./tool-definitions.mjs";
 import { OUT,out,pageOwner,rulesOnlyTool,sharedRulesOnly } from "./tool-context.mjs";
 import { SERVER_VERSION } from "./server-version.mjs";
 import { DEFAULT_TOOL_PROFILE, parseToolProfile, toolVisible } from "./tool-profiles.mjs";
+import { parseMetricsInterval, startToolUsageMetrics, observeToolCall } from "./tool-usage-metrics.mjs";
 import { runRules } from "./tools/rules.mjs";
 import { runDocuments } from "./tools/documents.mjs";
 import { runWorldActions } from "./tools/world-actions.mjs";
@@ -65,13 +66,15 @@ const handlers = new Map([
   ["advance", runAdvancement],
 ]);
 export const HANDLED_TOOL_NAMES = Object.freeze([...handlers.keys()]);
+const metricsInterval = parseMetricsInterval(process.env.MCP_TOOL_METRICS_INTERVAL_SECONDS);
+const metrics = process.env.NO_LISTEN === "1" ? null : startToolUsageMetrics(TOOLS.map(t=>t.name), metricsInterval);
 
 export function makeServer(fs, rulesAudience, profile = DEFAULT_TOOL_PROFILE) {
   parseToolProfile(profile);
   const server = new Server({ name: "foundry-vtt", version: SERVER_VERSION },
     { capabilities: { tools: {} }, instructions: serverInstructions() });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS.filter(t => toolVisible(t, fs, rulesAudience, profile)).map(({ gm, ...t }) => t) }));
-  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => handleTool(fs, params, { rulesAudience, profile }));
+  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => observeToolCall(metrics, params.name, () => handleTool(fs, params, { rulesAudience, profile })));
   return server;
 }
 
