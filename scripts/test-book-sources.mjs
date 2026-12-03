@@ -134,3 +134,24 @@ test("an original import embedded on an actor is a book source; a copy of anothe
   assert.equal((await verifiedSource2024(fs, `Actor.${id("holder")}.Item.${original._id}`)).ok, true);
   assert.match((await verifiedSource2024(fs, `Actor.${id("holder")}.Item.${copy._id}`)).reason, /copy/);
 });
+
+test("audit accepts an exact class imported from an identified 2024 book",async()=>{
+  const f=fixture();
+  const actor=(await f.fs.doc("get","Actor",{}))[0];
+  const original=actor.items.find(i=>i.type==="class");
+  const imported={...structuredClone(original),_id:id("bookclass"),system:{...original.system,source:{rules:"2024",book:"PHB 2024"}},flags:{plutonium:{source:"XPHB"}}};
+  delete imported._stats;
+  const pack="world.importedclasses";
+  const source=`Compendium.${pack}.Item.${imported._id}`;
+  original._stats.compendiumSource=source;
+  const world=f.fs.worldData.bind(f.fs),doc=f.fs.doc.bind(f.fs);
+  f.fs.worldData=async()=>({packs:[...(await world()).packs,{id:pack,type:"Item",packageName:"world"}]});
+  f.fs.doc=async(action,type,opts={})=>{
+    if(action==="get"&&type==="Actor")return [structuredClone(actor)];
+    if(action==="get"&&type==="Item"&&opts.pack===pack)return [structuredClone(imported)];
+    return doc(action,type,opts);
+  };
+  const report=await audit(f.fs);
+  assert.ok(report.verified_sources.classes.includes(source),JSON.stringify(report.diagnostics));
+  assert.deepEqual(f.writes,[]);
+});
