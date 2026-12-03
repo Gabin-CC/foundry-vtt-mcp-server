@@ -10,8 +10,7 @@ available; Actor types cannot be changed through generic updates in these profil
 The full GM maintenance profile and legacy profile retain the existing raw
 operations for migrations, repairs and backward compatibility. This is a
 workflow guard, not a comprehensive sandbox or a replacement for Foundry
-ownership enforcement. Synthetic token data, historical snapshot restores,
-scene operations and other indirect mutation paths need separate review.
+ownership enforcement. Generic synthetic token mechanics and bulk scene-token replacement are blocked; normal token placement and movement remain available. Historical generic snapshot restores use the same boundary, and new snapshots are bound to their world. World compendium imports also preflight their resolved document types. This does not claim module-specific or arbitrary indirect behavior is sandboxed.
 
 ## Inventory
 

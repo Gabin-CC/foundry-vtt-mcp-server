@@ -8,6 +8,9 @@ export const enforceCharacterBoundary = (profile, role) =>
 const generic = new Set(["create_documents","update_documents","delete_documents"]);
 const nonCharacter = new Set(["npc","vehicle","group"]);
 const safeCosmetic = new Set(["_id","name","img"]);
+const rootKey = k=>k.split(".")[0].replace(/^(-=|==)/,"");
+const tokenMechanics=new Set(["delta","actorData","actor","actorId","actorLink","items","effects","system"]);
+const tokenHasDelta=t=>t&&["delta","actorData","actor","items","effects","system"].some(k=>t[k]!=null&&(typeof t[k]!=="object"||Object.keys(t[k]).length));
 const denied = () => { throw new Error("Character sheet writes require specialized tools (build_actor, progress_actor, edit_actor, use_item, rest, give_loot) or full-GM maintenance."); };
 
 async function actorKind(fs, id, pack) {
@@ -22,6 +25,15 @@ async function actorKind(fs, id, pack) {
 export async function assertCharacterWriteBoundary(fs, name, a, profile) {
   if (!enforceCharacterBoundary(profile, fs.user?.role)) return;
   if (generic.has(name)) {
+    if (a.type==="ActorDelta")denied();
+    if (a.type==="Token") {
+      if(name==="update_documents"&&a.updates?.some(u=>Object.keys(u).some(k=>tokenMechanics.has(rootKey(k)))))denied();
+      if(name==="create_documents"&&a.data?.some(tokenHasDelta))denied();
+    }
+    if (a.type==="Scene") {
+      if(name==="update_documents"&&a.updates?.some(u=>Object.keys(u).some(k=>rootKey(k)==="tokens")))denied();
+      if(name==="create_documents"&&a.data?.some(s=>(Array.isArray(s.tokens)?s.tokens:Object.values(s.tokens||{})).some(tokenHasDelta)))denied();
+    }
     if (a.parent) {
       const parts = String(a.parent).split(".");
       let root = parts;
@@ -35,7 +47,7 @@ export async function assertCharacterWriteBoundary(fs, name, a, profile) {
       if (root[0] === "Actor" && await actorKind(fs, root[1], pack) === "character") denied();
       // An Actor embedded inside another document (such as a synthetic token)
       // cannot be safely classified by this guard.
-      if (root[0] !== "Actor" && (a.type === "Actor" || root.includes("Actor"))) denied();
+      if (root[0] !== "Actor" && (a.type === "Actor" || root.includes("Actor") || root.includes("Token"))) denied();
       return;
     }
     if (a.type !== "Actor") return;
@@ -53,7 +65,7 @@ export async function assertCharacterWriteBoundary(fs, name, a, profile) {
         if (kind === "character") denied();
         continue;
       }
-      if (Object.keys(row).some(k=>k==="type"||k==="-=type"||k.startsWith("type.")||k.startsWith("-=type."))) denied();
+      if (Object.keys(row).some(k=>rootKey(k)==="type")) denied();
       if (kind === "character" && Object.entries(row).some(([k,v])=>!safeCosmetic.has(k)||typeof v!=="string")) denied();
     }
     return;

@@ -11,8 +11,8 @@ Set `MCP_TOOL_PROFILE` in the MCP server service environment and restart it.
 | Profile | Personal player/trusted player | Assistant GM | GM |
 | --- | ---: | ---: | ---: |
 | legacy (default during migration) | Existing surface | Existing surface | 53 |
-| focused | 23 | 44 | 44 |
-| maintenance | 23 | 44 | 53 |
+| focused | 22 | 43 | 43 |
+| maintenance | 22 | 43 | 53 |
 
 An invalid profile fails startup. Profiles cannot be chosen by an incoming
 HTTP header, request argument, or client prompt. Shared GM credentials with a
@@ -33,7 +33,7 @@ not a new Foundry role or an escalation path for assistant GMs.
   text/reference searches, localization, migration/reconstruction/comparison,
   scene/music/show/tile/token/combat/pause.
 - Maintenance: source and translation diagnostics, old advancement blueprint,
-  low-level advance, legacy multiclass_actor, permission administration and ID/item repair tools.
+  low-level advance, legacy multiclass_actor and get_compendium_entry, permission administration and ID/item repair tools.
 
 This is not a claim that the remaining tools are mechanically correct, nor
 that hiding tools replaces document-level authorization. In particular GM
@@ -52,8 +52,7 @@ damage permissions still apply.
    spells=selected for supported class-specific spell choices. The certification
    replay now uses this interface. The old multiclass_actor remains available
    in legacy mode and full-GM maintenance mode.
-3. Reconcile read/search wrappers without losing translation, exact source,
-   pagination or permission behavior. Add safe player inventory operations.
+3. Validate canonical get_document (pack + id, translate=true) and strict search_compendium edition filters on the deployed instance. search_text remains separate because it searches world text rather than compendium item names. The agent instructions use canonical reads. GM exact-source inventory acquisition uses give_loot; players use edit_actor for owned stock reductions.
 4. Audit all game mechanics against official 2024 sources (including rests),
    test failure/partial-write recovery and the generic-write boundary.
 5. Run isolated-world acceptance for personal player, assistant GM, GM and

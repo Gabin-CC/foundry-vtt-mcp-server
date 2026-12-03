@@ -18,11 +18,11 @@ const names = (role, profile, audience) => TOOLS.filter(t => toolVisible(t, fixt
 test("every registered tool has one explicit purpose; focused profiles cannot escalate roles", () => {
   const counts = {player:0,gm:0,maintenance:0};
   for (const t of TOOLS) counts[toolCategory(t.name)]++;
-  assert.deepEqual(counts, {player:23,gm:21,maintenance:9});
-  assert.equal(names(1,"focused").length,23);
-  assert.equal(names(2,"focused").length,23);
-  assert.equal(names(3,"focused").length,44);
-  assert.equal(names(4,"focused").length,44);
+  assert.deepEqual(counts, {player:22,gm:21,maintenance:10});
+  assert.equal(names(1,"focused").length,22);
+  assert.equal(names(2,"focused").length,22);
+  assert.equal(names(3,"focused").length,43);
+  assert.equal(names(4,"focused").length,43);
   assert.deepEqual(names(3,"maintenance"),names(3,"focused"));
   assert.deepEqual(names(1,"maintenance"),names(1,"focused"));
   assert.equal(names(4,"maintenance").length,TOOLS.length);
@@ -38,10 +38,10 @@ test("every registered tool has one explicit purpose; focused profiles cannot es
 
 test("MCP discovery and direct dispatch deny hidden tools before touching Foundry", async () => {
   for (const [role,profile,audience,blocked] of [
-    [1,"focused",undefined,["advance","multiclass_actor","update_documents","add_from_compendium","gm_combat","audit_translation"]],
+    [1,"focused",undefined,["advance","multiclass_actor","get_compendium_entry","update_documents","add_from_compendium","gm_combat","audit_translation"]],
     [3,"focused",undefined,["advance","gm_permissions","gm_patch_items"]],
     [3,"maintenance",undefined,["gm_permissions","advance"]],
-    [4,"focused",undefined,["advance","multiclass_actor","diagnose_2024_sources"]],
+    [4,"focused",undefined,["advance","multiclass_actor","get_compendium_entry","diagnose_2024_sources"]],
     [4,"maintenance","player",["advance","world_info","gm_permissions"]]
   ]) {
     const fs = {...fixture(role), doc(){throw Error("unexpected Foundry call");}};
@@ -122,4 +122,26 @@ test("focused generic writes refuse protected character changes before touching 
   await assert.doesNotReject(assertCharacterWriteBoundary(fs,...cases[0],"legacy"));
   await assert.doesNotReject(assertCharacterWriteBoundary(fs,...cases[0],"maintenance"));
   await assert.rejects(assertCharacterWriteBoundary({...fs,user:{role:3}},...cases[0],"maintenance"),/specialized tools/);
+});
+
+test("focused generic scene and token paths cannot bypass character mechanics guards",async()=>{
+  const {assertCharacterWriteBoundary}=await import("../src/character-write-boundary.mjs");
+  const session={user:{role:4},async doc(action){assert.equal(action,"get");return [{_id:"npc",type:"npc"}];}};
+  const rejected=[
+    ["update_documents",{type:"Actor",updates:[{_id:"npc","==type":"character"}]}],
+    ["update_documents",{type:"Token",parent:"Scene.s",updates:[{_id:"t","delta.system.attributes.hp.value":100}]}],
+    ["update_documents",{type:"Token",parent:"Scene.s",updates:[{_id:"t","==actorData":{system:{}}}]}],
+    ["update_documents",{type:"Token",parent:"Scene.s",updates:[{_id:"t",actorLink:false}]}],
+    ["create_documents",{type:"Token",parent:"Scene.s",data:[{actorId:"pc",delta:{system:{}}}]}],
+    ["create_documents",{type:"Scene",data:[{name:"Map",tokens:[{actorId:"pc",actorData:{items:[]}}]}]}],
+    ["update_documents",{type:"Scene",updates:[{_id:"s","==tokens":[{actorId:"pc"}]}]}],
+    ["create_documents",{type:"Item",parent:"Scene.s.Token.t",data:[{type:"feat"}]}],
+    ["update_documents",{type:"ActorDelta",parent:"Scene.s.Token.t",updates:[{_id:"d",system:{}}]}]
+  ];
+  for(const [name,args] of rejected)await assert.rejects(assertCharacterWriteBoundary(session,name,args,"focused"),/specialized tools/);
+  for(const [name,args] of [
+    ["create_documents",{type:"Token",parent:"Scene.s",data:[{actorId:"npc",x:5,delta:{}}]}],
+    ["update_documents",{type:"Token",parent:"Scene.s",updates:[{_id:"t",x:10,hidden:true}]}],
+    ["create_documents",{type:"Scene",data:[{name:"Map",tokens:[]}]}]
+  ])await assert.doesNotReject(assertCharacterWriteBoundary(session,name,args,"focused"));
 });
