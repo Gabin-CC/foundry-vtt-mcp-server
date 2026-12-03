@@ -89,10 +89,11 @@ export const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: { type: { type: "string", description: "Filtrer par type : Item, Actor, JournalEntry, RollTable..." } } } },
   { name: "diagnose_2024_sources", description: "Diagnostic strictement en lecture seule : compare le journal exact des listes de sorts PHB 2024, leur interprétation par le moteur d'avancement et les propriétaires déclarés des compendiums. Aucun acteur modifié.",
     inputSchema: { type: "object", properties: {} } },
-  { name: "search_compendium", description: "Cherche dans les compendiums par nom (français ou anglais). Renvoie pack, _id, nom FR, nom EN, type, niveau.",
+  { name: "search_compendium", description: "Cherche dans les compendiums par nom (français ou anglais). Renvoie pack, _id, UUID, noms FR et EN, type, niveau et édition déclarée. Le filtre rules vérifie les métadonnées de l’entrée exacte, pas la provenance officielle.",
     inputSchema: { type: "object", required: ["query"], properties: {
       query: { type: "string" }, pack: { type: "string", description: "Limiter à un compendium (id)" },
       item_type: { type: "string", description: "Type d'objet : spell, weapon, equipment, consumable, loot, class, subclass, feat, race, background, tool, container..." },
+      rules: { type: "string", enum: ["2014", "2024"], description: "Filtre strict sur system.source.rules de l’entrée exacte." },
       level: { type: "number", description: "Niveau de sort" }, limit: { type: "number", default: 25 } } } },
   { name: "get_compendium_entry", description: "Lit une entrée de compendium (traduite en FR si possible).",
     inputSchema: { type: "object", required: ["pack", "id"], properties: { pack: { type: "string" }, id: { type: "string" }, path: { type: "string" } } } },
