@@ -11,8 +11,12 @@ import path from "node:path";
 import { assertTestWorld, parseFoundryAuth, protectSessionDocuments, TEST_WORLD_PREFIX } from "./integration-guard.mjs";
 
 const writes = process.argv.includes("--write");
-if (process.argv.slice(2).some(a => a !== "--write"))
-  throw new Error("Only the --write argument is supported");
+const focused = process.argv.includes("--focused");
+if (process.argv.slice(2).some(a => !["--write","--focused"].includes(a)))
+  throw new Error("Only --write and --focused are supported");
+const inventoryUuid=process.env.FOUNDRY_TEST_INVENTORY_UUID;
+if(focused&&(!writes||!/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/.test(inventoryUuid||"")))
+  throw new Error("--focused requires --write and FOUNDRY_TEST_INVENTORY_UUID (exact 2024 equipment/weapon/consumable/loot/tool UUID).");
 if (!process.env.FOUNDRY_URL) throw new Error("Set FOUNDRY_URL explicitly (the harness has no default target)");
 const { username, password } = parseFoundryAuth(process.env.FOUNDRY_AUTH);
 const { FoundrySession } = await import("../src/foundry.mjs");
@@ -26,7 +30,7 @@ async function run() {
     if (!session) throw new Error("Foundry login failed (check the dedicated test account)");
     assertTestWorld(process.env, session.world, { writes, role: session.user?.role });
     console.log(`Foundry v14 / dnd5e: ${session.world.id} — ${writes ? "disposable writes" : "read-only"}`);
-    state = protectSessionDocuments(session, { writes, fixtureName });
+    state = protectSessionDocuments(session, { writes, fixtureName, exactItemSources: focused?[inventoryUuid]:[] });
 
     // Use a temporary snapshot directory, never the production MCP snapshots.
     temporary = await mkdtemp(path.join(tmpdir(), "foundry-mcp-v14-"));
@@ -34,8 +38,8 @@ async function run() {
     process.env.NO_LISTEN = "1";
     const { handleTool } = await import("../src/server.mjs");
 
-    const call = async (name, args = {}) => {
-      const answer = await handleTool(session, { name, arguments: args });
+    const call = async (name, args = {}, profile="legacy") => {
+      const answer = await handleTool(session, { name, arguments: args }, {profile});
       if (answer.isError) throw new Error(`${name}: ${answer.content?.[0]?.text || "unknown error"}`);
       const value = answer.content?.[0]?.text;
       try { return JSON.parse(value); }
@@ -96,6 +100,63 @@ async function run() {
     assert.equal((await actor(id)).name, fixtureName);
     assert.equal((await call("actor_sheet", { actor: id })).nom, fixtureName);
     step("created and read isolated dnd5e actor fixture");
+
+    if(focused){
+      const fc=(name,args)=>call(name,args,"focused");
+      const deny=async(name,args)=>{
+        const r=await handleTool(session,{name,arguments:args},{profile:"focused"});
+        assert.equal(r.isError,true,`Expected focused refusal: ${name}`);
+        assert.doesNotMatch(r.content[0]?.text||"",/Integration write blocked/,
+          "Public policy should reject before the socket guard");
+      };
+      // The setup is explicitly synthetic and only exists in the disposable
+      // fixture. This is a mechanics smoke test, not a certified character.
+      const classResult=await call("create_documents",{type:"Item",parent:"Actor."+id,warn_packs:[],data:[{
+        name:fixtureName+" Class",type:"class",system:{identifier:"fighter",levels:2,source:{rules:"2024"},
+          hd:{denomination:"d10",spent:0},advancement:[{_id:"fixtureHitPoints",type:"HitPoints",configuration:{},value:{1:"max",2:"avg"}}]}
+      }]});
+      const clsId=classResult.crees?.[0]?._id;assert.ok(state.itemIds.has(clsId));
+      await call("update_documents",{type:"Actor",updates:[{_id:id,"system.attributes.hp.value":1}]});
+      const {captureActorState}=await import("../src/actor-progress.mjs");
+      const before=captureActorState(await actor(id));
+      await deny("update_documents",{type:"Actor",updates:[{_id:id,"system.attributes.hp.value":100}]});
+      await deny("create_documents",{type:"Item",parent:"Actor."+id,data:[{name:fixtureName+" Forbidden",type:"feat"}]});
+      await deny("add_from_compendium",{actor:id,entries:[{uuid:inventoryUuid}]});
+      await deny("advance",{actor:id,level:3});
+      await deny("get_compendium_entry",{pack:inventoryUuid.split(".").slice(1,3).join("."),id:inventoryUuid.split(".").at(-1)});
+      assert.deepEqual(captureActorState(await actor(id)),before);
+      step("focused public boundary rejects generic character mutations and obsolete tools");
+      const source=await fc("get_document",{pack:inventoryUuid.split(".").slice(1,3).join("."),id:inventoryUuid.split(".").at(-1),translate:true,path:"system.source"});
+      assert.equal(source.rules,"2024");
+      const acquisition={actor:id,compendium_items:[{uuid:inventoryUuid,quantity:2}]};
+      const preview=await fc("give_loot",acquisition);assert.equal(preview.simulation,true);
+      assert.deepEqual(captureActorState(await actor(id)),before);
+      const granted=await fc("give_loot",{...acquisition,apply:true});
+      assert.equal(granted.simulation,false,JSON.stringify(granted));
+      const gearId=granted.articles[0].id;assert.ok(state.itemIds.has(gearId));
+      const afterGrant=captureActorState(await actor(id));
+      const qty=await fc("edit_actor",{actor:id,quantities:{[gearId]:1},apply:true});
+      assert.equal(qty.simulation,false,JSON.stringify(qty));
+      await fc("snapshots",{action:"restore",id:qty.instantane});
+      assert.deepEqual(captureActorState(await actor(id)),afterGrant);
+      await fc("snapshots",{action:"restore",id:granted.instantane});
+      assert.deepEqual(captureActorState(await actor(id)),before);
+      step("exact-source acquisition, inventory update and snapshot restoration through focused profile");
+      const restArgs={actor:id,type:"court",hit_dice:[clsId],mode:"prive"};
+      const restPreview=await fc("rest",{...restArgs,apply:false});
+      assert.equal(restPreview.simulation,true);
+      assert.deepEqual(captureActorState(await actor(id)),before);
+      const rested=await fc("rest",{...restArgs,apply:true});
+      assert.equal(rested.des_de_vie?.length,1,JSON.stringify(rested));
+      assert.ok(rested.instantane);
+      const after=await actor(id);
+      assert.equal(after.items.find(i=>i._id===clsId).system.hd.spent,1);
+      assert.equal(after.system.attributes.hp.value,rested.pv_apres);
+      await fc("snapshots",{action:"restore",id:rested.instantane});
+      assert.deepEqual(captureActorState(await actor(id)),before);
+      step("short-rest Hit Point Die, real chat, HP/resource state and rollback");
+      return;
+    }
 
     const itemName = `${fixtureName} Cantrip`;
     const activityId = crypto.randomBytes(8).toString("hex");

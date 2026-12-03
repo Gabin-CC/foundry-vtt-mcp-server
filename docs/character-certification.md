@@ -16,7 +16,7 @@ The production audit alone and synthetic unit tests do not constitute this accep
 The private recipe runner never treats the existing AI v2 sheets as the
 independent rules expectation. It can inventory originals and candidates in
 read-only mode and reconstruct separately named targets from explicit recipes
-on an isolated Foundry v14 world. It checks every stage's preview, source UUIDs,
+on an isolated Foundry v14 world using the focused profile. Equipment additions use the exact-source give_loot workflow. It checks every stage's preview, source UUIDs,
 class acquisition order, expected class levels, equipment reconciliation,
 completion and the final scoped audit. It refuses to modify the original.
 The socket guard permits only one newly created target and its embedded items
@@ -61,7 +61,7 @@ in integration-foundry-v14.md. Then:
 node scripts/certify-characters.mjs replay /private/manifest.json /private/replay-report.json
 ```
 
-No automatic copying of old spells, feats, bonuses, actor effects or
+The replay creates a separate private recovery-snapshot directory next to the new report; its path is recorded in the report. No automatic copying of old spells, feats, bonuses, actor effects or
 resources. The runner is deliberately conservative: unsupported reconciliation
 and missing sources/choices block a pass. A pass requires all eight reviewed
 expected results and zero scoped audit findings. Even then the report is a

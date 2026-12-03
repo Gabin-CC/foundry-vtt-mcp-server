@@ -58,3 +58,29 @@ damage permissions still apply.
 5. Run isolated-world acceptance for personal player, assistant GM, GM and
    shared rules-only credentials. Then explicitly opt in to focused mode in
    deployment. Do not equate passing CI with production acceptance.
+
+## Final live acceptance commands
+
+After deploying the server and agent commits to a disposable world, run
+the existing socket integration with the explicit test-world identity,
+GM credential and two write confirmations described in
+`integration-foundry-v14.md`. Supply an exact 2024 inventory source
+(not a container or bundled grant) as `FOUNDRY_TEST_INVENTORY_UUID`, then:
+
+```bash
+npm run test:foundry-v14 -- --write --focused
+```
+
+This tests a synthetic disposable fixture, not an independently certified
+character: focused refusals, exact translated source, acquisition, quantity
+edit, short-rest Hit Point Die, actual chat, recovery and cleanup. It cannot
+modify an existing actor. The independent eight-character replay is separate
+(`docs/character-certification.md`).
+
+Run the agent's read-only MCP acceptance with
+`RECEIPT_TOOL_PROFILE=focused`, separately verifying actual authenticated
+role identities and rules-only shared credentials. Host usage metrics are
+optional, local and not a substitute for functional acceptance. Untracked
+ability-score reductions, elapsed time, repeat-rest preparation limits and
+unsupported mechanics must remain explicit limitations. Do not mark the
+audit closed until the live and independent acceptance evidence exists.
