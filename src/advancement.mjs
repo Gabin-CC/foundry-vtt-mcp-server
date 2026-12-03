@@ -71,16 +71,21 @@ async function findById(fs, type, id) {
 export async function resolveSubclassChoice2024(fs, uuid, { load = fetchUuid, parent, preferMaintained = true } = {}) {
   const selected=await loadRoot2024(fs,uuid,{type:"subclass",parent,load});
   const sub=selected.doc;
-  if(!preferMaintained||!sub.__pack.startsWith("world."))return selected;
+  const requireFeatures=result=>{
+    if(preferMaintained&&result.doc.flags?.plutonium&&!grantsFeatures(result.doc))
+      throw Error("Incomplete 2024 subclass "+result.uuid+": mandatory feature advancements are missing; repair the exact source first.");
+    return result;
+  };
+  if(!preferMaintained||!sub.__pack.startsWith("world."))return requireFeatures(selected);
   const packs=(await fs.worldData()).packs||[];
   const pack=packs.find(x=>x.id===sub.__pack&&x.type==="Item");
   const correction=await approvedCorrection2024(fs,packs,pack,sub);
-  if(!correction)return selected;
+  if(!correction)return requireFeatures(selected);
   const chosen=`Compendium.${correction.pack.id}.Item.${correction.id}`;
   const replacement=await loadRoot2024(fs,chosen,{type:"subclass",parent,load});
   if(replacement.evidence.replaces!==uuid)
     throw Error("Maintained subclass source changed during resolution");
-  return {...replacement,replaces:uuid};
+  return requireFeatures({...replacement,replaces:uuid});
 }
 
 // ---------- classes des compendiums du monde (Plutonium) ----------
@@ -90,6 +95,17 @@ export async function resolveSubclassChoice2024(fs, uuid, { load = fetchUuid, pa
  * du système dnd5e, ex. « fighter » -> dnd5e.classes24), et on le dit dans la réponse.
  * @returns {{root, src, note}} root/src inchangés si rien à faire ; note = message à remonter (ou null)
  */
+// Strict character creation/progression cannot plan one root and apply a
+// different one. Incomplete Plutonium imports must be repaired or explicitly
+// replaced with a verified source before the first write.
+export async function requireBuildableClass2024(fs,doc,uuid) {
+  if(doc?.type!=="class"||doc.system?.source?.rules!=="2024"||
+      !doc.flags?.plutonium||grantsFeatures(doc))return;
+  const equivalent=await officialEquivalent(fs,doc);
+  const suggestion=equivalent?.rules==="2024"?" Choose the exact equivalent "+equivalent.uuid+" explicitly.":" No same-edition publisher equivalent is installed.";
+  throw Error("Incomplete 2024 class "+uuid+": mandatory feature advancements are missing."+suggestion);
+}
+
 export async function preferOfficialClass(fs, root, src) {
   if (root?.type !== "class" || !root.flags?.plutonium || grantsFeatures(root)) return { root, src, note: null };
   const ident = root.system?.identifier || "";

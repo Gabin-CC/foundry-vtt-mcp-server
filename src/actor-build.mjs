@@ -1,7 +1,7 @@
 // Build a new dnd5e 2024 character from explicit compendium sources and
 // recorded choices, without requiring an existing actor as a template.
 // Preflight is read-only; applying uses the existing advancement engine.
-import { fetchUuid, plan as advancementPlan } from "./advancement.mjs";
+import { fetchUuid, plan as advancementPlan, requireBuildableClass2024 } from "./advancement.mjs";
 import { loadRoot2024 } from "./root-sources-2024.mjs";
 import { planClassSpells, planSelectedClassSpells } from "./spells.mjs";
 
@@ -60,6 +60,7 @@ export async function planActorBuild(fs, input = {}) {
   for (const root of ROOTS) {
     const uuid = input[root.field];
     const {doc}=await loadRoot2024(fs,uuid,{type:root.type,load:fetchUuid});
+    if(root.type==="class")await requireBuildableClass2024(fs,doc,uuid);
     docs.push(doc);
     const p = await advancementPlan(fs, virtualActor, doc, {
       fromLevel: root.type === "class" ? 1 : 0,

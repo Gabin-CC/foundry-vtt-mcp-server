@@ -464,7 +464,7 @@ export function classSections(html) {
 
 /**
  * Équivalent officiel d'une classe (ou sous-classe) : même system.identifier dans un compendium du système dnd5e
- * (ex. « fighter » -> dnd5e.classes24). Même version de règles (system.source.rules) en priorité.
+ * (ex. « fighter » -> dnd5e.classes24). Même version de règles (system.source.rules) obligatoire si renseignée.
  * @returns {{uuid, pack, id, rules}|null}
  */
 export async function officialEquivalent(fs, doc) {
@@ -480,7 +480,7 @@ export async function officialEquivalent(fs, doc) {
     }
   }
   const rules = String(doc.system?.source?.rules || "");
-  return hits.find(h => h.rules === rules) || hits[0] || null;
+  return hits.find(h => h.rules === rules) || (rules ? null : hits[0]) || null;
 }
 
 /** Vrai si l'objet (classe) accorde des aptitudes : sinon, l'import ne donnerait que PV et maîtrises. */
