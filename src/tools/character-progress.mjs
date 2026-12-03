@@ -1,5 +1,6 @@
 import { GM_ROLE } from "../gm.mjs";
 import { fetchUuid } from "../advancement.mjs";
+import { loadRoot2024 } from "../root-sources-2024.mjs";
 import { applyClassSpells, spellKey } from "../spells.mjs";
 import { message } from "../i18n.mjs";
 import { saveSnapshot, finalizeActorSnapshot } from "../snapshots.mjs";
@@ -131,10 +132,7 @@ export async function runCharacterProgress({ fs, session, params, a, rulesAudien
         if (!/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/.test(a.class_source))
           throw new Error("class_source must be an exact Item UUID in a compendium.");
         src = a.class_source;
-        incoming = await fetchUuid(fs, src);
-        if (incoming.__pack !== src.split(".").slice(1, 3).join("."))
-          throw new Error("The exact requested class source is unavailable; refusing fallback to another compendium.");
-        if (incoming.type !== "class") throw new Error("class_source must resolve to a class item.");
+        ({doc:incoming}=await loadRoot2024(fs,src,{type:"class",load:fetchUuid}));
       } else {
         incoming = classes.find(c => c._id === a.item);
         if (!incoming) throw new Error("item must be the exact embedded ID of an existing class.");

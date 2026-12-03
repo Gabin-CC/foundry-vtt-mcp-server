@@ -2,6 +2,7 @@
 // recorded choices, without requiring an existing actor as a template.
 // Preflight is read-only; applying uses the existing advancement engine.
 import { fetchUuid, plan as advancementPlan } from "./advancement.mjs";
+import { loadRoot2024 } from "./root-sources-2024.mjs";
 import { planClassSpells, planSelectedClassSpells } from "./spells.mjs";
 
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
@@ -58,13 +59,7 @@ export async function planActorBuild(fs, input = {}) {
   const plannedFeatures = [], plannedClassSpells = [];
   for (const root of ROOTS) {
     const uuid = input[root.field];
-    const doc = await fetchUuid(fs, uuid);
-    const expectedPack = uuid.split(".").slice(1, 3).join(".");
-    if (doc.__pack !== expectedPack)
-      throw new Error(`${root.field}: the exact source compendium ${expectedPack} is unavailable; a different compendium cannot prove this 2024 origin.`);
-    if (doc.type !== root.type) throw new Error(`${uuid} is ${doc.type}, expected ${root.type}.`);
-    if (String(doc.system?.source?.rules || "") !== "2024")
-      throw new Error(`${uuid} has no verified D&D 2024 rules edition (system.source.rules).`);
+    const {doc}=await loadRoot2024(fs,uuid,{type:root.type,load:fetchUuid});
     docs.push(doc);
     const p = await advancementPlan(fs, virtualActor, doc, {
       fromLevel: root.type === "class" ? 1 : 0,

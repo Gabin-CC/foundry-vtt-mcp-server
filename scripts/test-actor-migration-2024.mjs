@@ -75,11 +75,11 @@ test("2024 mixed provenance proposes a class but never pretends that the old ite
   assert.equal(plan.classes[0].statut, "conversion_proposee");
   assert.equal(plan.classes[0].source_2024_proposee.identifiant, "wizard");
   assert.equal(plan.classes[0].provenance_enregistree, null);
-  assert.equal(plan.sous_classes[0].statut, "choix_source_requis");
-  assert.equal(plan.sous_classes[0].sources_monde_non_certifiees.length, 1);
+  assert.equal(plan.sous_classes[0].statut, "conversion_proposee");
+  assert.equal(plan.sous_classes[0].source_2024_proposee.provenance, "book_import");
   assert.equal(plan.especes[0].statut, "source_2024_deja_verifiee");
   assert.equal(plan.historiques[0].statut, "source_2024_deja_verifiee");
-  assert.ok(plan.decisions_requises.some(d => d.cle === "sous_classe:wizard"));
+  assert.ok(!plan.decisions_requises.some(d => d.cle === "sous_classe:wizard"));
   assert.ok(plan.decisions_requises.some(d => d.code === "sorts_2024"));
   assert.ok(plan.decisions_requises.some(d => d.code === "inventaire"));
   assert.deepEqual(f.writes, []);
@@ -102,11 +102,10 @@ test("all three legacy multiclass entries are included; 2014 rules are expected 
   assert.ok(plan.classes.every(c => c.changement_edition_attendu));
   assert.ok(plan.classes.every(c => c.statut === "conversion_proposee"));
   assert.equal(plan.especes[0].statut, "choix_source_requis");
-  assert.equal(plan.historiques[0].statut, "choix_source_requis");
+  assert.equal(plan.historiques[0].statut, "conversion_proposee");
   assert.ok(plan.decisions_requises.some(d => d.cle === "espece" &&
     d.options_officielles.some(o => o.identifiant === "orc")));
-  assert.ok(plan.decisions_requises.some(d => d.cle === "historique" &&
-    d.sources_monde_non_certifiees.some(o => o.identifiant === "noble")));
+  assert.equal(plan.historiques[0].source_2024_proposee.identifiant,"noble");
   assert.deepEqual(f.writes, []);
 });
 
@@ -129,7 +128,7 @@ test("missing official packs fail closed without losing the world source hint", 
   assert.equal(plan.sources_officielles_installees.length, 0);
   assert.equal(plan.classes[0].statut, "choix_source_requis");
   assert.ok(plan.diagnostics.some(x => x.code === "source_officielle_absente" && x.type === "class"));
-  assert.equal(plan.sous_classes[0].sources_monde_non_certifiees.length, 1);
+  assert.equal(plan.sous_classes[0].source_2024_proposee.provenance, "book_import");
   assert.deepEqual(f.writes, []);
 });
 
@@ -143,8 +142,8 @@ test("unreadable official pack index fails closed and never substitutes another 
   const plan = await planActorMigration2024(f.session, f.actor);
   assert.ok(plan.diagnostics.some(x => x.code === "compendium_inaccessible" && x.pack === "dnd5e.classes24"));
   assert.equal(plan.classes[0].statut, "choix_source_requis");
-  assert.equal(plan.sous_classes[0].statut, "choix_source_requis");
-  assert.equal(plan.sous_classes[0].sources_monde_non_certifiees.length, 1);
+  assert.equal(plan.sous_classes[0].statut, "conversion_proposee");
+  assert.equal(plan.sous_classes[0].source_2024_proposee.provenance, "book_import");
   assert.deepEqual(f.writes, []);
 });
 

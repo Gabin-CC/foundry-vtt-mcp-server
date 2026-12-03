@@ -1,6 +1,7 @@
 /** Source-bounded evidence for D&D 2024 subclass spells. Never parse rules prose. */
 import { fetchUuid } from "./advancement.mjs";
 import { verifiedSource2024 } from "./book-sources.mjs";
+import { loadRoot2024, parentIdentifier, rootIdentifier } from "./root-sources-2024.mjs";
 
 const ITEM_UUID = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/;
 const PACK = /^Compendium\.([^.]+\.[^.]+)\.Item\./;
@@ -27,15 +28,14 @@ export function isOfficial2024ClassUuid(uuid) {
 /** Verify an embedded subclass against its exact installed official source. */
 export async function verifySubclass(fs, sub, parent) {
   const uuid = sourceUuid(sub);
-  const evidence = await verifiedSource2024(fs, uuid);
-  if (!evidence.ok)
-    return { ...(ITEM_UUID.test(uuid || "") ? { source: uuid } : {}), reason: `No verifiable 2024 book source: ${evidence.reason}.` };
-  const doc = evidence.doc;
-  if (doc.type !== "subclass" || doc.system?.source?.rules !== "2024" ||
-      String(doc.system?.classIdentifier || "").toLowerCase() !== String(parent.system?.identifier || "").toLowerCase() ||
-      String(doc.system?.identifier || "").toLowerCase() !== String(sub.system?.identifier || "").toLowerCase())
-    return { mismatch: true, source: uuid, reason: "The recorded subclass source disagrees with its class, identifier or edition." };
-  return { source: uuid, doc, book: evidence.book };
+  let evidence;
+  try { evidence=await loadRoot2024(fs,uuid,{load:fetchUuid}); }
+  catch(error) { return { ...(ITEM_UUID.test(uuid||"")?{source:uuid}:{}), reason:`No verifiable 2024 book source: ${error.message}.` }; }
+  const doc=evidence.doc;
+  if(doc.type!=="subclass"||rootIdentifier(doc)!==rootIdentifier(sub)||parentIdentifier(doc)!==parentIdentifier(sub)||parentIdentifier(doc)!==rootIdentifier(parent))
+    return {mismatch:true,source:uuid,reason:"The recorded subclass source disagrees with its class, identifier or edition."};
+  return {source:uuid,doc,book:evidence.evidence.book};
+
 }
 
 /**
