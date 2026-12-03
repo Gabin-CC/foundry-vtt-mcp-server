@@ -59,6 +59,33 @@ async function resolveWithoutPack(fs, packs, entry, indexOf) {
   return { missing: entry.name };
 }
 
+/**
+ * Prefer a curated local correction only with an exact replacement UUID.
+ * A matching name is insufficient, and manually maintained records are not
+ * represented as official publisher material.
+ */
+export async function approvedCorrection2024(fs, packs, pack, source) {
+  if (!String(pack.id).startsWith("world.") || pack.type !== "Item") return null;
+  const original = `Compendium.${pack.id}.Item.${source._id}`;
+  const hits = [];
+  for (const candidate of packs.filter(p => p.type === "Item" &&
+    String(p.id).startsWith("correctifs-dnd5e-2024.") &&
+    (!p.packageName || p.packageName === "correctifs-dnd5e-2024"))) {
+    const rows = await fs.doc("get", "Item", { pack: candidate.id, query: {} });
+    for (const row of rows || []) {
+      const provenance = row.flags?.vecna?.custom;
+      if (provenance?.remplace !== original) continue;
+      if (!/^[A-Za-z0-9]{16}$/.test(row._id || "") ||
+          row.type !== source.type || row.system?.source?.rules !== "2024" ||
+          !provenance.maintenu || !Number.isInteger(provenance.version) || provenance.version < 1)
+        throw new Error(`Invalid maintained 2024 correction for ${original}`);
+      hits.push({ pack: candidate, source: row, id: row._id, replaces: original });
+    }
+  }
+  if (hits.length > 1) throw new Error(`Ambiguous maintained 2024 correction for ${original}`);
+  return hits[0] || null;
+}
+
 export async function resolveImportEntry(fs, packs, entry, indexOf) {
   if (!entry.pack) return resolveWithoutPack(fs, packs, entry, indexOf);
   const originalPack = packs.find(p => p.id === entry.pack);
@@ -115,6 +142,10 @@ export async function resolveImportEntry(fs, packs, entry, indexOf) {
   if (entry.item_type && source.type !== entry.item_type) throw new Error(message(
     `Expected item type ${entry.item_type}, got ${source.type}`,
     `Type d'objet attendu : ${entry.item_type}, type reçu : ${source.type}`));
+  if (entry.rules === "2024") {
+    const correction = await approvedCorrection2024(fs, packs, pack, source);
+    if (correction) return correction;
+  }
   const sourceRules = String(source.system?.source?.rules || "");
   if (needsMetadataProof && sourceRules !== entry.rules)
     throw new Error(message(`Cannot verify rules ${entry.rules} for ${pack.id}/${id}: no corresponding edition pack is installed`,

@@ -96,3 +96,30 @@ test("custom compendiums with explicit 2024 metadata work without a separate *24
   assert.equal(result.id, NEW_ID);
   assert.equal(result.pack.id, "world.spells");
 });
+
+test("2024 import prefers a maintained correction with an exact replacement UUID, even with a different ID", async () => {
+  const world = { id: "world.classes-and-sous-classes", type: "Item" };
+  const corrections = { id: "correctifs-dnd5e-2024.classes-et-sous-classes", type: "Item",
+    packageName: "correctifs-dnd5e-2024" };
+  const original = { _id: OLD_ID, name: "Bladesinger", type: "subclass",
+    system: { source: { rules: "2024" } } };
+  const fixed = { _id: NEW_ID, name: "Chantelame", type: "subclass",
+    system: { source: { rules: "2024" } },
+    flags: { vecna: { custom: { remplace: `Compendium.${world.id}.Item.${OLD_ID}`, maintenu: "à la main", version: 1 } } } };
+  let candidates = [fixed];
+  const session = { async doc(action, type, options) {
+    return options.pack === world.id ? [original] : candidates;
+  } };
+  const args = { pack: world.id, id: OLD_ID, rules: "2024" };
+  const result = await resolveImportEntry(session, [world, corrections], args, async () => []);
+  assert.equal(result.pack.id, corrections.id);
+  assert.equal(result.id, NEW_ID);
+  assert.equal(result.replaces, `Compendium.${world.id}.Item.${OLD_ID}`);
+  assert.equal((await resolveImportEntry(session, [world, corrections], { pack: world.id, id: OLD_ID }, async () => [])).id, OLD_ID);
+  candidates = [{ ...fixed, flags: {} }];
+  assert.equal((await resolveImportEntry(session, [world, corrections], args, async () => [])).id, OLD_ID);
+  candidates = [fixed, { ...fixed, _id: "dddddddddddddddd" }];
+  await assert.rejects(resolveImportEntry(session, [world, corrections], args, async () => []), /Ambiguous maintained/);
+  candidates = [{ ...fixed, system: { source: { rules: "2014" } } }];
+  await assert.rejects(resolveImportEntry(session, [world, corrections], args, async () => []), /Invalid maintained/);
+});
