@@ -8,7 +8,7 @@ const player = new Set([
   "roll","check","use_item","apply_damage","rest","list_packs",
   "search_compendium","get_compendium_entry","rules_list_sources",
   "rules_search","rules_read_page","send_chat","progress_actor",
-  "multiclass_actor","edit_actor","validate_actor","complete_actor","build_actor",
+  "edit_actor","validate_actor","complete_actor","build_actor",
   "snapshots"
 ]);
 const gm = new Set([
@@ -19,7 +19,7 @@ const gm = new Set([
 ]);
 const maintenance = new Set([
   "diagnose_2024_sources","audit_translation","advancement_blueprint",
-  "gm_permissions","gm_check_ids","gm_sync_items","gm_patch_items","advance"
+  "gm_permissions","gm_check_ids","gm_sync_items","gm_patch_items","advance","multiclass_actor"
 ]);
 
 export function toolCategory(name) {
