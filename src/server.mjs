@@ -451,6 +451,17 @@ export function makeServer(fs, rulesAudience) {
   return server;
 }
 
+// Distinguish structural completion from evidence of rules compliance.
+async function scopedBuildValidation(fs, actor) {
+  try {
+    const audit = await validateActor2024(fs, actor);
+    return { status: audit.status, summary: audit.summary,
+      limits: audit.limits, full_legality_certified: false };
+  } catch {
+    return { status: "unavailable", full_legality_certified: false };
+  }
+}
+
 export async function handleTool(fs, params, context = {}) {
   const r = await runTool(fs, params, context);
   if (!r?.[OUT]) return r;
@@ -758,13 +769,15 @@ async function runTool(session, params, { rulesAudience } = {}) {
             const fiche = sheet(target);
             if (fiche.niveau !== plan.niveau)
               throw new Error(`Rebuilt class level mismatch: expected ${plan.niveau}, got ${fiche.niveau}.`);
-            return out({ simulation: false, acteur: { id: target._id, name: target.name },
+            const rulesValidation = await scopedBuildValidation(fs, target);
+            return out({ simulation: false, status: rulesValidation.status === "passed_scoped_checks" ? "success" : "validation_required",
+              mode: "build_2024", rules_validation: rulesValidation, acteur: { id: target._id, name: target.name },
               niveau: fiche.niveau, etapes_appliquees: log, fiche, equipement_porte: equipment,
               verification: { objets_equipes: equipment.length, sorts_choisis_importes: exactSpellUuids.length },
               avertissements: plan.avertissements,
               note: "The class/species/background advancements were applied. This is a structural build, not a complete rules-legality certification." });
           } catch (e) {
-            return out({ erreur: e.message, acteur_partiel: { id: created._id, name: newName },
+            return out({ status: "partial_failure", mode: "build_2024", erreur: e.message, acteur_partiel: { id: created._id, name: newName },
               note: "Character creation stopped. Review the partial target before continuing; no existing actor was modified." });
           }
         }
@@ -778,7 +791,7 @@ async function runTool(session, params, { rulesAudience } = {}) {
             `An actor named "${newName}" already exists; choose a distinct name.`,
             `Une fiche « ${newName} » existe déjà ; choisis un autre nom.`));
           const plan = await planActorRebuild(fs, source, a);
-          const preview = { simulation: !a.apply, source: { id: source._id, name: source.name },
+          const preview = { simulation: true, status: plan.ready ? "preview_ready" : "choices_required", mode: "faithful_rebuild", source: { id: source._id, name: source.name },
             cible: newName, niveau: plan.blueprint.level, caracteristiques_initiales: plan.blueprint.pre_origin_abilities,
             etapes: plan.stages, choix_recuperes: plan.recorded.length, choix_requis: plan.pending,
             choix_recuperes_via_provenance: plan.recorded.filter(x => x.recovered_from_item_origin)
@@ -833,7 +846,9 @@ async function runTool(session, params, { rulesAudience } = {}) {
             const details = compareRebuiltItemDetails(source, target);
             rapport.integrite_objets = details;
             rapport.conforme = rapport.conforme && details.conforme;
-            return out({ simulation: false, acteur: { id: target._id, name: target.name },
+            const rulesValidation = await scopedBuildValidation(fs, target);
+            return out({ simulation: false, status: !rapport.conforme ? "validation_failed" : rulesValidation.status === "passed_scoped_checks" ? "success" : "validation_required",
+              mode: "faithful_rebuild", rules_validation: rulesValidation, acteur: { id: target._id, name: target.name },
               source: { id: source._id, name: source.name }, niveau: sheet(target).niveau,
               etapes_appliquees: log, objets_copies: inventory.counts,
               effets_acteur_copies: actorEffects, etats_objets_restaures: etatsRestaures,
@@ -843,7 +858,7 @@ async function runTool(session, params, { rulesAudience } = {}) {
           } catch (e) {
             // Do not silently remove partially rebuilt actors: the deletion
             // endpoint may be unavailable, and the GM must retain an audit trail.
-            return out({ erreur: e.message, acteur_partiel: { id: created._id, name: newName },
+            return out({ status: "partial_failure", mode: "faithful_rebuild", erreur: e.message, acteur_partiel: { id: created._id, name: newName },
               note: message("Rebuild interrupted; inspect this target before retrying. The source was not modified.",
                 "Reconstruction interrompue ; inspecte cette fiche avant de réessayer. La source n'a pas été modifiée.") });
           }

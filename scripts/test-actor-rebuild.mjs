@@ -411,6 +411,9 @@ test("rebuild_actor preview is read-only and apply builds a separate character",
   assert.equal(applied.isError, undefined, JSON.stringify(applied));
   const result = JSON.parse(applied.content[0].text);
   assert.equal(result.simulation, false, JSON.stringify(result));
+  assert.equal(result.mode, "faithful_rebuild");
+  assert.equal(result.rules_validation.full_legality_certified, false);
+  assert.ok(["success", "validation_required", "validation_failed"].includes(result.status));
   assert.ok(result.acteur?.id, JSON.stringify(result));
   assert.equal(result.niveau, 2);
   assert.equal(actors.length, 2);
