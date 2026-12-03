@@ -1,0 +1,104 @@
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { GM_ROLE, handleGm } from "./gm.mjs";
+import { message } from "./i18n.mjs";
+import { responseAliases } from "./response-aliases.mjs";
+import { render } from "./paging.mjs";
+import { serverInstructions } from "./instructions.mjs";
+import { refreshUnits } from "./dnd5e.mjs";
+import { restrictedSession } from "./access.mjs";
+import { TOOLS } from "./tool-definitions.mjs";
+import { OUT,out,pageOwner,rulesOnlyTool,sharedRulesOnly } from "./tool-context.mjs";
+import { SERVER_VERSION } from "./server-version.mjs";
+import { runRules } from "./tools/rules.mjs";
+import { runDocuments } from "./tools/documents.mjs";
+import { runWorldActions } from "./tools/world-actions.mjs";
+import { runCharacterBuild } from "./tools/character-build.mjs";
+import { runCombat } from "./tools/combat.mjs";
+import { runCompendium } from "./tools/compendium.mjs";
+import { runWorldMisc } from "./tools/world-misc.mjs";
+import { runCharacterProgress } from "./tools/character-progress.mjs";
+import { runAdvancement } from "./tools/advancement.mjs";
+const handlers = new Map([
+  ["rules_list_sources", runRules],
+  ["rules_search", runRules],
+  ["rules_read_page", runRules],
+  ["world_info", runDocuments],
+  ["list_documents", runDocuments],
+  ["next_page", runDocuments],
+  ["get_document", runDocuments],
+  ["create_documents", runDocuments],
+  ["update_documents", runDocuments],
+  ["delete_documents", runDocuments],
+  ["apply_damage", runWorldActions],
+  ["roll_table", runWorldActions],
+  ["cards", runWorldActions],
+  ["audit_translation", runWorldActions],
+  ["search_text", runWorldActions],
+  ["find_references", runWorldActions],
+  ["snapshots", runWorldActions],
+  ["actor_sheet", runCharacterBuild],
+  ["validate_actor", runCharacterBuild],
+  ["complete_actor", runCharacterBuild],
+  ["migration_blueprint_2024", runCharacterBuild],
+  ["advancement_blueprint", runCharacterBuild],
+  ["compare_actors", runCharacterBuild],
+  ["build_actor", runCharacterBuild],
+  ["rebuild_actor", runCharacterBuild],
+  ["roll", runCombat],
+  ["check", runCombat],
+  ["use_item", runCombat],
+  ["rest", runCombat],
+  ["list_packs", runCompendium],
+  ["diagnose_2024_sources", runCompendium],
+  ["search_compendium", runCompendium],
+  ["get_compendium_entry", runCompendium],
+  ["localize_actor", runCompendium],
+  ["add_from_compendium", runCompendium],
+  ["give_loot", runWorldMisc],
+  ["upload_file", runWorldMisc],
+  ["send_chat", runWorldMisc],
+  ["edit_actor", runCharacterProgress],
+  ["progress_actor", runCharacterProgress],
+  ["multiclass_actor", runCharacterProgress],
+  ["advance", runAdvancement],
+]);
+export const HANDLED_TOOL_NAMES = Object.freeze([...handlers.keys()]);
+
+export function makeServer(fs, rulesAudience) {
+  const server = new Server({ name: "foundry-vtt", version: SERVER_VERSION },
+    { capabilities: { tools: {} }, instructions: serverInstructions() });
+  const isGM = (Number(fs.user?.role) || 0) >= GM_ROLE;
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS.filter(t => (!t.gm || isGM) && (!sharedRulesOnly(fs, rulesAudience) || rulesOnlyTool(t.name))).map(({ gm, ...t }) => t) }));
+  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => handleTool(fs, params, { rulesAudience }));
+  return server;
+}
+
+export async function handleTool(fs, params, context = {}) {
+  const r = await runTool(fs, params, context);
+  if (!r?.[OUT]) return r;
+  return { content: [{ type: "text", text: r.value === undefined ? message("(empty)", "(vide)") : render(responseAliases(params.name, r.value), pageOwner(fs, context.rulesAudience), r.scope) }] };
+}
+
+async function runTool(session, params, { rulesAudience } = {}) {
+  // comptes non MJ : lectures filtrées selon les droits Foundry (voir access.mjs) ; `session` (non filtrée) ne sert
+  // qu'au calcul des cibles de use_item / apply_damage (CA, sauvegardes), qui ne renvoie pas les fiches des cibles.
+  if (sharedRulesOnly(session, rulesAudience) && !rulesOnlyTool(params.name)) return { isError: true, content: [{ type: "text", text: "Player requests with shared GM credentials are restricted to rules lookup; use the player’s own Foundry credentials for world operations." }] };
+  const fs = restrictedSession(session);
+  if (!params.name.startsWith("rules_")) {
+    try { await refreshUnits(fs); } catch { /* pas bloquant */ }
+  }
+    const a = params.arguments || {};
+    try {
+      const handler = handlers.get(params.name);
+      if (handler) return await handler({fs,session,params,a,rulesAudience,runTool});
+          if (params.name.startsWith("gm_")) {
+            if ((Number(fs.user?.role) || 0) < GM_ROLE) return out(message("This tool is restricted to Gamemaster or Assistant Gamemaster accounts.", "Outil réservé aux comptes MJ ou assistant MJ."));
+            return out(await handleGm(fs, params.name, a));
+          }
+          return out(message(`Unknown tool: ${params.name}`, `Outil inconnu : ${params.name}`));
+    } catch (e) {
+      return { isError: true, content: [{ type: "text", text: message(`Foundry error: ${e.message}`, `Erreur Foundry : ${e.message}`) }] };
+    }
+}
+
