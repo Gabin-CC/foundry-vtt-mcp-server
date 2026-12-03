@@ -337,3 +337,24 @@ test("exact inventory acquisition is GM-only, preview-first, exact-source and re
     assert.deepEqual(f.writes,[]);
   } finally {globalThis.fetch=oldFetch;}
 });
+
+test("short rest Hit Point Dice update HP and class resources, publish the roll and restore", async()=>{
+  const f=fixture(), cls=f.actor.items.find(i=>i._id===CID);
+  cls.system.hd={spent:0,denomination:"d10"};
+  f.actor.system.attributes.hp={value:1,max:70};
+  const oldDoc=f.fs.doc.bind(f.fs);
+  const chats=[];
+  f.fs.doc=async(action,type,opts={})=>{
+    if(action==="create"&&type==="ChatMessage"){chats.push(opts.data[0]);return [{_id:id("restchat")}];}
+    return oldDoc(action,type,opts);
+  };
+  const before=captureActorState(f.actor);
+  const result=await call(f.fs,"rest",{actor:AID,type:"court",hit_dice:[CID],apply:true});
+  assert.equal(result.des_de_vie.length,1,JSON.stringify(result));
+  assert.equal(cls.system.hd.spent,1);
+  assert.equal(f.actor.system.attributes.hp.value,result.pv_apres);
+  assert.equal(chats[0].rolls.length,1);
+  assert.ok(result.instantane);
+  await call(f.fs,"snapshots",{action:"restore",id:result.instantane});
+  assert.deepEqual(captureActorState(f.actor),before);
+});
