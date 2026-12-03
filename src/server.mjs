@@ -1502,7 +1502,7 @@ async function runTool(session, params, { rulesAudience } = {}) {
           const from = isClass ? current + 1 : 0;
           // inclut les avancements de la sous-classe existante
           const { steps, pending, warnings } = onlySpells ? { steps: [], pending: [], warnings: [] }
-            : await advPlan(fs, actor, root, { fromLevel: from, toLevel: target, choices: effectiveChoices, isFirstClass, skipStartingEquipment: !!a.skip_starting_equipment });
+            : await advPlan(fs, actor, root, { fromLevel: from, toLevel: target, choices: effectiveChoices, isFirstClass, skipStartingEquipment: !!a.skip_starting_equipment, preferMaintained2024: !a.replay_from });
           warnings.unshift(...notes);
           // niveaux déjà acquis d'une classe complétée : aptitudes et maîtrises reconstruites qui manquent sur la fiche
           if (retro && current > 0) {
