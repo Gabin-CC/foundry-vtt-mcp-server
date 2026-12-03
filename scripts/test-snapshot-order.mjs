@@ -187,3 +187,34 @@ test("snapshots from another account cannot be listed or restored by a player", 
   assert.equal(restore.isError, true);
   assert.deepEqual(writes, [], "Cross-user recovery must fail before touching Foundry");
 });
+
+test("snapshot world binding and revoked ownership prevent disclosure or restoration", async()=>{
+  const {saveSnapshot,showSnapshot,listSnapshots,restoreSnapshot}=await import("../src/snapshots.mjs");
+  const {captureActorState}=await import("../src/actor-progress.mjs");
+  const actor={_id:ACTOR_ID,type:"character",name:"Private",ownership:{p:3},system:{},items:[]};
+  const state=captureActorState(actor), writes=[];
+  const session={world:{id:"world-a"},userId:"p",user:{role:1},async doc(action){if(action==="get")return [structuredClone(actor)];writes.push(action);return [];}};
+  const id=await saveSnapshot(session,"edit_actor","Private recovery",[{action:"actor_state",type:"Actor",actor_id:ACTOR_ID,before:state,after:state}]);
+  assert.ok((await listSnapshots(session,false,{strict:true})).some(s=>s.id===id));
+  const other={...session,world:{id:"world-b"},user:{role:4}};
+  await assert.rejects(showSnapshot(other,true,id),/Snapshot unavailable|Instantané inaccessible/);
+  actor.ownership.p=2;
+  await assert.rejects(showSnapshot(session,false,id),/Snapshot unavailable|Instantané inaccessible/);
+  await assert.rejects(restoreSnapshot(session,false,id),/Snapshot unavailable|Instantané inaccessible/);
+  assert.ok(!(await listSnapshots(session,false)).some(s=>s.id===id));
+  assert.deepEqual(writes,[]);
+});
+
+test("focused snapshot restore cannot replay historical generic mechanical character writes",async()=>{
+  const {saveSnapshot}=await import("../src/snapshots.mjs");
+  const actor={_id:ACTOR_ID,type:"character",name:"Hero",system:{attributes:{hp:{value:8}}},items:[]};
+  const writes=[];
+  const session={world:{id:"world-a"},userId:"gm",user:{role:4},async doc(action,type){if(action==="get")return type==="Actor"?[structuredClone(actor)]:[];writes.push(action);return [];}};
+  const id=await saveSnapshot(session,"update_documents","Historical",[{action:"update",type:"Actor",entries:[{_id:ACTOR_ID,avant:{"system.attributes.hp.value":20},apres:{"system.attributes.hp.value":8},absents:[]}]}]);
+  const denied=await handleTool(session,{name:"snapshots",arguments:{action:"restore",id}},{profile:"focused"});
+  assert.equal(denied.isError,true);
+  assert.match(denied.content[0].text,/specialized tools/);
+  assert.deepEqual(writes,[]);
+  const legacy=await handleTool(session,{name:"snapshots",arguments:{action:"restore",id,dry_run:true}},{profile:"maintenance"});
+  assert.equal(legacy.isError,undefined,legacy.content[0].text);
+});
