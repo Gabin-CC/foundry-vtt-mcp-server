@@ -140,3 +140,72 @@ test("restoration refuses to promote a passwordless user by default", async () =
   assert.throws(() => guard.assertSafe(), /Restore refused/);
   assert.doesNotThrow(() => guard.assertSafe({ allowPasswordless: true }));
 });
+
+test("player user and settings reads expose only explicitly public fields", async () => {
+  const { viewWorldDoc } = await import("../src/access.mjs");
+  const player = { _id: "p", role: 1 };
+  const doc = { _id: "g", name: "GM", role: 4, character: "a", password: "synthetic",
+    passwordSalt: "synthetic", flags: { private: "synthetic" }, permissions: { secret: true } };
+  assert.deepEqual(viewWorldDoc("User", doc, player), { _id: "g", name: "GM", role: 4, character: "a" });
+  assert.equal(viewWorldDoc("User", doc, { role: 4 }), doc);
+  assert.equal(viewWorldDoc("Setting", { key: "module.private", value: "secret" }, player), null);
+  assert.deepEqual(viewWorldDoc("Setting", { _id: "s", key: "dnd5e.metricLengthUnits", value: "true",
+    flags: { private: "secret" } }, player), { _id: "s", key: "dnd5e.metricLengthUnits", value: "true" });
+  assert.equal(viewWorldDoc("Setting", { key: "dnd5e.metricLengthUnits", value: '"secret"' }, player), null);
+});
+test("embedded reads cannot bypass hidden scene children or missing parent paths", async () => {
+  const { restrictedSession } = await import("../src/access.mjs");
+  const scene = { _id: "scene", active: true, tokens: [
+    { _id: "visible", effects: [{ _id: "safe", name: "visible effect" }] },
+    { _id: "hidden", hidden: true, effects: [{ _id: "secret", name: "secret effect" }] }
+  ], lights: [{ _id: "dark", hidden: true }] };
+  const actor = { _id: "actor", ownership: { p: 2 }, items: [
+    { _id: "item", effects: [{ _id: "effect", name: "safe" }] }
+  ] };
+  const raw = { userId: "p", user: { role: 1 }, async worldData() { return { packs: [] }; },
+    async doc(action, type, opts) {
+      if (type === "Scene") return [scene];
+      if (type === "Actor") return [actor];
+      if (type === "JournalEntry") return [];
+      if (type === "Token") return scene.tokens;
+      if (type === "AmbientLight") return scene.lights;
+      if (type === "ActiveEffect") return [{ _id: "secret" }, { _id: "safe", name: "different raw" }, { _id: "effect" }];
+      return [];
+    }};
+  const fs = restrictedSession(raw);
+  assert.deepEqual((await fs.doc("get", "Token", { parentUuid: "Scene.scene" })).map(d => d._id), ["visible"]);
+  assert.deepEqual(await fs.doc("get", "AmbientLight", { parentUuid: "Scene.scene" }), []);
+  assert.deepEqual(await fs.doc("get", "ActiveEffect", { parentUuid: "Scene.scene.Token.hidden" }), []);
+  assert.deepEqual(await fs.doc("get", "ActiveEffect", { parentUuid: "Actor.actor.Item.unknown" }), []);
+  assert.deepEqual(await fs.doc("get", "ActiveEffect", { parentUuid: "Actor.actor.Item.item" }), [{ _id: "effect", name: "safe" }]);
+  assert.deepEqual(await fs.doc("get", "ActiveEffect", { parentUuid: "Scene.scene.Token.visible" }), [{ _id: "safe", name: "visible effect" }]);
+});
+test("compendium reads cannot claim another pack or unrelated root type", async () => {
+  const { restrictedSession } = await import("../src/access.mjs");
+  const fs = restrictedSession({ userId: "p", user: { role: 1 },
+    async worldData() { return { packs: [{ id: "public.items", type: "Item" }] }; },
+    async doc() { return [{ _id: "secret" }]; } });
+  assert.deepEqual(await fs.doc("get", "User", { pack: "public.items" }), []);
+  assert.deepEqual(await fs.doc("get", "ActiveEffect", { pack: "public.items", parentUuid: "Compendium.private.items.Item.root" }), []);
+  assert.deepEqual(await fs.doc("get", "ActiveEffect", { pack: "public.items", parentUuid: "Actor.root" }), []);
+});
+test("blind messages and object-shaped whisper recipients remain private", async () => {
+  const { viewWorldDoc } = await import("../src/access.mjs");
+  const player = { _id: "p", role: 1 };
+  assert.equal(viewWorldDoc("ChatMessage", { blind: true, whisper: [], author: "p" }, player), null);
+  assert.equal(viewWorldDoc("ChatMessage", { blind: true, whisper: ["gm"], author: { _id: "p" } }, player), null);
+  const own = { whisper: [{ id: "p" }], author: "gm" };
+  assert.equal(viewWorldDoc("ChatMessage", own, player), own);
+});
+test("players cannot retrieve cached world content after ownership may have changed", async () => {
+  process.env.NO_LISTEN = "1";
+  const { render } = await import("../src/paging.mjs");
+  const { handleTool } = await import("../src/server.mjs");
+  const account = { userId: "p", user: { role: 1 }, world: { id: "test" }, async doc() { return []; } };
+  const owner = JSON.stringify(["test", "p", 1, "default"]);
+  const cursor = JSON.parse(render(Array.from({ length: 250 }, () => "fixture".repeat(100)), owner)).curseur_suivant;
+  assert.ok(cursor);
+  const reply = await handleTool(account, { name: "next_page", arguments: { cursor } });
+  assert.equal(reply.isError, true);
+  assert.match(reply.content[0].text, /list_documents/);
+});
