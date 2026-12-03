@@ -49,7 +49,7 @@ test("inventory records values per owned advancement, including colliding keys",
   assert.equal(r.choices.filter(x=>x.key==="old4@4").length,2);
 });
 
-const id=s=>(s+"0000000000000000").slice(0,16);
+const id=s=>(s.replace(/[^A-Za-z0-9]/g,"")+"0000000000000000").slice(0,16);
 function importedFixture(){
   const mk=(type,name,level)=>({_id:id(name),name,type,system:{identifier:name,level,source:{rules:"2024",book:"PHB 2024"}},flags:{plutonium:{source:"XPHB",hash:name+"_xphb"}}});
   const spell=mk("spell","fixture-spell",1),feat=mk("feat","fixture-feat");
@@ -88,4 +88,16 @@ test("missing ASI level stays unresolved even when a general feat is owned",asyn
   assert.equal(missing.reason,"asi_or_feat_acquisition_level_unknown");
   assert.equal(missing.candidates[0].acquisition_level,null);
   assert.ok(!r.choices["new12@12"]);
+});
+
+test("duplicate matching imported spells with the same hash remain ambiguous",async()=>{
+  const f=importedFixture(),source=structuredClone(actor);
+  source.items.push({...structuredClone(f.spell),_id:id("ownedspell"),system:{...f.spell.system,sourceClass:"cleric",prepared:1}});
+  const duplicate={...structuredClone(f.spell),_id:id("duplicate")};
+  f.docs.push(duplicate);
+  const p={id:"spells:prepared",type:"Spells",nombre:1,choice_context:ctx,options:[f.uuid(f.spell),f.uuid(duplicate)]};
+  const plan=async(_,input)=>({pret:!!input.choices[p.id],choix_requis:input.choices[p.id]?[]:[p]});
+  const result=await recoverBuildChoices(f.fs,source,{},plan);
+  assert.equal(result.pret,false);
+  assert.ok(!result.choices[p.id]);
 });
