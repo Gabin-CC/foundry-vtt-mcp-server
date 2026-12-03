@@ -45,6 +45,7 @@ import { planActorMigration2024 } from "./actor-migration-2024.mjs";
 import { actorRollData, spentAfterRest } from "./uses.mjs";
 import { rollFormula, derive, checkBonus, sheet, slotMax, useItem, withEffects, translations, translateDoc, trFor, refreshUnits, localizeItem, actorTranslationContext, actorMetricUpdates, UNITS, ABIL, SKILLS } from "./dnd5e.mjs";
 import { setSafePath } from "./security.mjs";
+import { FoundrySessionStore } from "./http-session.mjs";
 import { restrictedSession, isStub, limitedError } from "./access.mjs";
 import { decodeUploadBase64, downloadPublicFile, validateUploadContent, validateUploadDestination } from "./upload.mjs";
 
@@ -64,23 +65,10 @@ const TYPES = ["Actor", "Item", "JournalEntry", "Scene", "Folder", "User", "Play
   "Drawing", "MeasuredTemplate", "Region", "Level", "PlaylistSound", "TableResult", "Combatant"];
 
 // ---------- sessions Foundry en cache ----------
-const sessions = new Map(); // key -> {s, last, pending}
-const keyOf = (u, p) => crypto.createHash("sha256").update(u.toLowerCase() + "\0" + p).digest("hex");
-async function getSession(user, pass) {
-  const k = keyOf(user, pass);
-  const e = sessions.get(k);
-  if (e?.s?.alive) { e.last = Date.now(); return e.s; }
-  if (e?.pending) return e.pending;
-  const pending = FoundrySession.login(user, pass).then(s => {
-    if (s) sessions.set(k, { s, last: Date.now() }); else sessions.delete(k);
-    return s;
-  }).catch(err => { sessions.delete(k); throw err; });
-  sessions.set(k, { pending });
-  return pending;
-}
-if (process.env.NO_LISTEN !== "1") setInterval(() => {
-  for (const [k, e] of sessions) if (e.s && !e.busy && Date.now() - e.last > IDLE_MS) { e.s.close(); sessions.delete(k); }
-}, 2000).unref();
+const sessionStore = new FoundrySessionStore({
+  login: (user, pass) => FoundrySession.login(user, pass), idleMs: IDLE_MS
+});
+if (process.env.NO_LISTEN !== "1") setInterval(() => sessionStore.prune(), 2000).unref();
 
 // ---------- anti brute-force ----------
 const fails = new Map(); // ip -> [timestamps]
@@ -1696,11 +1684,14 @@ app.use(async (req, res) => {
   } else {
     return deny(res, 401, message("Authentication required", "Authentification requise"), bearerChallenge);
   }
-  let fs;
-  try { fs = user && pass ? await getSession(user, pass) : null; }
-  catch (e) { return deny(res, 503, message(`Foundry unavailable: ${e.message}`, `Foundry indisponible : ${e.message}`)); }
-  const ent = sessions.get(keyOf(user, pass));
-  if (ent) { ent.busy = (ent.busy || 0) + 1; res.on("close", () => { ent.busy--; ent.last = Date.now(); }); }
+  let lease;
+  try { lease = await sessionStore.acquire(user, pass); }
+  catch (e) { return deny(res, 503, message("Foundry authentication unavailable", "Authentification Foundry indisponible")); }
+  const fs = lease?.session;
+  if (lease) {
+    if (res.destroyed) { lease.release(); return; }
+    res.once("close", lease.release);
+  }
   if (!fs) {
     fails.set(ip, [...recentFails(ip), Date.now()]);
     console.warn(`[auth] échec pour "${user}" depuis ${ip}`);
