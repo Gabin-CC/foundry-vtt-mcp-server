@@ -202,7 +202,12 @@ export const TOOL_DEFINITIONS = [
     } } },
   { name: "migration_blueprint_2024", description: "Prépare sans écriture la conversion d'une fiche 2014, 2024 ou mixte vers D&D 2024, y compris multiclassée. Propose les UUID des classes, sous-classes, espèces et historiques officiels 2024 par identité ; distingue les imports du monde non certifiés, les changements d'édition attendus et les décisions d'avancement, sorts et équipement à reprendre. Ne crée aucune fiche.",
     inputSchema: { type: "object", required: ["actor"], properties: {
-      actor: { type: "string", description: "Nom ou identifiant de la fiche d'origine (lecture seule)" }
+      actor: { type: "string", description: "Nom ou identifiant de la fiche d'origine (lecture seule)" },
+      class_order: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 20, description: "Ordre explicite des identifiants de classe, un par niveau de personnage ; conserve les totaux de l'original." },
+      source_choices: { type: "object", additionalProperties: { type: "string" }, description: "UUID 2024 exact par ID de classe, espèce ou historique de l'original ; résout les sources ambiguës." },
+      abilities: { type: "object", description: "Six caractéristiques initiales explicitement choisies, avant l'historique." },
+      target_name: { type: "string", description: "Nom prévu pour le nouvel acteur (aucune création)." },
+      folder: { type: "string", description: "Dossier cible prévu." }
     } } },
   { name: "advancement_blueprint", description: "Inspecte un acteur à classe unique et renvoie sa classe/source, ses choix d'avancement réellement enregistrés et ses caractéristiques avant progression de classe, sans rien modifier. Les équipements et sorts non enregistrés comme choix restent à contrôler.",
     inputSchema: { type: "object", required: ["actor"], properties: { actor: { type: "string" } } } },

@@ -45,7 +45,7 @@ export async function runCharacterBuild({ fs, session, params, a, rulesAudience,
         manques_restants: remaining.missing, instantane: snapshot,
         rappel: message("Run validate_actor to confirm.", "Lance validate_actor pour confirmer.") });
     }
-    case "migration_blueprint_2024": return out(await planActorMigration2024(fs, await findActor(fs, a.actor)));
+    case "migration_blueprint_2024": return out(await planActorMigration2024(fs, await findActor(fs, a.actor), a));
     case "advancement_blueprint": return out(advancementBlueprint(await findActor(fs, a.actor)));
     case "compare_actors": {
       const source = await findActor(fs, a.source), target = await findActor(fs, a.target);

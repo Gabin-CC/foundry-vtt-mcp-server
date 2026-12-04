@@ -257,3 +257,35 @@ test("certification recipe accepts exact imported class UUID syntax; replay sepa
   r.levels[1].class_source=r.build.class_source;
   assert.equal(planCertificationRecipe(r).total,5);
 });
+
+import {chronologicalMigrationPlan} from "../src/migration-chronology.mjs";
+test("chronological migration never invents historical interleaving and emits level-by-level previews only for explicit order",async()=>{
+  const fighter=embedded("class","fighter",{level:3}),wizard=embedded("class","wizard",{level:2});
+  fighter.flags={plutonium:{isPrimaryClass:true}};
+  wizard.flags={plutonium:{isPrimaryClass:true}};
+  const f=fixture({items:[fighter,wizard,...fixture().actor.items.filter(i=>["race","background"].includes(i.type))],
+    system:{details:{originalClass:fighter._id}}});
+  const p=await planActorMigration2024(f.session,f.actor);
+  assert.equal(p.plan_chronologique.ordre_historique_connu,false);
+  assert.deepEqual(p.plan_chronologique.ordre_propose,["fighter","fighter","fighter","wizard","wizard"]);
+  assert.deepEqual(p.plan_chronologique.etapes,[]);
+  assert.ok(p.plan_chronologique.decisions_requises.some(d=>d.code==="conflicting_primary_flags"));
+  const order=["fighter","wizard","fighter","wizard","fighter"];
+  const q=await planActorMigration2024(f.session,f.actor,{class_order:order,abilities:{str:14,dex:12,con:12,int:14,wis:10,cha:10},target_name:"Separate build"});
+  assert.equal(q.plan_chronologique.etapes.length,5);
+  assert.deepEqual(q.plan_chronologique.etapes.map(s=>s.niveau_classe),[1,1,2,2,3]);
+  assert.ok(q.plan_chronologique.etapes.every(s=>s.arguments.apply===false));
+  assert.equal(q.plan_chronologique.etapes[0].outil,"build_actor");
+  assert.ok(q.plan_chronologique.etapes[1].arguments.class_source);
+  assert.equal(q.plan_chronologique.etapes[2].resoudre_item_sur_nouvel_acteur.identifier,"fighter");
+  assert.equal(q.plan_chronologique.etapes[2].arguments.item,undefined);
+  assert.equal(q.plan_chronologique.pret_pour_creation,false);
+  await assert.rejects(planActorMigration2024(f.session,f.actor,{class_order:["fighter","fighter","wizard","wizard","wizard"]}),/preserve/);
+  assert.deepEqual(f.writes,[]);
+});
+test("certification can build the first character level then independently replay every subsequent level",()=>{
+  const r=certRecipe();
+  r.build.level=1;
+  r.levels=[{class_source:certClass,level:2,choices:{},spells:"none",hp:"avg"},{class_source:certClass,level:3,choices:{},spells:"none",hp:"avg"}];
+  assert.equal(planCertificationRecipe(r).total,3);
+});

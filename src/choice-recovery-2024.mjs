@@ -17,12 +17,14 @@ export function recordedMigrationInventory(actor){
   const byId=new Map((actor.items||[]).map(i=>[i._id,i]));
   const classes=(actor.items||[]).filter(i=>i.type==="class");
   const primary=classes.filter(i=>i._id===actor.system?.details?.originalClass);
+  const primaryFlags=classes.filter(i=>i.flags?.plutonium?.isPrimaryClass===true).map(ident);
+  const recordedFeatRefs=new Set(records.filter(r=>r.type==="AbilityScoreImprovement"&&r.value?.feat).map(r=>r.value.feat));
   return {chronology:{primary_class:classes.length===1?ident(classes[0]):primary.length===1?ident(primary[0]):null,
-    exact_order_known:classes.length===1, requires_explicit_order:classes.length>1},choices:records.map(r=>({...r,owner_name:byId.get(r.owner_id)?.name,owner_type:byId.get(r.owner_id)?.type,
+    exact_order_known:classes.length===1, requires_explicit_order:classes.length>1,plutonium_primary_flags:primaryFlags},choices:records.map(r=>({...r,owner_name:byId.get(r.owner_id)?.name,owner_type:byId.get(r.owner_id)?.type,
     owner_identifier:ident(byId.get(r.owner_id)),owner_source:src(byId.get(r.owner_id))})),conflicts,
     classes:(actor.items||[]).filter(i=>i.type==="class").map(i=>({id:i._id,identifier:ident(i),level:Number(i.system?.levels),
       hp:structuredClone(advs(i).find(a=>a.type==="HitPoints")?.value||{})})),
-    unplaced_general_feats:(actor.items||[]).filter(i=>i.type==="feat"&&i.system?.type?.value==="feat"&&i.system?.type?.subtype==="general"&&!i.flags?.dnd5e?.advancementOrigin).map(i=>({id:i._id,identifier:ident(i),source:src(i),hash:hash(i),book:book2024(i).ok?book2024(i).book:null,acquisition_level:null})),
+    unplaced_general_feats:(actor.items||[]).filter(i=>i.type==="feat"&&i.system?.type?.value==="feat"&&i.system?.type?.subtype==="general"&&!i.flags?.dnd5e?.advancementOrigin&&!recordedFeatRefs.has(src(i))&&!recordedFeatRefs.has("."+i._id)).map(i=>({id:i._id,identifier:ident(i),source:src(i),hash:hash(i),book:book2024(i).ok?book2024(i).book:null,acquisition_level:null})),
     spells:(actor.items||[]).filter(i=>i.type==="spell").map(i=>({id:i._id,source:src(i),identifier:ident(i),
       class:i.system?.sourceClass||null,level:Number(i.system?.level),prepared:i.system?.prepared??null,hash:hash(i),book:book2024(i).ok?book2024(i).book:null}))};
 }

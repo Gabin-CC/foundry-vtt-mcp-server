@@ -5,6 +5,7 @@
  */
 import { discoverRootSources2024, publisherRootPack } from "./root-sources-2024.mjs";
 import { recordedMigrationInventory } from "./choice-recovery-2024.mjs";
+import { chronologicalMigrationPlan } from "./migration-chronology.mjs";
 const ROOTS = ["class", "subclass", "race", "background"];
 
 const idOf = item => String(item?.system?.identifier || "").trim().toLowerCase();
@@ -37,7 +38,7 @@ function exactMatch(owned, available) {
  * @param {object} fs FoundrySession, used only for worldData and Item index reads
  * @param {object} actor Existing, fully readable character document
  */
-export async function planActorMigration2024(fs, actor) {
+export async function planActorMigration2024(fs, actor, input = {}) {
   if (actor?.type !== "character") throw new Error("Migration 2024 requires a character actor.");
   const items = actor.items || [];
   const grouped = Object.fromEntries(ROOTS.map(t => [t, items.filter(i => i.type === t)]));
@@ -150,6 +151,7 @@ export async function planActorMigration2024(fs, actor) {
     },
     toutes_origines_identifiees: originalSources.every(x => x.statut !== "choix_source_requis"),
     choix_enregistres: recordedMigrationInventory(actor),
+    plan_chronologique: chronologicalMigrationPlan(actor,{classes,species,backgrounds,available:{class:possibilities("class"),race:possibilities("race"),background:possibilities("background")}},input),
     decisions_requises: decisions, diagnostics: [...failures, ...diagnostics],
     volumes_source: {
       sorts: items.filter(i => i.type === "spell").length,

@@ -106,7 +106,6 @@ export function planCertificationRecipe(recipe) {
   for(const step of recipe.levels){
     require(object(step)&&UUID.test(step.class_source||""),"Exact official class UUID required for each level");
     require(step.level===(levels.get(step.class_source)||0)+1,"Class acquisition order must advance exactly one level");
-    require(levels.size>1||step.class_source!==b.class_source,"Include the initial contiguous first-class levels in build.level");
     require(choicesObject(step.choices)&&["none","selected"].includes(step.spells)&&["avg","max"].includes(step.hp),"Explicit per-level choices, spell and HP modes required");
     levels.set(step.class_source,step.level);
   }
