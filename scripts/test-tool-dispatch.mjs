@@ -179,6 +179,8 @@ test("private recipient selection is exact and fails closed before public chat",
   }
   assert.deepEqual(writes,[]);
   const {whisperFor}=await import("../src/tool-context.mjs");
-  await assert.rejects(whisperFor(fs,"aveugle"),/No GM recipient/);
+  await assert.rejects(whisperFor({...fs,user:{role:2}},"aveugle"),/No GM recipient/);
+  assert.deepEqual(await whisperFor(fs,"mj"),{whisper:[fs.userId]});
+  assert.deepEqual(await whisperFor(fs,"aveugle"),{whisper:[fs.userId],blind:true});
   await assert.rejects(whisperFor(fs,"typo"),/Unknown chat delivery mode/);
 });

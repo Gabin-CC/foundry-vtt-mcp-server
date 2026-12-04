@@ -61,6 +61,7 @@ async function whisperFor(fs, mode) {
   }
   const users=await fs.doc("get","User",{query:{}});
   const gms=users.filter(u=>u.role>=4&&typeof u._id==="string"&&u._id).map(u=>u._id);
+  if(Number(fs.user?.role)>=4&&typeof fs.userId==="string"&&fs.userId&&!gms.includes(fs.userId))gms.push(fs.userId);
   if(!gms.length)throw new Error("No GM recipient available; no private message was sent.");
   if(mode==="mj")return {whisper:[...new Set([...gms,...(fs.userId?[fs.userId]:[])])]};
   return {whisper:gms,blind:true};
