@@ -12,19 +12,7 @@ const src=i=>i?._stats?.compendiumSource||i?.flags?.dnd5e?.sourceId||i?.flags?.c
 const hash=i=>String(i?.flags?.plutonium?.hash||"").trim().toLowerCase();
 const advs=i=>Object.values(i?.system?.advancement||{});
 const UUID=/^Compendium\.([^.]+\.[^.]+)\.Item\.([A-Za-z0-9]{16})$/;
-const MENTAL=["int","wis","cha"],PHYSICAL=["str","dex"];
-// PHB 2024 pp. 204–209. These are reviewed constraints, not a generic
-// inference from empty system.prerequisites.items or translated prose.
-export const REVIEWED_FEATS=Object.freeze({
-  "war-caster":{page:209,allowed:MENTAL,spellcasting:true},
-  "spell-sniper":{page:208,allowed:MENTAL,spellcasting:true},
-  "resilient":{page:206,allowed:ABIL,resilient:true},
-  "telepathic":{page:208,allowed:MENTAL},
-  "great-weapon-master":{page:204,allowed:["str"],groups:[["str"]]},
-  "sentinel":{page:207,allowed:PHYSICAL,groups:[PHYSICAL]},
-  "shield-master":{page:207,allowed:["str"],shield:true},
-  "mounted-combatant":{page:205,allowed:["str","dex","wis"]}
-});
+import { REVIEWED_FEATS } from "./reviewed-feat-rules.mjs";
 const diagnostic=(reason,detail,extra={})=>({status:"unsupported",reason,detail,solutions:[],lecture_seule:true,exhaustive:false,...extra});
 function spec(a){
   const c=a.configuration||{},fixed=Object.entries(c.fixed||{}).filter(([,v])=>Number(v)!==0);
@@ -71,7 +59,11 @@ function featModel(owned,{uuid,doc},actor){
   if(Number(doc.system?.prerequisites?.level||4)!==4||doc.system?.prerequisites?.repeatable)return null;
   const asi=advs(doc).filter(a=>a.type==="AbilityScoreImprovement");
   if(asi.length!==1)return null;
-  const s=spec(asi[0]);
+  let s=spec(asi[0]);
+  const cfg=asi[0].configuration||{},fixed=Object.entries(cfg.fixed||{}).filter(([,v])=>Number(v)!==0);
+  // Fixed +1 is an ordinary Foundry representation of a one-ability feat.
+  if(!s&&fixed.length===1&&fixed[0][1]===1&&cfg.points===1&&cfg.cap===1)
+    s={key:asi[0]._id,points:1,cap:1,allowed:[fixed[0][0]]};
   if(!s||s.points!==1||s.cap!==1||!matches(s.allowed,rule.allowed)||Number(asi[0].level||0)!==0)return null;
   const saves=advs(doc).filter(a=>a.type==="Trait"&&(a.configuration?.choices||[]).some(c=>(c.pool||[]).some(x=>x.startsWith("saves:"))));
   if(rule.resilient&&saves.length!==1)return null;

@@ -59,3 +59,22 @@ test("bounded search never claims no solution or uniqueness after budget exhaust
   const r=solveAbilityConstraints(m,{maxNodes:1});
   assert.equal(r.status,"search_incomplete");assert.equal(r.exhaustive,false);
 });
+
+import {synthesize} from "../src/synth.mjs";
+test("reviewed PHB import with no ASI gets deterministic ability advancement, not a raw-source write",async()=>{
+  const raw={_id:"telepathic000001",type:"feat",flags:{plutonium:{source:"XPHB"}},system:{identifier:"telepathic",source:{rules:"2024",book:"PHB 2024"},type:{value:"feat",subtype:"general"},advancement:{}}};
+  const original=structuredClone(raw);
+  const result=await synthesize({},structuredClone(raw),raw);
+  const asi=Object.values(result.system.advancement).find(a=>a.type==="AbilityScoreImprovement");
+  assert.deepEqual(asi.configuration.locked,["str","dex","con"]);
+  assert.equal(asi.configuration.points,1);
+  assert.deepEqual(raw,original);
+  assert.deepEqual((await synthesize({},structuredClone(raw),raw)).system.advancement,result.system.advancement);
+  const unknown=structuredClone(raw);unknown.system.source.rules="2014";
+  assert.deepEqual((await synthesize({},structuredClone(unknown),unknown)).system.advancement,{});
+});
+test("reviewed fixed feat ASI is not replaced by a synthetic choice",async()=>{
+  const raw={_id:"fixedFeat0000001",type:"feat",flags:{plutonium:{source:"XPHB"}},system:{identifier:"great-weapon-master",source:{rules:"2024",book:"PHB 2024"},type:{value:"feat",subtype:"general"},advancement:{fixed:{_id:"fixed",type:"AbilityScoreImprovement",level:0,configuration:{points:1,cap:1,fixed:{str:1}}}}}};
+  const result=await synthesize({},structuredClone(raw),raw);
+  assert.deepEqual(result.system.advancement,raw.system.advancement);
+});

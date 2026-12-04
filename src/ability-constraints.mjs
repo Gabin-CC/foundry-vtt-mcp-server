@@ -122,7 +122,7 @@ export function solveAbilityConstraints(input,{maxNodes=200000,maxSolutions=2}={
         const base=before(after,a);
         if(!base||!valid(base,3,18)||(input.base&&!equal(base,input.base)))continue;
         const method=creationMethod(base),required=input.method||"any";
-        if(required!=="any"&&required!==method&&!(required==="possible_rolled_scores"&&method))continue;
+        if(required!=="any"&&required!==method&&!(required==="possible_rolled_scores"&&method)&&!(required==="point_buy"&&method==="standard_array"))continue;
         // A standard array also counts as point buy when it fits the budget.
         const candidate=validateForward({base,method,choices:{...choices,[o.key]:a}},input);
         if(candidate){
