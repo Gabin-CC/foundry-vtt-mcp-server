@@ -343,7 +343,7 @@ export async function planStartingEquipment(fs, item, choices) {
  * @returns {steps, pending} — pending = choix manquants à demander.
  */
 export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, isFirstClass, depth = 0,
-  skipStartingEquipment = false, traitContext = null, preferMaintained2024 = false, strictRequiredGrants = preferMaintained2024 }) {
+  skipStartingEquipment = false, traitContext = null, preferMaintained2024 = false, strictRequiredGrants = preferMaintained2024, choiceLineage = [] }) {
   const steps = [], pending = [], warnings = [];
   const selected2024Feats = new Set();
   const isClass = item.type === "class", isSub = item.type === "subclass";
@@ -360,6 +360,9 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
   const lvlOk = adv => { const l = Number(adv.level ?? 0); return l >= fromLevel && l <= toLevel; };
   const key = (adv, l) => adv._id + (l > 0 ? `@${l}` : "");
   const choice = (adv, l) => choices[key(adv, l)] ?? choices[adv._id];
+  const ownerContext={owner_type:item.type,owner_identifier:item.system?.identifier||null,
+    owner_source:item.__pack&&item._id?"Compendium."+item.__pack+".Item."+item._id:null};
+  const descendantLineage=(adv,l)=>[...choiceLineage,{...ownerContext,advancement_id:adv._id,level:l,grant_type:adv.type}];
 
   /** Un choix ItemChoice au niveau l (count objets). */
   async function itemChoiceStep(adv, l, count) {
@@ -499,7 +502,7 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
       try { d = await fetchUuid(fs, u); } catch (e) { out.warnings.push(e.message); continue; }
       docs.push({ uuid: u, doc: d });
       if (depth < 3 && advList(d).length) {
-        const sub = await plan(fs, actor, d, { fromLevel: 0, toLevel: Math.max(toLevel, 0), choices, isFirstClass, depth: depth + 1, traitContext: nestedTraits, strictRequiredGrants, preferMaintained2024 });
+        const sub = await plan(fs, actor, d, { fromLevel: 0, toLevel: Math.max(toLevel, 0), choices, isFirstClass, depth: depth + 1, traitContext: nestedTraits, strictRequiredGrants, preferMaintained2024, choiceLineage:descendantLineage(adv,l) });
         subSteps.push(...sub.steps); out.pending.push(...sub.pending); out.warnings.push(...sub.warnings);
       }
     }
@@ -559,7 +562,7 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
           }
           docs.push({ uuid, doc: d });
           if (depth < 3 && advList(d).length) {
-            const sub = await plan(fs, actor, d, { fromLevel: 0, toLevel: Math.max(toLevel, 0), choices, isFirstClass, depth: depth + 1, traitContext: nestedTraits, strictRequiredGrants, preferMaintained2024 });
+            const sub = await plan(fs, actor, d, { fromLevel: 0, toLevel: Math.max(toLevel, 0), choices, isFirstClass, depth: depth + 1, traitContext: nestedTraits, strictRequiredGrants, preferMaintained2024, choiceLineage:descendantLineage(adv,l) });
             subSteps.push(...sub.steps); pending.push(...sub.pending); warnings.push(...sub.warnings);
           }
         }
@@ -617,7 +620,7 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
         let featDoc = null, featSub = null;
         if (val?.feat) {
           featDoc = await fetchUuid(fs, val.feat);
-          if (depth < 3 && advList(featDoc).length) featSub = await plan(fs, actor, featDoc, { fromLevel: 0, toLevel: Math.max(toLevel, 0), choices, isFirstClass, depth: depth + 1, traitContext: nestedTraits, strictRequiredGrants, preferMaintained2024 });
+          if (depth < 3 && advList(featDoc).length) featSub = await plan(fs, actor, featDoc, { fromLevel: 0, toLevel: Math.max(toLevel, 0), choices, isFirstClass, depth: depth + 1, traitContext: nestedTraits, strictRequiredGrants, preferMaintained2024, choiceLineage:descendantLineage(adv,l) });
         } else if (val) {
           const pts = Object.values(val).reduce((a, b) => a + Number(b || 0), 0);
           if (pts > (c.points ?? 2) || Object.entries(val).some(([k, v]) => v > (c.cap ?? 2) || (c.locked || []).includes(k)))
@@ -674,7 +677,7 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
           try { d = await fetchUuid(fs, u); } catch (e) { warnings.push(e.message); continue; }
           docs.push({ uuid: u, doc: d });
           if (depth < 3 && advList(d).length) {
-            const sub = await plan(fs, actor, d, { fromLevel: 0, toLevel: Math.max(toLevel, 0), choices, isFirstClass, depth: depth + 1, traitContext: nestedTraits, strictRequiredGrants, preferMaintained2024 });
+            const sub = await plan(fs, actor, d, { fromLevel: 0, toLevel: Math.max(toLevel, 0), choices, isFirstClass, depth: depth + 1, traitContext: nestedTraits, strictRequiredGrants, preferMaintained2024, choiceLineage:descendantLineage(adv,l) });
             subSteps.push(...sub.steps); pending.push(...sub.pending); warnings.push(...sub.warnings);
           }
         }
@@ -700,7 +703,7 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
         const sub = selected.doc;
         if (selected.replaces) warnings.push(`Maintained 2024 subclass: ${selected.replaces} -> ${selected.uuid}`);
         steps.push({ kind: "subclass", item, adv, level: l, doc: sub, uuid: selected.uuid });
-        const p = await plan(fs, actor, sub, { fromLevel: 0, toLevel, choices, isFirstClass, depth: depth + 1, traitContext: nestedTraits, strictRequiredGrants, preferMaintained2024 });
+        const p = await plan(fs, actor, sub, { fromLevel: 0, toLevel, choices, isFirstClass, depth: depth + 1, traitContext: nestedTraits, strictRequiredGrants, preferMaintained2024, choiceLineage:descendantLineage(adv,l) });
         steps.push(...p.steps.map(s => ({ ...s, ofSubclass: true }))); pending.push(...p.pending); warnings.push(...p.warnings);
         break;
       }
@@ -722,10 +725,9 @@ export async function plan(fs, actor, item, { fromLevel, toLevel, choices = {}, 
   for (const p of pending) {
     if (p.choice_context) continue;
     const adv=advList(item).find(a=>a._id===p.id?.split("@")[0]);
-    p.choice_context={owner_type:item.type,owner_identifier:item.system?.identifier||null,
-      owner_source:item.__pack&&item._id?"Compendium."+item.__pack+".Item."+item._id:null,
+    p.choice_context={...ownerContext,ancestors:choiceLineage,
       ...(adv?{advancement_id:adv._id,title:adv.title||"",restriction:adv.configuration?.restriction||null,
-        mode:adv.configuration?.mode||null,trait_choices:adv.configuration?.choices||[]}: {})};
+        mode:adv.configuration?.mode||null,trait_choices:adv.configuration?.choices||[],trait_grants:adv.configuration?.grants||[]}: {})};
   }
   return { steps, pending, warnings };
 }
