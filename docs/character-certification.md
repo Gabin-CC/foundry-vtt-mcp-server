@@ -66,3 +66,8 @@ resources. The runner is deliberately conservative: unsupported reconciliation
 and missing sources/choices block a pass. A pass requires all eight reviewed
 expected results and zero scoped audit findings. Even then the report is a
 reviewed recipe match, not a universal proof of all D&D rules.
+
+
+### Chronological migration planning
+
+`migration_blueprint_2024` returns `plan_chronologique`. For multiclass characters it reports a proposed order and the recorded first-class evidence but does not choose an interleaving. Supply `class_order` (one identifier per character level, preserving totals), optionally `source_choices` (exact 2024 roots by original embedded ID), explicit pre-origin `abilities` and `target_name`. The output is a read-only sequence of `build_actor` level 1 and one-level `progress_actor` previews using `choices_from`. Resolve new embedded class IDs on the new actor, not the original. Unknown HP modes, choices and spell progression remain explicit. A selected order is a reconstruction decision, not a recovered historical timeline. The certification runner also accepts initial contiguous one-level steps.
