@@ -183,6 +183,8 @@ const SPECIAL_FIELDS = {
     apply: "Default false: preview without writes. True: save a recovery snapshot, apply and verify class levels and selected spells." },
   validate_actor: { actor: "Existing character name or exact ID to audit. Never modifies Foundry data." },
   migration_blueprint_2024: { actor: "Original character name or exact ID to plan for 2024 migration. Read-only, including multiclass actors.",
+    solve_abilities: "Read-only bounded search for compatible final ability scores and supported feat acquisition, not historical replay.",
+    ability_method: "Restrict the proposed pre-origin score generation method.",
     class_order: "Explicit class identifier per character level; preserves original class totals, not proof of historical order.",
     source_choices: "Exact 2024 root source UUID per original owned root ID.", abilities: "Six explicit pre-origin ability scores.", target_name: "Planned new actor name.", folder: "Planned target folder." },
   rest: { hit_dice: "Owned class IDs in the order to spend one Hit Point Die each during a Short Rest.", apply: "False previews without rolls or writes; defaults to true for compatibility." },

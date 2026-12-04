@@ -6,6 +6,7 @@
 import { discoverRootSources2024, publisherRootPack } from "./root-sources-2024.mjs";
 import { recordedMigrationInventory } from "./choice-recovery-2024.mjs";
 import { chronologicalMigrationPlan } from "./migration-chronology.mjs";
+import { planAbilityReconstruction } from "./ability-reconstruction.mjs";
 const ROOTS = ["class", "subclass", "race", "background"];
 
 const idOf = item => String(item?.system?.identifier || "").trim().toLowerCase();
@@ -138,6 +139,8 @@ export async function planActorMigration2024(fs, actor, input = {}) {
       detail: "Réconcilier individuellement objets, propriétés, quantités, ressources et équipement porté après l'avancement 2024." });
 
   const originalSources = [...classes, ...subclasses, ...species, ...backgrounds];
+  const chronology=chronologicalMigrationPlan(actor,{classes,species,backgrounds,available:{class:possibilities("class"),race:possibilities("race"),background:possibilities("background")}},input);
+  const constraints=input.solve_abilities===true?await planAbilityReconstruction(fs,actor,{classes,species,backgrounds,chronology},input):null;
   return {
     lecture_seule: true, simulation: true, edition_cible: "2024", pret_pour_creation: false,
     source: { id: actor._id, nom: actor.name, niveau_total: total,
@@ -151,7 +154,8 @@ export async function planActorMigration2024(fs, actor, input = {}) {
     },
     toutes_origines_identifiees: originalSources.every(x => x.statut !== "choix_source_requis"),
     choix_enregistres: recordedMigrationInventory(actor),
-    plan_chronologique: chronologicalMigrationPlan(actor,{classes,species,backgrounds,available:{class:possibilities("class"),race:possibilities("race"),background:possibilities("background")}},input),
+    plan_chronologique: chronology,
+    ...(constraints?{reconstruction_contraintes:constraints}:{}),
     decisions_requises: decisions, diagnostics: [...failures, ...diagnostics],
     volumes_source: {
       sorts: items.filter(i => i.type === "spell").length,
