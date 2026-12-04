@@ -145,3 +145,40 @@ test("focused generic scene and token paths cannot bypass character mechanics gu
     ["create_documents",{type:"Scene",data:[{name:"Map",tokens:[]}]}]
   ])await assert.doesNotReject(assertCharacterWriteBoundary(session,name,args,"focused"));
 });
+
+test("bridge-only chat is hidden and refused before Foundry access, without changing direct client discovery",async()=>{
+  const fs={...fixture(4),doc(){throw Error("unexpected Foundry call");}};
+  const server=makeServer(fs,undefined,"focused",{bridgeReplies:true});
+  const client=new Client({name:"bridge-boundary-test",version:"1"});
+  const [ct,st]=InMemoryTransport.createLinkedPair();
+  try{
+    await server.connect(st);await client.connect(ct);
+    const listed=(await client.listTools()).tools.map(t=>t.name);
+    assert.deepEqual(listed,names(4,"focused").filter(n=>n!=="send_chat"));
+    for(const [name,args] of [["send_chat",{content:"secret"}],["create_documents",{type:"ChatMessage",data:[{content:"secret"}]}],
+      ["update_documents",{type:"ChatMessage",updates:[{_id:"x",whisper:[]}]}],["delete_documents",{type:"ChatMessage",ids:["x"]}]]){
+      const r=await client.callTool({name,arguments:args});
+      assert.equal(r.isError,true);assert.match(r.content[0].text,/Direct conversational chat/);
+    }
+  }finally{await client.close();await server.close();}
+  const {bridgeReplyOnly}=await import("../src/chat-privacy.mjs");
+  assert.equal(bridgeReplyOnly(fs,false,"other, fixture "),true);
+  assert.equal(bridgeReplyOnly(fs,false,"other"),false);
+  assert.equal(bridgeReplyOnly(fs,true,""),true);
+});
+test("private recipient selection is exact and fails closed before public chat",async()=>{
+  const {resolveWhisperRecipients}=await import("../src/chat-privacy.mjs");
+  const users=[{_id:"a",name:"Alice"},{_id:"b",name:"Bob"},{_id:"c",name:"Dup"},{_id:"d",name:"dup"}];
+  assert.deepEqual(resolveWhisperRecipients(users,["alice","b","a"]),["a","b"]);
+  for(const request of [[],["Alice","missing"],["dup"],[""],null])assert.throws(()=>resolveWhisperRecipients(users,request),/recipient/i);
+  const writes=[];
+  const fs={...fixture(4),async doc(action,type){if(action==="get")return type==="User"?users:[];writes.push({action,type});return [];}};
+  for(const request of [[],["missing"],["Alice","missing"],["dup"]]){
+    const r=await handleTool(fs,{name:"send_chat",arguments:{content:"private",whisper_to:request}},{profile:"legacy"});
+    assert.equal(r.isError,true);
+  }
+  assert.deepEqual(writes,[]);
+  const {whisperFor}=await import("../src/tool-context.mjs");
+  await assert.rejects(whisperFor(fs,"aveugle"),/No GM recipient/);
+  await assert.rejects(whisperFor(fs,"typo"),/Unknown chat delivery mode/);
+});

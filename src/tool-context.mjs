@@ -53,13 +53,17 @@ function findItem(actor, ref) {
   throw new Error(message(`Multiple items match: ${part.slice(0, 10).map(i => `${i.name} (${i._id})`).join(", ")}`, `Plusieurs objets correspondent : ${part.slice(0, 10).map(i => `${i.name} (${i._id})`).join(", ")}`));
 }
 async function whisperFor(fs, mode) {
-  if (!mode || mode === "public") return {};
-  const users = await fs.doc("get", "User", { query: {} });
-  const gms = users.filter(u => u.role >= 4).map(u => u._id);
-  if (mode === "mj") return { whisper: [...new Set([...gms, fs.userId])] };
-  if (mode === "aveugle") return { whisper: gms, blind: true };
-  if (mode === "prive") return { whisper: [fs.userId] };
-  return {};
+  if (mode == null || mode === "public") return {};
+  if (!["mj","aveugle","prive"].includes(mode)) throw new Error("Unknown chat delivery mode.");
+  if (mode === "prive") {
+    if(!fs.userId)throw new Error("Private chat requires an authenticated recipient.");
+    return {whisper:[fs.userId]};
+  }
+  const users=await fs.doc("get","User",{query:{}});
+  const gms=users.filter(u=>u.role>=4&&typeof u._id==="string"&&u._id).map(u=>u._id);
+  if(!gms.length)throw new Error("No GM recipient available; no private message was sent.");
+  if(mode==="mj")return {whisper:[...new Set([...gms,...(fs.userId?[fs.userId]:[])])]};
+  return {whisper:gms,blind:true};
 }
 async function postChat(fs, { actor, flavor, content, rolls = [], mode, extra = {} }) {
   const data = {

@@ -1,0 +1,5 @@
+# Bridge chat privacy
+
+The remote MCP transport accepts the restrictive header `X-Foundry-Bridge-Replies: 1`. This hides and refuses send_chat and refuses generic ChatMessage writes, including generic snapshot inverses and pack imports. It does not change ordinary direct clients, or the user's permission level. A deployment can additionally set `MCP_BRIDGE_REPLY_ONLY_USER_IDS` to comma-separated exact IDs of dedicated bridge accounts so removing the header does not restore direct conversational chat. The bridge delivers its validated answer through its own Foundry client, not MCP send_chat.
+
+This controls direct conversational chat writes, not all game-generated chat cards. Specialized action tools can still generate combat, dice or item cards; an agent must use them only when authorized and choose the correct visibility. Retest real whisper confidentiality and role boundaries after deployment. Nonempty explicit whisper recipients must resolve uniquely, or no message is sent. Unknown delivery modes and empty blind/GM recipient lists fail closed.

@@ -12,6 +12,7 @@ import { OUT,out,pageOwner,rulesOnlyTool,sharedRulesOnly } from "./tool-context.
 import { SERVER_VERSION } from "./server-version.mjs";
 import { DEFAULT_TOOL_PROFILE, parseToolProfile, toolVisible } from "./tool-profiles.mjs";
 import { assertCharacterWriteBoundary } from "./character-write-boundary.mjs";
+import { bridgeReplyOnly, assertBridgeReplyBoundary } from "./chat-privacy.mjs";
 import { parseMetricsInterval, startToolUsageMetrics, observeToolCall } from "./tool-usage-metrics.mjs";
 import { runRules } from "./tools/rules.mjs";
 import { runDocuments } from "./tools/documents.mjs";
@@ -70,17 +71,21 @@ export const HANDLED_TOOL_NAMES = Object.freeze([...handlers.keys()]);
 const metricsInterval = parseMetricsInterval(process.env.MCP_TOOL_METRICS_INTERVAL_SECONDS);
 const metrics = process.env.NO_LISTEN === "1" ? null : startToolUsageMetrics(TOOLS.map(t=>t.name), metricsInterval);
 
-export function makeServer(fs, rulesAudience, profile = DEFAULT_TOOL_PROFILE) {
+export function makeServer(fs, rulesAudience, profile = DEFAULT_TOOL_PROFILE, {bridgeReplies=false} = {}) {
+  const replyOnly=bridgeReplyOnly(fs,bridgeReplies);
   parseToolProfile(profile);
   const server = new Server({ name: "foundry-vtt", version: SERVER_VERSION },
     { capabilities: { tools: {} }, instructions: serverInstructions() });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS.filter(t => toolVisible(t, fs, rulesAudience, profile)).map(({ gm, ...t }) => t) }));
-  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => observeToolCall(metrics, params.name, () => handleTool(fs, params, { rulesAudience, profile })));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS.filter(t => toolVisible(t, fs, rulesAudience, profile) && (!replyOnly || t.name !== "send_chat")).map(({ gm, ...t }) => t) }));
+  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => observeToolCall(metrics, params.name, () => handleTool(fs, params, { rulesAudience, profile, bridgeReplies:replyOnly })));
   return server;
 }
 
 export async function handleTool(fs, params, context = {}) {
   const profile = parseToolProfile(context.profile ?? DEFAULT_TOOL_PROFILE);
+  const replyOnly=bridgeReplyOnly(fs,context.bridgeReplies);
+  try { assertBridgeReplyBoundary(replyOnly,params.name,params.arguments||{}); }
+  catch(e){ return {isError:true,content:[{type:"text",text:e.message}]}; }
   // Public entry point only: internal domain calls keep the established role and
   // audience checks in runTool, but need not expose the underlying primitives.
   if (profile !== "legacy" && !sharedRulesOnly(fs, context.rulesAudience)) {
@@ -92,12 +97,12 @@ export async function handleTool(fs, params, context = {}) {
     try { await assertCharacterWriteBoundary(restrictedSession(fs), params.name, params.arguments || {}, profile); }
     catch (e) { return { isError: true, content: [{ type: "text", text: e.message }] }; }
   }
-  const r = await runTool(fs, params, context);
+  const r = await runTool(fs, params, {...context,profile,bridgeReplies:replyOnly});
   if (!r?.[OUT]) return r;
   return { content: [{ type: "text", text: r.value === undefined ? message("(empty)", "(vide)") : render(responseAliases(params.name, r.value), pageOwner(fs, context.rulesAudience), r.scope) }] };
 }
 
-async function runTool(session, params, { rulesAudience, profile = DEFAULT_TOOL_PROFILE } = {}) {
+async function runTool(session, params, { rulesAudience, profile = DEFAULT_TOOL_PROFILE, bridgeReplies = false } = {}) {
   // comptes non MJ : lectures filtrées selon les droits Foundry (voir access.mjs) ; `session` (non filtrée) ne sert
   // qu'au calcul des cibles de use_item / apply_damage (CA, sauvegardes), qui ne renvoie pas les fiches des cibles.
   if (sharedRulesOnly(session, rulesAudience) && !rulesOnlyTool(params.name)) return { isError: true, content: [{ type: "text", text: "Player requests with shared GM credentials are restricted to rules lookup; use the player’s own Foundry credentials for world operations." }] };
@@ -108,7 +113,7 @@ async function runTool(session, params, { rulesAudience, profile = DEFAULT_TOOL_
     const a = params.arguments || {};
     try {
       const handler = handlers.get(params.name);
-      if (handler) return await handler({fs,session,params,a,rulesAudience,runTool,profile});
+      if (handler) return await handler({fs,session,params,a,rulesAudience,runTool,profile,bridgeReplies});
           if (params.name.startsWith("gm_")) {
             if ((Number(fs.user?.role) || 0) < GM_ROLE) return out(message("This tool is restricted to Gamemaster or Assistant Gamemaster accounts.", "Outil réservé aux comptes MJ ou assistant MJ."));
             return out(await handleGm(fs, params.name, a));

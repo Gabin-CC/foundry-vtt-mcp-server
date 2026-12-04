@@ -126,7 +126,9 @@ app.use(async (req, res) => {
   // its per-message audience can explicitly DOWNGRADE rules visibility.
   // An ordinary player's credentials can never acquire GM rules with a header.
   const rulesAudience = req.headers["x-rules-audience"] === "player" ? "player" : undefined;
-  const server = makeServer(fs, rulesAudience);
+  // Restrictive only: this header never elevates role or document visibility.
+  const bridgeReplies=req.headers["x-foundry-bridge-replies"]==="1";
+  const server = makeServer(fs, rulesAudience, undefined, {bridgeReplies});
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => { transport.close(); server.close(); });
   await server.connect(transport);
