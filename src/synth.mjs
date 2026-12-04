@@ -16,6 +16,8 @@
  * s'ils venaient du compendium. Les identifiants sont déterministes (même objet -> mêmes identifiants).
  */
 import crypto from "node:crypto";
+import { REVIEWED_FEATS } from "./reviewed-feat-rules.mjs";
+import { book2024 } from "./book-sources.mjs";
 
 const ABIL_EN = { strength: "str", dexterity: "dex", constitution: "con", intelligence: "int", wisdom: "wis", charisma: "cha" };
 const ALL_ABIL = ["str", "dex", "con", "int", "wis", "cha"];
@@ -574,7 +576,7 @@ async function klass(fs, raw, existing) {
  * Complète `doc` (déjà traduit) avec des avancements reconstruits si l'objet d'origine (`raw`, texte anglais)
  * vient de Plutonium et n'en a aucun. Sans effet sinon.
  */
-export async function synthesize(fs, doc, raw = doc) {
+async function synthesizeLegacy(fs, doc, raw = doc) {
   const list = a => Array.isArray(a) ? a : Object.values(a || {});
   if (!doc?.system || !raw?.flags?.plutonium) return doc;
   const existing = list(doc.system.advancement);
@@ -607,4 +609,30 @@ export async function synthesize(fs, doc, raw = doc) {
   if (r.startingEquipment?.length && !(doc.system.startingEquipment || []).length) doc.system.startingEquipment = r.startingEquipment;
   doc.flags = { ...(doc.flags || {}), mcp: { ...(doc.flags?.mcp || {}), synthesizedAdvancement: true } };
   return doc;
+}
+
+
+/** Repair only a missing, explicitly reviewed PHB 2024 general-feat ASI.
+ * No translated-name matching, no replacement of existing mechanics, and
+ * no mutation of the raw compendium source. The generated deterministic
+ * keys are shared by preflight, application and validation. */
+export async function synthesize(fs, doc, raw = doc) {
+  const result=await synthesizeLegacy(fs,doc,raw);
+  const rule=REVIEWED_FEATS[String(raw?.system?.identifier||"").toLowerCase()];
+  const book=book2024(raw);
+  if(!rule||!raw?.flags?.plutonium||raw.type!=="feat"||
+    raw.system?.type?.value!=="feat"||raw.system?.type?.subtype!=="general"||
+    !book.ok||book.book!=="PHB 2024")return result;
+  const existing=advOf(result),extra=[];
+  if(!existing.some(a=>a.type==="AbilityScoreImprovement"))
+    extra.push(asi(sid(raw._id,"reviewed-phb24-asi"),{points:1,cap:1,allowed:rule.allowed,title:"Ability Score Increase"}));
+  if(rule.resilient&&!existing.some(a=>a.type==="Trait"&&
+      (a.configuration?.choices||[]).some(c=>(c.pool||[]).some(k=>k.startsWith("saves:")))))
+    extra.push({_id:sid(raw._id,"reviewed-phb24-save"),type:"Trait",level:0,title:"Saving Throw Proficiency",
+      configuration:{mode:"default",allowReplacements:false,grants:[],choices:[{count:1,pool:["saves:*"]}]},value:{}});
+  if(extra.length){
+    result.system.advancement=Object.fromEntries([...existing,...extra].map(a=>[a._id,a]));
+    result.flags={...(result.flags||{}),mcp:{...(result.flags?.mcp||{}),synthesizedAdvancement:true,reviewedFeatAbilitySource:"PHB 2024 p. "+rule.page}};
+  }
+  return result;
 }

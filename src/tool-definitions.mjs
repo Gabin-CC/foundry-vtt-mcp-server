@@ -203,6 +203,8 @@ export const TOOL_DEFINITIONS = [
   { name: "migration_blueprint_2024", description: "Prépare sans écriture la conversion d'une fiche 2014, 2024 ou mixte vers D&D 2024, y compris multiclassée. Propose les UUID des classes, sous-classes, espèces et historiques officiels 2024 par identité ; distingue les imports du monde non certifiés, les changements d'édition attendus et les décisions d'avancement, sorts et équipement à reprendre. Ne crée aucune fiche.",
     inputSchema: { type: "object", required: ["actor"], properties: {
       actor: { type: "string", description: "Nom ou identifiant de la fiche d'origine (lecture seule)" },
+      solve_abilities: { type: "boolean", default: false, description: "Recherche en lecture seule une progression compatible avec les scores finaux et les dons pris en charge, sans prétendre retrouver l’historique." },
+      ability_method: { type: "string", enum: ["any","point_buy","standard_array","possible_rolled_scores"], default: "any" },
       class_order: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 20, description: "Ordre explicite des identifiants de classe, un par niveau de personnage ; conserve les totaux de l'original." },
       source_choices: { type: "object", additionalProperties: { type: "string" }, description: "UUID 2024 exact par ID de classe, espèce ou historique de l'original ; résout les sources ambiguës." },
       abilities: { type: "object", description: "Six caractéristiques initiales explicitement choisies, avant l'historique." },
