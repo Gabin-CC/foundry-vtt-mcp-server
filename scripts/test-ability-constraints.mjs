@@ -78,3 +78,30 @@ test("reviewed fixed feat ASI is not replaced by a synthetic choice",async()=>{
   const result=await synthesize({},structuredClone(raw),raw);
   assert.deepEqual(result.system.advancement,raw.system.advancement);
 });
+
+import {planAbilityReconstruction} from "../src/ability-reconstruction.mjs";
+test("constraint adapter reads exact sources and emits a consumable background and class ASI recipe",async()=>{
+  const make=(type,identifier,id,advancement,extra={})=>({_id:id,name:identifier,type,system:{identifier,source:{rules:"2024"},advancement,...extra}});
+  const cls=make("class","cleric","testCleric000001",[
+    ...[4,8].map(level=>({_id:"asi"+level,type:"AbilityScoreImprovement",level,configuration:{points:2,cap:2,locked:[]}})),
+    {_id:"saves",type:"Trait",level:1,configuration:{grants:["saves:wis","saves:cha"]}}],{spellcasting:{progression:"full"}});
+  const race=make("race","human","testHuman0000001",[]);
+  const bg=make("background","sage","testSage00000001",[{_id:"bgASI",type:"AbilityScoreImprovement",level:0,configuration:{points:3,cap:2,locked:["str","dex","cha"]}}]);
+  const packs={"dnd5e.classes24":[cls],"dnd5e.origins24":[race,bg]};
+  const fs={async worldData(){return {packs:Object.keys(packs).map(id=>({id,type:"Item",packageName:"dnd5e"}))};},
+    async doc(action,type,o){assert.equal(action,"get");return structuredClone((packs[o.pack]||[]).filter(i=>!o.query?._id||o.query._id===i._id));}};
+  const row=(doc,pack,ownedId)=>({id:ownedId,nom:doc.name,identifiant:doc.system.identifier,source_2024_proposee:{uuid:"Compendium."+pack+".Item."+doc._id}});
+  const base=scores(8,14,14,10,15,10),target=scores(8,14,15,10,20,11);
+  const actor={type:"character",_id:"sourceActor",system:{abilities:Object.fromEntries(Object.entries(target).map(([k,value])=>[k,{value}]))},items:[
+    {...cls,_id:"oldClass",system:{...cls.system,levels:8,advancement:[]}},
+    {...race,_id:"oldRace"},{...bg,_id:"oldBg",system:{...bg.system,advancement:[]}}]};
+  const before=structuredClone(actor),r=await planAbilityReconstruction(fs,actor,{classes:[row(cls,"dnd5e.classes24","oldClass")],
+    species:[row(race,"dnd5e.origins24","oldRace")],backgrounds:[row(bg,"dnd5e.origins24","oldBg")],
+    chronology:{ordre_selectionne:Array(8).fill("cleric")}}, {abilities:base});
+  assert.ok(["unique","multiple"].includes(r.status),JSON.stringify(r));
+  assert.deepEqual(r.solutions[0].final,target);
+  assert.ok(r.solutions[0].choices.bgASI);
+  assert.ok(r.solutions[0].choices["asi4@4"]);
+  assert.ok(r.solutions[0].choices["asi8@8"]);
+  assert.deepEqual(actor,before);
+});

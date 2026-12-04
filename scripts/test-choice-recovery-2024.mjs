@@ -101,3 +101,42 @@ test("duplicate matching imported spells with the same hash remain ambiguous",as
   assert.equal(result.pret,false);
   assert.ok(!result.choices[p.id]);
 });
+
+test("flattened imports recover a nested choice from the exact ancestor grant level",async()=>{
+  const f=importedFixture(),source=structuredClone(actor),cls=source.items[0];
+  const child={...structuredClone(f.feat),_id:id("flatChild"),flags:{...f.feat.flags,dnd5e:{advancementOrigin:cls._id+".grant1"}}};
+  cls.system.advancement.push({_id:"grant1",type:"ItemGrant",level:1,value:{added:{[child._id]:"."+child._id}}});
+  source.items.push(child);
+  const p={id:"nestedChoice@1",type:"ItemChoice",niveau:1,nombre:1,options:[f.uuid(f.feat)],
+    choice_context:{owner_type:"feat",owner_identifier:"missing-umbrella",ancestors:[{...ctx,level:1,grant_type:"ItemGrant"}]}};
+  const plan=async(_,input)=>({pret:!!input.choices[p.id],choix_requis:input.choices[p.id]?[]:[p]});
+  const result=await recoverBuildChoices(f.fs,source,{},plan);
+  assert.deepEqual(result.choices[p.id],[f.uuid(f.feat)]);
+  assert.equal(result.recuperation_choix.recovered[0].evidence.kind,"linked_ancestor_grant");
+  p.choice_context.ancestors[0].level=7;
+  assert.equal((await recoverBuildChoices(f.fs,source,{},plan)).pret,false);
+});
+test("a uniquely compatible recorded trait with changed title and configuration can be recovered",async()=>{
+  const source=structuredClone(actor);
+  const p={id:"newSkills@1",type:"Trait",niveau:1,nombre:2,options:["Insight (skills:ins)","Religion (skills:rel)"],
+    choice_context:{...ctx,title:"Skill Proficiencies",mode:"default",trait_choices:[{count:2,pool:["skills:*"]}]}};
+  const plan=async(_,input)=>({pret:!!input.choices[p.id],choix_requis:input.choices[p.id]?[]:[p]});
+  assert.deepEqual((await recoverBuildChoices({},source,{},plan)).choices[p.id],["skills:ins","skills:rel"]);
+  source.items[0].system.advancement.push({_id:"secondSkills",type:"Trait",level:1,value:{chosen:["skills:ins","skills:rel"]}});
+  assert.equal((await recoverBuildChoices({},source,{},plan)).pret,false);
+});
+test("flattened species feature recovers its compatible parent trait only with exact lineage",async()=>{
+  const source=structuredClone(actor),race={_id:id("race"),type:"race",system:{identifier:"human",advancement:[
+    {_id:"skills",type:"Trait",level:0,value:{chosen:["skills:prc"]}},
+    {_id:"grants",type:"ItemGrant",level:0,value:{added:{[id("skillful")]:"."+id("skillful")}}}]}};
+  const feat={_id:id("skillful"),type:"feat",system:{identifier:"skillful"},flags:{dnd5e:{advancementOrigin:race._id+".grants"}}};
+  source.items.push(race,feat);
+  const p={id:"newSkill",type:"Trait",niveau:0,nombre:1,options:["Perception (skills:prc)","Nature (skills:nat)"],
+    choice_context:{owner_type:"feat",owner_identifier:"skillful",ancestors:[{owner_type:"race",owner_identifier:"human",level:0,grant_type:"ItemGrant"}]}};
+  const plan=async(_,input)=>({pret:!!input.choices[p.id],choix_requis:input.choices[p.id]?[]:[p]});
+  const r=await recoverBuildChoices({},source,{},plan);
+  assert.deepEqual(r.choices[p.id],["skills:prc"]);
+  assert.equal(r.recuperation_choix.recovered[0].evidence.kind,"compatible_ancestor_trait");
+  race.system.advancement[1].value.added={};feat.flags.dnd5e.advancementOrigin="unrelated.grant";
+  assert.equal((await recoverBuildChoices({},source,{},plan)).pret,false);
+});

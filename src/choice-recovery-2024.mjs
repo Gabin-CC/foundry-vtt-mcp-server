@@ -36,6 +36,15 @@ function ownerFor(items,p){
   if(exact.length)return exact;
   return ctx.owner_identifier?typed.filter(i=>ident(i)===norm(ctx.owner_identifier)):[];
 }
+function traitPicks(record,p,owner){
+  if(!Array.isArray(record.value))return null;
+  const opts=(p.options||[]).map(x=>/\(([^()]+)\)$/.exec(x)?.[1]||x);
+  const old=advs(owner).find(a=>a._id===record.advancement_id);
+  const automatic=new Set([...(old?.configuration?.grants||[]),...(p.choice_context?.trait_grants||[])]);
+  const selected=uniq(record.value.filter(k=>opts.includes(k)&&!automatic.has(k)));
+  const unexplained=record.value.filter(k=>!automatic.has(k)&&!opts.includes(k));
+  return selected.length===p.nombre&&!unexplained.length?selected:null;
+}
 function matchingRecord(records,owner,p){
   const ctx=p.choice_context||{};
   const slot=records.filter(r=>r.owner_id===owner._id&&r.type===p.type&&r.level===Number(p.niveau||0));
@@ -44,13 +53,17 @@ function matchingRecord(records,owner,p){
   const title=norm(ctx.title);
   if(title){const matches=slot.filter(r=>norm(r.title)===title);if(matches.length)return matches;}
   if(["AbilityScoreImprovement","Size","Subclass"].includes(p.type))return slot;
-  return slot.filter(r=>{
+  const structural=slot.filter(r=>{
     const a=advs(owner).find(a=>a._id===r.advancement_id),c=a?.configuration||{};
     if(p.type==="Trait"&&ctx.mode!=null)return c.mode===ctx.mode&&same(c.choices||[],ctx.trait_choices||[]);
     if(p.type==="ItemChoice"&&ctx.restriction&&Object.keys(ctx.restriction).length)
       return same(c.restriction,ctx.restriction);
     return false;
   });
+  if(structural.length)return structural;
+  // Some Plutonium records have the real chosen trait keys but empty
+  // configuration. Match the complete compatible choice, not translated title.
+  return p.type==="Trait"?slot.filter(r=>traitPicks(r,p,owner)): [];
 }
 async function exact2024(fs,uuid,type){
   const m=UUID.exec(uuid||"");if(!m)return false;
@@ -111,20 +124,36 @@ async function translateOption(fs,items,uuid,options,cache){
 // Imported grants often store ".<embedded ID>" instead of an Item UUID.
 // Recover a linked choice only when the old item's grant/lineage proves
 // ownership and the new planner's eligible pool identifies a unique source.
-function linkedItems(items,owner,allowSibling){
+function linkedItems(items,owner,allowSibling,atLevel=null){
   const origin=owner.flags?.dnd5e?.advancementOrigin;
   const byId=new Map(items.map(i=>[i._id,i]));
-  const direct=new Set();
-  for(const a of advs(owner))if(a.type==="ItemGrant")
-    for(const [id,value] of Object.entries(a.value?.added||{}))
-      if(value==="."+id||src(byId.get(id))===value)direct.add(id);
+  const direct=new Set(),origins=new Set();
+  for(const a of advs(owner)){
+    if(atLevel!==null&&Number(a.level||0)!==atLevel)continue;
+    if(!["ItemGrant","ItemChoice"].includes(a.type))continue;
+    origins.add(owner._id+"."+a._id);
+    const added=a.value?.added||{};
+    const entries=a.type==="ItemChoice"&&added[atLevel]&&typeof added[atLevel]==="object"?added[atLevel]:added;
+    for(const [id,value] of Object.entries(entries))
+      if(byId.has(id)&&(value==="."+id||src(byId.get(id))===value))direct.add(id);
+  }
   return items.filter(i=>i._id!==owner._id&&(
-    direct.has(i._id)||i.flags?.dnd5e?.advancementOrigin?.startsWith(owner._id+".")||
+    direct.has(i._id)||(atLevel===null?i.flags?.dnd5e?.advancementOrigin?.startsWith(owner._id+"."):
+      origins.has(i.flags?.dnd5e?.advancementOrigin))||
     (allowSibling&&origin&&i.flags?.dnd5e?.advancementOrigin===origin)));
 }
-async function implicitItemChoice(fs,items,owner,p,cache){
+function originalAncestors(items,p){
+  const found=[];
+  for(const ancestor of [...(p.choice_context?.ancestors||[])].reverse()){
+    const owners=ownerFor(items,{choice_context:ancestor});
+    if(owners.length>1)return {ambiguous:true,found:[]};
+    if(owners.length===1)found.push({owner:owners[0],level:Number(ancestor.level||0)});
+  }
+  return {ambiguous:false,found};
+}
+async function implicitItemChoice(fs,items,owner,p,cache,atLevel=null){
   const options=optionUuids(p),found=[];
-  for(const child of linkedItems(items,owner,owner.type==="feat")){
+  for(const child of linkedItems(items,owner,atLevel===null&&owner.type==="feat",atLevel)){
     const identity=embeddedIdentity(child);
     if(!identity?.book)continue;
     const mapped=await resolveIdentity(fs,identity,options,cache);
@@ -132,7 +161,28 @@ async function implicitItemChoice(fs,items,owner,p,cache){
   }
   if(found.length!==p.nombre||uniq(found.map(f=>f.uuid)).length!==found.length)
     return {reason:"implicit_item_choice_missing_or_ambiguous",candidates:found};
-  return {value:found.map(f=>f.uuid),evidence:{owner_id:owner._id,kind:"linked_book_import",items:found.map(f=>f.id)}};
+  return {value:found.map(f=>f.uuid),evidence:{owner_id:owner._id,kind:atLevel===null?"linked_book_import":"linked_ancestor_grant",
+    ...(atLevel!==null?{old_level:atLevel}:{}),items:found.map(f=>f.id)}};
+}
+async function ancestorItemChoice(fs,items,p,cache){
+  const lineage=originalAncestors(items,p);
+  if(lineage.ambiguous)return {reason:"ambiguous_original_ancestor"};
+  // Only inspect the nearest identified ancestor, and only its recorded
+  // grants at the target acquisition level. Never search unrelated owned items.
+  const link=lineage.found[0];
+  return link?implicitItemChoice(fs,items,link.owner,p,cache,link.level):{reason:"owner_not_recorded"};
+}
+function ancestorTraitChoice(items,inventory,owner,p){
+  const lineage=originalAncestors(items,p);
+  if(lineage.ambiguous)return {reason:"ambiguous_original_ancestor"};
+  const link=lineage.found[0];
+  if(!link||!linkedItems(items,link.owner,false,link.level).some(i=>i._id===owner._id))
+    return {reason:"choice_not_recorded"};
+  const records=inventory.choices.filter(r=>r.owner_id===link.owner._id&&r.type==="Trait"&&r.level===link.level);
+  const compatible=records.map(r=>({r,value:traitPicks(r,p,link.owner)})).filter(x=>x.value);
+  if(compatible.length!==1)return {reason:"ancestor_trait_missing_or_ambiguous",candidates:compatible.map(x=>x.r.key)};
+  return {value:compatible[0].value,evidence:{kind:"compatible_ancestor_trait",owner_id:link.owner._id,old_key:compatible[0].r.key,
+    child_id:owner._id}};
 }
 async function proposal(fs,actor,inventory,p,cache){
   const items=actor.items||[];
@@ -155,7 +205,10 @@ async function proposal(fs,actor,inventory,p,cache){
     return selected.length===p.nombre?{value:selected,evidence:"class_attributed_spells"}:{reason:"spell_count_or_source_not_proven",candidates:selected};
   }
   const owners=ownerFor(items,p);
-  if(owners.length!==1)return {reason:owners.length?"ambiguous_owner":"owner_not_recorded"};
+  if(owners.length!==1){
+    if(!owners.length&&p.type==="ItemChoice")return ancestorItemChoice(fs,items,p,cache);
+    return {reason:owners.length?"ambiguous_owner":"owner_not_recorded"};
+  }
   const owner=owners[0],candidates=matchingRecord(inventory.choices,owner,p);
   const picked=candidates.length===1?candidates[0].value:null;
   const evidence=candidates.length===1?{owner_id:owner._id,old_key:candidates[0].key}:null;
@@ -172,6 +225,7 @@ async function proposal(fs,actor,inventory,p,cache){
   }
   if(picked==null){
     if(p.type==="ItemChoice")return implicitItemChoice(fs,items,owner,p,cache);
+    if(p.type==="Trait"&&p.choice_context?.ancestors?.length)return ancestorTraitChoice(items,inventory,owner,p);
     if(p.type==="AbilityScoreImprovement"&&inventory.unplaced_general_feats.length)
       return {reason:"asi_or_feat_acquisition_level_unknown",candidates:inventory.unplaced_general_feats};
     return {reason:"choice_not_recorded"};
@@ -204,10 +258,9 @@ async function proposal(fs,actor,inventory,p,cache){
     return {value:picked,evidence};
   }
   if(p.type==="Trait"){
-    const opts=(p.options||[]).map(x=>/\(([^()]+)\)$/.exec(x)?.[1]||x);
     if(!Array.isArray(picked))return {reason:"invalid_trait_record"};
-    const selected=uniq(picked.filter(k=>opts.includes(k)));
-    if(selected.length!==p.nombre)return {reason:"trait_count_or_pool_changed",candidates:selected};
+    const selected=traitPicks(candidates[0],p,owner);
+    if(!selected)return {reason:"trait_count_or_pool_changed",candidates:picked};
     return {value:selected,evidence};
   }
   if(p.type==="Size")return (p.options||[]).includes(picked)?{value:picked,evidence}:{reason:"size_not_eligible"};
