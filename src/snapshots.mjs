@@ -182,11 +182,11 @@ export async function currentDocs(fs, o, ids) {
 }
 
 /** Restaure un instantané (ou le simule avec dryRun). La restauration est elle-même enregistrée comme instantané. */
-export async function restoreSnapshot(fs, isGM, id, { dryRun = false, strict = false, authorizeGeneric } = {}) {
+export async function restoreSnapshot(fs, isGM, id, { dryRun = false, strict = false, requireGenericAuthorization = false, authorizeGeneric } = {}) {
   const s = await load(id);
   if (!(await canSee(fs,s,isGM,{strict}))) throw deniedSnapshot();
   // Authorize every inverse operation before the first write.
-  if(strict){
+  if(strict||requireGenericAuthorization){
     for(const o of s.ops){
       if(o.action==="actor_state")continue;
       if(!authorizeGeneric)throw deniedSnapshot();

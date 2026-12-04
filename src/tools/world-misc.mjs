@@ -1,4 +1,5 @@
 import { acquireInventory } from "../inventory-acquisition.mjs";
+import { resolveWhisperRecipients } from "../chat-privacy.mjs";
 import { message } from "../i18n.mjs";
 import { decodeUploadBase64, downloadPublicFile, validateUploadContent, validateUploadDestination } from "../upload.mjs";
 import { num0, out, findActor, postChat, esc, lootWeight } from "../tool-context.mjs";
@@ -50,9 +51,9 @@ export async function runWorldMisc({ fs, session, params, a, rulesAudience, runT
     case "send_chat": {
       const actor = a.actor ? await findActor(fs, a.actor) : null;
       let extra = {};
-      if (a.whisper_to?.length) {
+      if (a.whisper_to !== undefined) {
         const users = await fs.doc("get", "User", { query: {} });
-        extra.whisper = a.whisper_to.map(n => users.find(u => u.name.toLowerCase() === n.toLowerCase())?._id).filter(Boolean);
+        extra.whisper = resolveWhisperRecipients(users,a.whisper_to);
       }
       const id = await postChat(fs, { actor, content: a.content, extra });
       return out({ message: id });
