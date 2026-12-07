@@ -1,0 +1,46 @@
+# Native First — migration matrix
+
+> **Status:** 2026-12-08. "Native" means the operation runs in the headless Foundry client (dnd5e and allowlisted
+> modules execute it); "legacy" means the MCP computes or replays it itself. The full inventory and the
+> classification of every tool are in [NATIVE_FIRST_AUDIT.md](NATIVE_FIRST_AUDIT.md).
+
+## 1. Character tools
+
+| Tool | Native path | Status | Next step |
+| --- | --- | --- | --- |
+| `advance` | `engine: "native"`: one advancement (new item or next class level), dnd5e's steps and validators | Merged | Default to native after the reference-character parity runs |
+| `progress_actor` | `engine: "native"`: one class level or a new class, snapshot, then the spellbook decisions | Merged | Same |
+| `build_actor` | `engine: "native"`: species → background → class levels → spellbook; preview on in-memory clones | Merged | Starting equipment; then default to native |
+| `complete_actor` | `engine: "native"`: class spellbook (lists, slot levels, preparation formula and count; Pact Magic; Wizard spellbook) | Merged | Owed features/choices beyond spells |
+| `multiclass_actor` | Covered by `progress_actor` native (`class_source`) | Native path available | Retire after parity |
+| `rebuild_actor`, `advancement_blueprint`, `compare_actors` | — | Legacy | Rebuild = native build with recovered choices; comparison on prepared data |
+| `validate_actor`, `actor_sheet`, `edit_actor` | — | Legacy | Native read model (prepared actor data from the worker) |
+
+## 2. Content (data, not code)
+
+| Gap | Fix | Status |
+| --- | --- | --- |
+| Class spell lists limited to the SRD | Complete 2024 lists registered through `flags.dnd5e.spellLists` (correctifs `listes-de-sorts`) | In production (module 1.2.0) |
+| Plutonium subclasses without feature grants | 42 generated native subclasses (correctifs `sous-classes-generees`) plus hand-maintained Light Domain and Bladesinger | In production (module 1.3.0) |
+| Plutonium backgrounds without advancements | Generated native backgrounds | In progress |
+| Subclass spells other than "always prepared" (known, innate, fixed cantrips) | Generator extension | In progress |
+
+## 3. Game actions and world tools
+
+| Area | Status | Native target |
+| --- | --- | --- |
+| `use_item`, `apply_damage` | Legacy, with targeting and visibility now aligned with Foundry for players (#156) | `Item5e#use`, `Actor5e#applyDamage` |
+| `rest` | Legacy | `Actor5e#shortRest` / `longRest` |
+| `roll`, `check` | Legacy | `Roll`, `Actor5e#roll*` |
+| `roll_table`, `cards`, `gm_combat`, `gm_music` | Legacy | `RollTable`, `Cards`, `Combat`, `Playlist` |
+| Generic CRUD, snapshots, rules corpus, paging | MCP specific | Keep |
+
+## 4. Retirement plan (P7)
+
+When the native engine is the default for the character tools and the reference characters pass, the following
+are removed:
+- `advancement.mjs` plan/apply and its spell-list and trait pools;
+- `synth.mjs` (runtime reconstruction of imported content), `cast.mjs` and `choice-recovery-2024` replays;
+- the MCP's slot, HP and AC calculators, once the native read model serves the read tools.
+
+The legacy engine stays the default until then: coexistence is explicit (`engine` parameter) and temporary.

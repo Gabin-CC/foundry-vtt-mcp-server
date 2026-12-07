@@ -22,6 +22,22 @@ For new write tools:
 
 Foundry's internal client protocol is not a stable public API. State which Foundry and dnd5e system versions you tested with in the pull request description.
 
+## Native First (required for game mechanics)
+
+The MCP gives the AI the ability to **use** Foundry, not to **reproduce** it. Before adding any game mechanic
+(advancement, hit points, armor class, spell slots, spells, rests, damage, rolls…):
+
+1. Look for it in Foundry core, the dnd5e system, the installed modules and their hooks, in that order. Run it in
+   the native client (`native-client/`), with the caller's own Foundry session.
+2. If the content is wrong or incomplete, fix the **data** (compendium documents, private content modules), not
+   the MCP code.
+3. Only what Foundry does not provide may be implemented in the MCP: transport, access control, snapshots,
+   paging, the rules corpus, and table policies documented in `docs/NATIVE_FIRST_LIMITATIONS.md`.
+4. No silent fallback: when a native operation is unavailable, return an explicit error or limitation.
+5. Never expose generic code execution with GM rights; native operations are typed and validated.
+
+See `docs/NATIVE_FIRST_ARCHITECTURE.md`, `docs/NATIVE_FIRST_MIGRATION.md` and `docs/NATIVE_FIRST_TEST_MATRIX.md`.
+
 ## Pull requests
 
 Keep changes focused, describe the user-visible behavior, and link relevant issues. Include tests for bug fixes. If changing an existing MCP tool's arguments or response keys, propose a versioned migration instead of silently renaming fields.
