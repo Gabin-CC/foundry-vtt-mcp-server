@@ -164,6 +164,7 @@ const SPECIAL_FIELDS = {
     apply: "False to preview advancements and pending choices without any Foundry writes; defaults to true for backward compatibility.",
     class_spell_list: "Default true: 2024 Cleric, Druid, Paladin and Ranger receive their whole accessible class spell list unprepared (they change prepared spells after a Long Rest, PHB 2024); false only for an intermediate step." },
   complete_actor: { actor: "Existing character name or ID.",
+    engine: "Engine: legacy (default) or native (class spellbook computed by dnd5e: registered spell lists, reachable spell levels, preparation formula and prepared count; disabled unless FOUNDRY_NATIVE_ADVANCEMENT=1). Native decisions: spellbook:<class>:cantrips / :prepared (arrays of spell identifiers).",
     choices: "Choices requested by the preview (identifier to value); they belong to the player.",
     apply: "Default false: preview only. True: apply with a recoverable snapshot." },
   progress_actor: { choices_from: "Distinct readable source actor: recover evidenced choices for the selected class and next level; never invent multiclass chronology.", actor: "Existing character name or ID.",

@@ -1,5 +1,6 @@
 import { bootFoundryClient } from "./foundry-client.mjs";
 import { runNativeAdvancement } from "./run.mjs";
+import { runSpellbook } from "./spellbook.mjs";
 
 // Browser semantics: a page reports an unhandled rejection in its console and keeps running. The Foundry
 // client rejects some promises with DOM events (e.g. a media file that fails to load); under Node's default
@@ -22,7 +23,7 @@ process.on("message", async ({ id, connection, request }) => {
     }
     await booted;
     if (!globalThis.game?.socket?.connected) throw Object.assign(new Error("Foundry connection lost"), { restart: true });
-    response = { id, result: await runNativeAdvancement(request) };
+    response = { id, result: await (request.kind === "spellbook" ? runSpellbook(request) : runNativeAdvancement(request)) };
   } catch (error) {
     response = { id, error: error.message, restart: Boolean(error.restart) || !globalThis.game?.ready };
   }

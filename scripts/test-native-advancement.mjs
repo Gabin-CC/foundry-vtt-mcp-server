@@ -1,7 +1,7 @@
 // Native advancement entry point: disabled by default, strict arguments, no worker started on bad input.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nativeAdvancement } from "../src/native-advancement.mjs";
+import { nativeAdvancement, nativeSpellbook } from "../src/native-advancement.mjs";
 
 const session = { session: "s", userId: "u" };
 const actor = { _id: "a" };
@@ -26,5 +26,16 @@ test("arguments are validated before any worker starts", async () => {
     ];
     for (const [args, error] of bad) await assert.rejects(nativeAdvancement(session, args, actor, "c"), error);
     await assert.rejects(nativeAdvancement({}, { actor: "a", engine: "native", source: { uuid: CLASS } }, actor), /Authenticated Foundry session/);
+  } finally { delete process.env.FOUNDRY_NATIVE_ADVANCEMENT; }
+});
+
+test("native spellbook: disabled by default and strict arguments", async () => {
+  delete process.env.FOUNDRY_NATIVE_ADVANCEMENT;
+  await assert.rejects(nativeSpellbook(session, { actor: "a", engine: "native" }, actor), /disabled/);
+  process.env.FOUNDRY_NATIVE_ADVANCEMENT = "1";
+  try {
+    await assert.rejects(nativeSpellbook(session, { actor: "a", engine: "native", level: 3 }, actor), /Unsupported option/);
+    await assert.rejects(nativeSpellbook(session, { actor: "a", engine: "native", apply: 1 }, actor), /apply must be a boolean/);
+    await assert.rejects(nativeSpellbook(session, { actor: "a", engine: "native", choices: ["x"] }, actor), /choices must be an object/);
   } finally { delete process.env.FOUNDRY_NATIVE_ADVANCEMENT; }
 });

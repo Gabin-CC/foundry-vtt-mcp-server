@@ -250,6 +250,17 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
     UI modules never act as an extra client of the user.
   - The worker runs under the Node permission model: it can read its own directory only, writes nothing and
     starts no process.
+- **Class spellbook:** `complete_actor` with `engine: "native"` completes each spellcasting class from dnd5e's own
+  data:
+  - the registered class spell lists, including the complete 2024 lists of the private correctifs module;
+  - the spell levels the class reaches on its own, from dnd5e's spellcasting progression;
+  - the class preparation formula and dnd5e's prepared-spell count.
+
+  Cantrips and prepared spells are player decisions (`spellbook:<class>:cantrips` / `:prepared`, arrays of spell
+  identifiers). Cleric, Druid, Paladin and Ranger also receive their whole accessible list unprepared: this is MCP
+  policy, not engine logic. When a list holds the same spell from several compendiums, the world's copy is
+  preferred. Not handled yet: Pact Magic and the Wizard's spellbook; the result says so.
+- **Recovery:** a native commit (`apply: true`) is wrapped in the MCP's recoverable actor snapshot.
 - **Enabling:** run `npm ci --prefix native-client` and set `FOUNDRY_NATIVE_ADVANCEMENT=1` on the service. It is
   disabled by default. The engine is experimental, and the default `legacy` engine is unchanged.
 
