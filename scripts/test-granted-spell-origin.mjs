@@ -40,7 +40,8 @@ test("spells granted by a subclass advancement record the owning class identifie
   const p = await plan(fs, a, sub, { fromLevel: 3, toLevel: 3, choices: {}, isFirstClass: true });
   await apply(fs, a, sub._id, p.steps, { isFirstClass: true });
   const made = created.find(d => d.name === "radiance");
-  assert.equal(made.system.sourceClass, "cleric");
+  assert.equal(made.system.sourceItem, "class:cleric");
+  assert.equal(made.system.sourceClass, undefined);
   assert.equal(made.system.prepared, 2);
   assert.equal(made.flags.dnd5e.advancementOrigin, `${sub._id}.${id("domainGrant")}`);
 });
@@ -58,6 +59,7 @@ test("spells granted by a feat keep no invented class and get a casting method f
   await apply(fs, a, feat._id, p.steps, { isFirstClass: true });
   const made = created.find(d => d.name === "handy");
   assert.equal(made.system.sourceClass ?? "", "");
+  assert.equal(made.system.sourceItem ?? "", "");
   assert.equal(made.system.method, "spell", "a legacy preparation.mode must not leave an empty method");
   assert.equal(made.system.preparation, undefined);
   assert.equal(made.system.ability, "wis");
@@ -99,8 +101,9 @@ test("a class feature granting a spell attributes it to the root class; a genera
   const a = actor([cls]);
   const p = await plan(fs, a, cls, { fromLevel: 2, toLevel: 2, choices: {}, isFirstClass: true });
   await apply(fs, a, cls._id, p.steps, { isFirstClass: true });
-  assert.equal(created.find(d => d.name === "smiting").system.sourceClass, "paladin");
-  assert.equal(created.find(d => d.name === "boonspell").system.sourceClass ?? "", "");
+  assert.equal(created.find(d => d.name === "smiting").system.sourceItem, "class:paladin");
+  assert.equal(created.find(d => d.name === "boonspell").system.sourceItem ?? "", "");
+  assert.ok(created.every(d => d.system.sourceClass === undefined));
 });
 
 test("value.added pairs each created item with its own source even if Foundry reorders created documents", async () => {

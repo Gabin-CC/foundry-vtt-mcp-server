@@ -10,6 +10,7 @@ import { discoverRootSources2024, loadRoot2024, rootIdentifier, parentIdentifier
 import { approvedCorrection2024 } from "./edition.mjs";
 import { synthesize, officialEquivalent, grantsFeatures, scaleUsesFormula, rebuiltAdvancements } from "./synth.mjs";
 import { eligible2024AdvancementSpells, verifyExactSpellSource } from "./imported-2024-spells.mjs";
+import { spellClassIdentifier, setSpellClass } from "./spell-class.mjs";
 
 const advList = item => {
   const a = item?.system?.advancement;
@@ -783,7 +784,8 @@ export async function apply(fs, actor, rootItemId, steps, { hpMode = "avg", isFi
   async function createItems(docs, originId, advId, spellCfg, abilityPick, originItem) {
     const origin = `${originId}.${fixId(advId)}`, root = rootOf.get(originId) ?? origin;
     // Spells granted directly by a class or subclass advancement belong to that
-    // class (dnd5e derives the spellcasting ability and limits from sourceClass).
+    // class (dnd5e derives the spellcasting ability and limits from the class
+    // recorded in sourceItem, "class:<identifier>").
     // Feat/species/background grants keep no class: their advancementOrigin is
     // the attribution, never an invented class.
     // A class feature (feat of type "class", e.g. a smite or steed feature)
@@ -805,7 +807,7 @@ export async function apply(fs, actor, rootItemId, steps, { hpMode = "avg", isFi
       if (d.system?.uses && Number(d.system.uses.spent)) d.system.uses.spent = 0;
       const scaled = d.type === "feat" && originItem ? scaleUsesFormula(d, originItem) : null;
       if (scaled) d.system.uses.max = scaled;
-      if (d.type === "spell" && owningClass && !String(d.system?.sourceClass || "").trim()) d.system.sourceClass = owningClass;
+      if (d.type === "spell" && owningClass && !spellClassIdentifier(d)) setSpellClass(d.system, owningClass);
       if (spellCfg && d.type === "spell") {
         const ab = abilityPick || (Array.isArray(spellCfg.ability) ? spellCfg.ability.filter(Boolean)[0] : spellCfg.ability);
         if (ab) d.system.ability = ab;

@@ -192,6 +192,30 @@ test("third-level spell preparation is refused before its slots unlock, then acc
   assert.deepEqual(captureActorState(f.actor), initial);
 });
 
+test("prepared-spell edits count and accept dnd5e 6.1 sourceItem class spells next to legacy ones", async () => {
+  const f = fixture();
+  // Bless keeps the legacy sourceClass; a dnd5e 6.1 client recorded Cure Wounds and Command.
+  for (const spellId of [CURE, COMMAND]) {
+    const spell = f.actor.items.find(i => i._id === spellId);
+    delete spell.system.sourceClass;
+    spell.system.sourceItem = "class:paladin";
+  }
+  const over = await handleTool(f.fs, { name: "edit_actor", arguments: { actor: AID, prepared_spells: { [COMMAND]: true } } });
+  assert.equal(over.isError, true);
+  assert.match(over.content[0].text, /Too many prepared class spells for Paladin: 3 > 2/);
+  const swap = await call(f.fs, "edit_actor", { actor: AID, prepared_spells: { [BLESS]: false, [COMMAND]: true } });
+  assert.equal(swap.pret, true);
+  assert.deepEqual(swap.preparation, { utilises: 2, maximum: 2 });
+  const foreign = id("modernWizard");
+  f.actor.items.push({ _id: foreign, name: "Shield", type: "spell", flags: {},
+    system: { identifier: "shield", level: 1, sourceItem: "class:wizard", prepared: 0, source: { rules: "2024" } } });
+  const denied = await handleTool(f.fs, { name: "edit_actor", arguments: {
+    actor: AID, prepared_spells: { [BLESS]: false, [foreign]: true } } });
+  assert.equal(denied.isError, true);
+  assert.match(denied.content[0].text, /not an editable owned 2024 class spell/);
+  assert.deepEqual(f.writes, []);
+});
+
 test("invalid spell ownership or gear conflicts abort combined edits without partial writes", async () => {
   const f = fixture();
   const foreign = id("wizardSpell");
