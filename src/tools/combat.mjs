@@ -2,7 +2,8 @@ import { planHitDice, rollHitDice, restHpMaximum } from "../rest-hit-dice.mjs";
 import { captureActorState, sameActorState } from "../actor-progress.mjs";
 import { saveSnapshot, finalizeActorSnapshot } from "../snapshots.mjs";
 import { message } from "../i18n.mjs";
-import { resolveTarget, propose } from "../targets.mjs";
+import { resolveTarget, propose, redactRow, resultVisibility } from "../targets.mjs";
+import { isGM } from "../access.mjs";
 import { actorRollData, spentAfterRest } from "../uses.mjs";
 import { rollFormula, checkBonus, sheet, slotMax, useItem, withEffects } from "../dnd5e.mjs";
 import { num0, out, findActor, findItem, postChat, esc } from "../tool-context.mjs";
@@ -35,12 +36,20 @@ export async function runCombat({ fs, session, params, a, rulesAudience, runTool
       const actor = await findActor(fs, a.actor);
       const item = findItem(actor, a.item);
       const tgts = [];
-      for (const ref of (typeof a.targets === "string" ? [a.targets] : a.targets || [])) tgts.push(await resolveTarget(session, ref));   // erreurs avant toute consommation
+      const viewer = { _id: session.userId, role: session.user?.role };
+      for (const ref of (typeof a.targets === "string" ? [a.targets] : a.targets || [])) tgts.push(await resolveTarget(session, ref, { viewer }));   // erreurs avant toute consommation
       const res = useItem(actor, item, { activityId: a.activity, slotLevel: a.slot_level, advantage: a.advantage, disadvantage: a.disadvantage, consume: a.consume !== false, versatile: a.versatile });
       // activité sur soi (portée/cible « soi ») avec effets : proposée à l'acteur lui-même, sans exiger targets
       const selfTarget = !tgts.length && res.activity?.self && res.activity.effects.length;
-      if (selfTarget) tgts.push(await resolveTarget(session, `Actor.${actor._id}`));
+      if (selfTarget) tgts.push(await resolveTarget(session, `Actor.${actor._id}`, { viewer }));
       const prop = tgts.length ? await propose(session, { attacker: actor, item, res, targets: tgts, mode: a.mode }) : null;
+      if (prop && !isGM(viewer) && tgts.some(t => !t.observed)) {
+        // Players read target results as dnd5e shows them (attack/challenge visibility settings); the full
+        // proposal stays server-side, and Foundry still decides who may apply it.
+        const visibility = await resultVisibility(session);
+        prop.saveRolls = res.save && visibility.challenge !== "all" ? prop.saveRolls.filter((_, i) => tgts[i].observed) : prop.saveRolls;
+        prop.rows = prop.rows.map((row, i) => tgts[i].observed ? row : redactRow(row, visibility, res));
+      }
       if (prop) { res.rolls.push(...prop.saveRolls); for (const r of prop.rows) res.lignes.push(`${r.cible} : ${[r.attaque, r.sauvegarde].filter(Boolean).join(" ; ") || "ciblé"}`); }
       if (Object.keys(res.actorUpdate).length) await fs.doc("update", "Actor", { updates: [{ _id: actor._id, ...res.actorUpdate }], diff: true, modifiedTime: Date.now() });
       if (res.deleteItem) await fs.doc("delete", "Item", { parentUuid: `Actor.${actor._id}`, ids: [item._id], modifiedTime: Date.now() });

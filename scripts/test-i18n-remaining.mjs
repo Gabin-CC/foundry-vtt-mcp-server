@@ -80,7 +80,8 @@ test("rest feedback and chat are localized, but the rest enum stays stable", asy
 
 test("manual damage chat is bilingual and does not rename HP report fields", async () => {
   let chat;
-  const fs = { userId: "tester", doc: async (action, type) => {
+  // A GM session: players may only reference actors they can observe (see test-target-visibility.mjs).
+  const fs = { userId: "tester", user: { role: 4 }, doc: async (action, type) => {
     if (action === "get" && type === "Actor") return [actor()];
     return [];
   } };
