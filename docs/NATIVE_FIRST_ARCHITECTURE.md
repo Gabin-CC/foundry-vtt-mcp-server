@@ -1,0 +1,104 @@
+# Native First — runtime architecture
+
+> **Principle:** give the AI the ability to **use** Foundry, not to **reproduce** Foundry.
+> **Status:** 2026-12-07. The decision is based on measurements on a private copy of the production world:
+> Foundry v14.371, dnd5e 6.1.0, 22 active modules.
+
+## 1. Problem
+
+The MCP connects to Foundry as a client over socket.io and writes documents with `modifyDocument`. The Foundry
+server only **persists** documents. Everything dnd5e does happens in a Foundry **client**:
+
+- data models and migration;
+- derived data (`prepareData`);
+- document lifecycle handlers;
+- the `AdvancementManager`, activities, rests and damage.
+
+The MCP therefore grew its own copies of these mechanics. [NATIVE_FIRST_AUDIT.md](NATIVE_FIRST_AUDIT.md) lists them:
+22 of the 53 tools are DUPLICATED.
+
+## 2. Options studied
+
+| Option | Description | Native execution | Autonomous (no human client) | Verdict |
+| --- | --- | --- | --- | --- |
+| A. Server mechanisms | Foundry server APIs / socket events | No: persistence only, no dnd5e logic server-side | Yes | Insufficient. A written actor is not an executed advancement. |
+| B/C. Native client runtime | The unmodified Foundry client (core, system, allowlisted modules) served by the Foundry server, booted in Node.js with jsdom | **Yes**: the installed `AdvancementManager`, hooks and validators run | **Yes** | **Chosen** (measured below) |
+| D. Foundry module / connector | Code running in a connected browser (e.g. a bridge module) | Yes | **No**: needs an open GM or player tab | Rejected as the default. An earlier bridge was removed for this reason. |
+| E. Existing MCP projects | Projects that delegate to a module running in a browser | Yes | No | Same limit as D |
+| F. Headless browser | Chromium or Playwright | Yes | Yes | Not needed: B/C works without a browser. Kept as a last resort. |
+
+## 3. Chosen architecture
+
+```
+AI client ──MCP──▶ MCP server (Node)                      Foundry server (v14)
+                     │  access control, snapshots,          ▲   persistence, permissions,
+                     │  rules corpus, tool contracts        │   module/system file serving
+                     ▼                                      │
+                   native-advancement.mjs ──fork/IPC──▶ native-client worker
+                     (one worker per user,                 (jsdom + unmodified Foundry client,
+                      idle/max-age bounds)                 the caller's own session, dnd5e + allowlisted modules)
+```
+
+- **Identity.** The worker reuses the **requesting user's Foundry session**. The Foundry server authorises
+  every write for that user, exactly as for their browser. Server-side authorisation is never lost:
+  no shared impersonating client exists.
+- **Execution.** For an advancement, dnd5e builds the flow (`AdvancementManager.forNewItem` / `forLevelChange`),
+  with `automaticApplication` for the steps that need no decision. The worker hooks
+  `dnd5e.preAdvancementManagerRender` / `preAdvancementManagerComplete` / `advancementManagerComplete`.
+  Where a decision is required, the MCP returns dnd5e's own options:
+  - trait choices;
+  - item pools;
+  - the compendium browser selection with its filters;
+  - spell-list membership;
+  - prerequisites;
+  - ASI points, cap and locks.
+
+  The caller answers. The worker validates each answer with dnd5e's validators, previews it (the manager's
+  actor clone, nothing persisted), then commits through dnd5e.
+- **No silent fallback.** An unknown decision field, a decision key that matches no step, an engine error,
+  a timeout or a lost connection is returned as an explicit error. Nothing falls back to the legacy engine.
+- **Least privilege.**
+  - Only allowlisted modules run their code in the worker: translations by default (`FOUNDRY_NATIVE_MODULES`).
+  - The worker runs under the Node permission model: it reads its own directory only, writes nothing and
+    starts no process.
+  - The worker gets no MCP secrets.
+- **Isolation and cost.**
+  - One worker per service, bound to one user.
+  - Idle stop after 2 min, maximum age 10 min.
+  - One operation at a time, 120 s timeout.
+  - A worker that dies mid-operation is never retried automatically.
+
+## 4. Measurements (private copy of the production world)
+
+| Metric | Value |
+| --- | --- |
+| Boot to `ready` (allowlisted modules) | 13.7–18 s |
+| Worker memory | ~0.7–0.8 GB RSS (V8 heap capped at 640 MB) |
+| Calls after boot (decision, preview, commit, next level) | 0.0–0.4 s |
+| Cleric 1 → 12 rebuild, native (POC) | 19.6 s |
+| Light Domain cleric 1 → 17 with the correctif subclass | features, domain spells and recovery scale applied by dnd5e; `activity.use()` consumes Channel Divinity |
+| Permissions | a player cannot reach a GM actor; commits on their own actor under their identity |
+
+## 5. Content strategy
+
+- **Classes:** the dnd5e base classes (`dnd5e.classes24`). Plutonium's class documents grant no class
+  features: Plutonium builds them only inside its own actor importer.
+- **Spells, feats, items:** Plutonium's world compendiums are the single source, with the official text and
+  its translation.
+- **Data gaps are fixed in data,** in a private content module (`correctifs-dnd5e-2024`), never by code in
+  the MCP:
+  - native subclasses for Plutonium subclasses that lack feature grants (the Light Domain is the first);
+  - the **exhaustive 2024 class spell lists**, declared to dnd5e through `flags.dnd5e.spellLists`, which dnd5e
+    merges with its SRD lists.
+- **The `dnd5e.disableAdvancements` world setting** stays on for humans. Only the worker overrides it, in memory.
+
+## 6. Roadmap
+
+1. Native read model: serialise prepared actor data and replace the MCP calculators in the read tools.
+2. Port `progress_actor`, `build_actor`, `multiclass_actor` and `complete_actor` onto the native engine, then
+   make it the default and delete the legacy advancement code.
+3. Native actions: `Item5e#use`, `Actor5e#applyDamage`, rests, rolls. This needs headless dialog handling (audit U8).
+4. Generated native subclasses and backgrounds for the remaining Plutonium content.
+5. Agent instructions: remove the rules the engine now owns.
+
+See [NATIVE_FIRST_AUDIT.md](NATIVE_FIRST_AUDIT.md) §6–§7 for the open questions and the prioritized migration list.
