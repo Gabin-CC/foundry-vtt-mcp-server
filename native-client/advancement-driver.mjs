@@ -123,12 +123,14 @@ export class AdvancementSession {
       const result = await Promise.race([this.done,
         Promise.resolve(started).then(() => new Promise(r => setTimeout(() => r(this.manager ? null : { status: "no_advancement" }), 2000))).then(r => r ?? this.done),
         new Promise(r => { timer = setTimeout(() => r({ status: "timeout" }), this.timeoutMs); })]);
+      this.status = result?.status;
       return { ...result, notifications: this.notifications };
     } finally {
       clearTimeout(timer);
       ui.notifications.notify = notify;
       sessions.delete(this);
-      if (this.manager && !this.commit) await this.manager.close({ skipConfirmation: true }).catch(() => {});
+      // A persistent client must not keep managers (and their actor clones) open after a preview or a pending decision.
+      if (this.manager && this.status !== "committed") await this.manager.close({ skipConfirmation: true }).catch(() => {});
     }
   }
 }

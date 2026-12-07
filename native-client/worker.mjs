@@ -6,13 +6,25 @@ import { runNativeAdvancement } from "./run.mjs";
 // mode they would kill the worker. The operation itself is awaited below, so its own failures still surface.
 process.on("unhandledRejection", () => {});
 
-process.once("message", async ({ connection, request }) => {
+// One headless client per worker, bound to the Foundry user it booted as. The parent serializes requests,
+// reuses the worker only for that same user, and stops it when idle. Requests are answered by id.
+let booted = null;
+let userId = null;
+
+process.on("message", async ({ id, connection, request }) => {
   let response;
   try {
-    await bootFoundryClient(connection);
-    response = { result: await runNativeAdvancement(request) };
+    if (!booted) {
+      userId = connection.userId;
+      booted = bootFoundryClient(connection);
+    } else if (connection.userId !== userId) {
+      throw Object.assign(new Error("Native client bound to another user"), { restart: true });
+    }
+    await booted;
+    if (!globalThis.game?.socket?.connected) throw Object.assign(new Error("Foundry connection lost"), { restart: true });
+    response = { id, result: await runNativeAdvancement(request) };
   } catch (error) {
-    response = { error: error.message };
+    response = { id, error: error.message, restart: Boolean(error.restart) || !globalThis.game?.ready };
   }
-  process.send(response, () => process.exit(0));
+  process.send(response);
 });
