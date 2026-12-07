@@ -1,4 +1,5 @@
 import { GM_ROLE } from "../gm.mjs";
+import { nativeAdvancement, nativeSpellbook, withActorSnapshot } from "../native-advancement.mjs";
 import { fetchUuid, requireBuildableClass2024 } from "../advancement.mjs";
 import { loadRoot2024 } from "../root-sources-2024.mjs";
 import { applyClassSpells, spellKey } from "../spells.mjs";
@@ -55,6 +56,20 @@ export async function runCharacterProgress({ fs, session, params, a, rulesAudien
     }
     case "progress_actor": {
       const actor = await findActor(fs, a.actor);
+      if (a.engine === "native") {
+        // One native class level (existing class via item, or a new class via class_source), then the class
+        // spellbook decisions that this level opens (answered with complete_actor engine "native").
+        const { engine, actor: _actor, item, class_source, level, choices, apply, ...rest } = a;
+        if (Object.keys(rest).length) throw new Error(`Unsupported option for the native progression: ${Object.keys(rest).join(", ")}`);
+        const owned = item ? (actor.items || []).find(i => i.type === "class" && (i._id === item || i.name === item)) : undefined;
+        if (item && !owned) throw new Error(`Class not found on this actor: ${item}`);
+        const args = { actor: actor._id, engine, ...(item ? { item } : {}), ...(class_source ? { source: { uuid: class_source } } : {}),
+          ...(item ? { level } : {}), choices, apply };
+        const result = await withActorSnapshot(fs, actor, "progress_actor", apply === true, () => nativeAdvancement(session, args, actor, owned?._id));
+        if (result.status === "committed") result.spellbook = await nativeSpellbook(session, { actor: actor._id, engine: "native" }, actor);
+        return out(result);
+      }
+      if (a.engine !== undefined && a.engine !== "legacy") throw new Error("Unknown progression engine");
       const classes = (actor.items || []).filter(i => i.type === "class");
       if(a.choices_from){
         const original=await findActor(fs,a.choices_from);

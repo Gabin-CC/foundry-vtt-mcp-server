@@ -12,7 +12,7 @@ import { validateActor2024 } from "../actor-validate.mjs";
 import { planActorMigration2024 } from "../actor-migration-2024.mjs";
 import { sheet } from "../dnd5e.mjs";
 import { OUT, out, pick, findActor, scopedBuildValidation } from "../tool-context.mjs";
-import { nativeSpellbook, withActorSnapshot } from "../native-advancement.mjs";
+import { nativeSpellbook, nativeBuild, withActorSnapshot } from "../native-advancement.mjs";
 
 export async function runCharacterBuild({ fs, session, params, a, rulesAudience, runTool }) {
   switch (params.name) {
@@ -57,6 +57,8 @@ export async function runCharacterBuild({ fs, session, params, a, rulesAudience,
         ...compareAdvancementSheets(sheet(source), sheet(target)) });
     }
     case "build_actor": {
+      if (a.engine === "native") return out(await nativeBuild(session, a));
+      if (a.engine !== undefined && a.engine !== "legacy") throw new Error("Unknown build engine");
       const newName = String(a.name || "").trim();
       if (!newName || newName.length > 100) throw new Error(message(
         "A new actor name (1–100 characters) is required.", "Un nom de fiche (1 à 100 caractères) est nécessaire."));
