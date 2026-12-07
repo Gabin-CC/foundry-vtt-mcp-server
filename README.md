@@ -248,8 +248,8 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
     (`FOUNDRY_NATIVE_MODULES`, default `lib-wrapper,babele,dnd5e_fr-FR,foundryvtt-dnd5e-fr`). Other active
     modules keep their packs, languages and settings, but their scripts do not run, so automation, socket and
     UI modules never act as an extra client of the user.
-  - The worker runs under the Node permission model: it can read its own directory only, writes nothing and
-    starts no process.
+  - The worker runs under the Node permission model: it can read its own directory and the installed
+    dependencies only, writes nothing and starts no process.
 - **Class spellbook:** `complete_actor` with `engine: "native"` completes each spellcasting class from dnd5e's own
   data:
   - the registered class spell lists, including the complete 2024 lists of the private correctifs module;
@@ -269,7 +269,7 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
     returns the spellbook decisions that the level opens.
   - Sources without native advancements (importer-only content) are refused, never approximated.
 - **Recovery:** a native commit (`apply: true`) is wrapped in the MCP's recoverable actor snapshot.
-- **Enabling:** run `npm ci --prefix native-client` and set `FOUNDRY_NATIVE_ADVANCEMENT=1` on the service. It is
+- **Enabling:** set `FOUNDRY_NATIVE_ADVANCEMENT=1` on the service. Its dependency (jsdom) is a regular dependency, installed by `npm ci`. It is
   disabled by default. The engine is experimental, and the default `legacy` engine is unchanged.
 
 ## Requirements
