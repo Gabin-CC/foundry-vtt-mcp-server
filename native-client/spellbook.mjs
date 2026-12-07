@@ -116,6 +116,11 @@ async function planClass(actor, identifier, cls, choices) {
 export async function runSpellbook({ actorId, choices = {}, apply = false }) {
   const actor = game.actors.get(actorId);
   if (!actor || !actor.canUserModify(game.user, "update")) throw new Error("Actor ownership required");
+  return spellbookFor(actor, choices, apply);
+}
+
+/** Spellbook for an actor document: a persisted actor, or an in-memory clone for a preview (never applied). */
+export async function spellbookFor(actor, choices = {}, apply = false) {
   if (actor.type !== "character") throw new Error("The native spellbook applies to characters");
   await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
   const known = new Set(Object.entries(actor.spellcastingClasses).map(([id]) => `spellbook:${id}:`));

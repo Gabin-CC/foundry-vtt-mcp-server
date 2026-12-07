@@ -50,8 +50,9 @@ export function enableClientAdvancements(settings) {
 export const stepKey = step => `${step.flow.advancement.id}@${step.flow.level}`;
 
 export class AdvancementSession {
-  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000 }) {
-    Object.assign(this, { actor, commit, timeoutMs });
+  // allowUnused: decisions may target other steps of a chained build (checked once for the whole build).
+  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false }) {
+    Object.assign(this, { actor, commit, timeoutMs, allowUnused });
     this.decisions = new Map(Object.entries(decisions));
     this.manager = null;
     this.allowed = new WeakSet();
@@ -101,11 +102,12 @@ export class AdvancementSession {
   onPreComplete(manager, changes) {
     if (!this.claims(manager)) return;
     const used = new Set(this.applied.filter(a => a.source === "decision").map(a => a.key));
-    if ([...this.decisions.keys()].some(key => !used.has(key))) {
+    if (!this.allowUnused && [...this.decisions.keys()].some(key => !used.has(key))) {
       this.resolve({ status: "invalid_decision", errors: ["A decision did not match a step in this advancement"] });
       return false;
     }
     this.changes = summarizeChanges(this.actor, changes);
+    this.finalClone = manager.clone;   // in-memory actor with every step applied (seeds the next step of a build)
     if (!this.commit) { this.resolve({ status: "preview", changes: this.changes, applied: this.applied }); return false; }
   }
 

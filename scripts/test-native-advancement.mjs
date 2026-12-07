@@ -1,7 +1,7 @@
 // Native advancement entry point: disabled by default, strict arguments, no worker started on bad input.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nativeAdvancement, nativeSpellbook } from "../src/native-advancement.mjs";
+import { nativeAdvancement, nativeSpellbook, nativeBuild } from "../src/native-advancement.mjs";
 
 const session = { session: "s", userId: "u" };
 const actor = { _id: "a" };
@@ -37,5 +37,17 @@ test("native spellbook: disabled by default and strict arguments", async () => {
     await assert.rejects(nativeSpellbook(session, { actor: "a", engine: "native", level: 3 }, actor), /Unsupported option/);
     await assert.rejects(nativeSpellbook(session, { actor: "a", engine: "native", apply: 1 }, actor), /apply must be a boolean/);
     await assert.rejects(nativeSpellbook(session, { actor: "a", engine: "native", choices: ["x"] }, actor), /choices must be an object/);
+  } finally { delete process.env.FOUNDRY_NATIVE_ADVANCEMENT; }
+});
+
+test("native build: strict sources and arguments", async () => {
+  process.env.FOUNDRY_NATIVE_ADVANCEMENT = "1";
+  try {
+    const ok = { name: "X", engine: "native", class_source: CLASS, abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } };
+    await assert.rejects(nativeBuild(session, { ...ok, class_source: "Item.x" }), /class_source must be a compendium item UUID/);
+    await assert.rejects(nativeBuild(session, { ...ok, species_source: 3 }), /species_source must be a compendium item UUID/);
+    await assert.rejects(nativeBuild(session, { ...ok, abilities: null }), /abilities must be an object/);
+    await assert.rejects(nativeBuild(session, { ...ok, spells: "all" }), /Unsupported option/);
+    await assert.rejects(nativeBuild(session, { ...ok, folder: "../x" }), /folder must be a folder ID/);
   } finally { delete process.env.FOUNDRY_NATIVE_ADVANCEMENT; }
 });

@@ -163,6 +163,7 @@ export const TOOL_DEFINITIONS = [
   { name: "progress_actor", description: "Point d’entrée de progression D&D 2024 : classe unique, classe existante d’un personnage multiclasse, ou nouvelle classe secondaire. Avec item, class_source ou spells=selected, progresse exactement d’un niveau. Sans ces paramètres, conserve la progression historique d’une classe unique. Simulation par défaut, choix explicites et instantané récupérable.",
     inputSchema: { type: "object", required: ["actor", "level"], properties: {
       actor: { type: "string", description: "Identifiant ou nom exact du personnage existant" },
+      engine: { type: "string", enum: ["legacy", "native"], description: "Moteur : legacy (par défaut) ou native (un niveau de classe par appel, exécuté par le gestionnaire d'avancement dnd5e ; choix par step.key ; puis décisions de grimoire à donner à complete_actor engine native ; désactivé sauf FOUNDRY_NATIVE_ADVANCEMENT=1)." },
       item: { type: "string", description: "Identifiant exact de la classe existante ; exclusif avec class_source." },
       class_source: { type: "string", description: "UUID exact de la nouvelle classe secondaire 2024 ; exclusif avec item." },
       spells: { type: "string", enum: ["none", "selected"], default: "none", description: "selected : choix de sorts vérifiés pour cette classe uniquement." },
@@ -229,6 +230,7 @@ export const TOOL_DEFINITIONS = [
   { name: "build_actor", description: "Crée un personnage D&D 2024 sans fiche source : simulation des avancements et choix obligatoires, puis création séparée avec équipement de départ porté. spells=selected exige les UUID exacts des sorts de classe autorisés ; spells=all conserve l'import exhaustif historique (sans garantie de conformité). La fiche créée reçoit tout ce que les règles accordent (aptitudes, ressources, choix demandés, et liste complète de sorts de classe en non préparé pour Clerc, Druide, Paladin, Rôdeur) ; lancer validate_actor ensuite.",
     inputSchema: { type: "object", required: ["name"], properties: {
       name: { type: "string", description: "Nom unique de la nouvelle fiche" },
+      engine: { type: "string", enum: ["legacy", "native"], description: "Moteur : legacy (par défaut) ou native (espèce, historique, classe et niveaux appliqués par le gestionnaire d'avancement dnd5e, puis grimoire ; aperçu sur des clones en mémoire, apply=true crée la fiche et rejoue les mêmes choix ; désactivé sauf FOUNDRY_NATIVE_ADVANCEMENT=1)." },
       class_source: { type: "string", description: "UUID Compendium de la classe 2024" },
       species_source: { type: "string", description: "UUID Compendium de l'espèce 2024" },
       background_source: { type: "string", description: "UUID Compendium de l'historique 2024" },

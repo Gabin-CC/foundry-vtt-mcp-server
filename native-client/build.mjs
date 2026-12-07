@@ -1,0 +1,90 @@
+// New character built like a user would in Foundry: a blank actor, then the species, the background and the class
+// dropped from compendiums, dnd5e's AdvancementManager asking its choices at each step, then the class levels and
+// the class spellbook. Nothing about the rules is decided here: the steps, options and checks are dnd5e's.
+//
+// Preview (apply=false) chains the managers on in-memory actor clones: each step starts from the previous
+// manager's clone, nothing is persisted. Commit (apply=true) creates the actor and replays the same decisions
+// (step keys are advancement IDs, stable between the preview and the commit).
+import { AdvancementSession, installAdvancementDriver } from "./advancement-driver.mjs";
+import { spellbookFor } from "./spellbook.mjs";
+
+const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
+const options = { automaticApplication: true };
+const manager = () => dnd5e.applications.advancement.AdvancementManager;
+
+async function source(uuid, type) {
+  const doc = uuid && await fromUuid(uuid);
+  if (!doc?.pack || doc.type !== type || !doc.testUserPermission(game.user, "OBSERVER")) throw new Error(`${type} source unavailable: ${uuid}`);
+  if (!doc.system.advancement?.size) {
+    throw new Error(`${doc.name} has no native advancements (importer-only content): choose a source that dnd5e can apply.`);
+  }
+  return doc;
+}
+
+function steps({ species, background, cls, level }) {
+  const fresh = doc => game.items.fromCompendium(doc);
+  const list = [];
+  if (species) list.push({ stage: "species", start: actor => manager().forNewItem(actor, fresh(species), options) });
+  if (background) list.push({ stage: "background", start: actor => manager().forNewItem(actor, fresh(background), options) });
+  list.push({ stage: "class 1", start: actor => { const data = fresh(cls); data.system.levels = 1; return manager().forNewItem(actor, data, options); } });
+  for (let l = 2; l <= level; l++) list.push({ stage: `class ${l}`, start: actor => manager().forLevelChange(actor,
+    actor.items.find(i => i.type === "class" && i.system.identifier === cls.system.identifier).id, 1, options) });
+  return list;
+}
+
+export async function runBuild({ name, sources = {}, level = 1, abilities = {}, choices = {}, apply = false, folder }) {
+  if (typeof name !== "string" || !name.trim()) throw new Error("A character name is required");
+  if (!Number.isInteger(level) || level < 1 || level > 20) throw new Error("level must be an integer from 1 to 20");
+  if (Object.keys(abilities).some(k => !ABILITIES.includes(k)) || ABILITIES.some(k => !Number.isInteger(abilities[k]) || abilities[k] < 3 || abilities[k] > 20)) {
+    throw new Error("abilities must give the six base scores (3-20)");
+  }
+  if (!game.user.can("ACTOR_CREATE")) throw new Error("This Foundry user may not create actors");
+  await installAdvancementDriver();
+  const docs = { cls: await source(sources.class, "class"), level,
+    species: sources.species ? await source(sources.species, "race") : null,
+    background: sources.background ? await source(sources.background, "background") : null };
+  const advancementChoices = Object.fromEntries(Object.entries(choices).filter(([k]) => !k.startsWith("spellbook:")));
+  const spellChoices = Object.fromEntries(Object.entries(choices).filter(([k]) => k.startsWith("spellbook:")));
+  const data = { name: name.trim(), type: "character", system: { abilities: Object.fromEntries(ABILITIES.map(k => [k, { value: abilities[k] }])) },
+    ...(folder ? { folder } : {}) };
+  const plan = steps(docs);
+
+  // Preview on in-memory clones.
+  let actor = new Actor.implementation(data);
+  const used = new Set(), stages = [];
+  for (const step of plan) {
+    const session = new AdvancementSession({ actor, decisions: advancementChoices, allowUnused: true });
+    const r = await session.run(() => step.start(actor).render(true));
+    if (r.status === "decision_required" || r.status === "invalid_decision") return { ...r, stage: step.stage, notifications: undefined };
+    if (r.status !== "preview" || !session.finalClone) return { status: r.status, stage: step.stage, error: r.error ?? null };
+    for (const a of r.applied) if (a.source === "decision") used.add(a.key);
+    stages.push({ stage: step.stage, steps: r.applied.length, decided: r.applied.filter(a => a.source === "decision").length });
+    actor = session.finalClone;
+  }
+  const unused = Object.keys(advancementChoices).filter(k => !used.has(k));
+  if (unused.length) return { status: "invalid_decision", errors: [`Decision key(s) matching no step of this build: ${unused.join(", ")}`] };
+  const book = await spellbookFor(actor, spellChoices, false);
+  if (book.status !== "preview") return { ...book, stage: "spellbook" };
+  const summary = {
+    classes: actor.itemTypes.class.map(c => `${c.name} ${c.system.levels}`), subclass: actor.itemTypes.subclass.map(s => s.name),
+    hp: actor.system.attributes.hp.max, ac: actor.system.attributes.ac.value, prof: actor.system.attributes.prof,
+    abilities: Object.fromEntries(ABILITIES.map(k => [k, actor.system.abilities[k].value])),
+    skills: Object.entries(actor.system.skills).filter(([, s]) => s.value > 0).map(([k]) => k),
+    features: actor.itemTypes.feat.map(i => i.name)
+  };
+  if (!apply) return { status: "preview", stages, sheet: summary, spellbook: book.plan };
+
+  // Commit: the real actor, the same decisions, through dnd5e.
+  const created = await Actor.implementation.create(data);
+  for (const step of plan) {
+    const session = new AdvancementSession({ actor: created, decisions: advancementChoices, commit: true, allowUnused: true });
+    const r = await session.run(() => step.start(created).render(true));
+    if (r.status !== "committed") {
+      return { status: "error", stage: step.stage, error: `${r.status} ${r.error ?? r.errors?.join("; ") ?? ""}`.trim(),
+        actor: { id: created.id, name: created.name, partial: true } };
+    }
+  }
+  const committedBook = await spellbookFor(created, spellChoices, true);
+  return { status: "committed", actor: { id: created.id, name: created.name }, stages, sheet: summary,
+    spellbook: { created: committedBook.created, preparation: committedBook.preparation, notes: committedBook.notes } };
+}

@@ -89,6 +89,28 @@ export async function nativeSpellbook(session, args, actor) {
   return runNative(session, { kind: "spellbook", actorId: actor._id, choices: args.choices ?? {}, apply: args.apply === true });
 }
 
+/** New character built natively (native-client/build.mjs): species, background, class levels, spellbook. */
+export async function nativeBuild(session, args) {
+  assertEnabled(session);
+  const allowed = new Set(["name", "engine", "class_source", "species_source", "background_source", "level", "abilities", "choices", "apply", "folder"]);
+  if (Object.keys(args).some(key => !allowed.has(key))) throw new Error("Unsupported option for the native build");
+  const uuid = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9_-]+$/;
+  for (const key of ["class_source", "species_source", "background_source"]) {
+    if ((key === "class_source" || args[key] !== undefined) && (typeof args[key] !== "string" || !uuid.test(args[key]))) {
+      throw new Error(`${key} must be a compendium item UUID`);
+    }
+  }
+  if (args.apply !== undefined && typeof args.apply !== "boolean") throw new Error("apply must be a boolean");
+  if (args.abilities === null || typeof args.abilities !== "object" || Array.isArray(args.abilities)) throw new Error("abilities must be an object");
+  if (args.choices !== undefined && (typeof args.choices !== "object" || args.choices === null || Array.isArray(args.choices))) {
+    throw new Error("choices must be an object");
+  }
+  if (args.folder !== undefined && (typeof args.folder !== "string" || !/^[A-Za-z0-9]{16}$/.test(args.folder))) throw new Error("folder must be a folder ID");
+  return runNative(session, { kind: "build", name: args.name, level: args.level ?? 1, abilities: args.abilities, choices: args.choices ?? {},
+    apply: args.apply === true, folder: args.folder,
+    sources: { class: args.class_source, species: args.species_source, background: args.background_source } });
+}
+
 export async function nativeAdvancement(session, args, actor, itemId) {
   assertEnabled(session);
   const allowed = new Set(["actor", "engine", "source", "item", "choices", "level", "apply"]);

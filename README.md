@@ -260,6 +260,14 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
   identifiers). Cleric, Druid, Paladin and Ranger also receive their whole accessible list unprepared: this is MCP
   policy, not engine logic. When a list holds the same spell from several compendiums, the world's copy is
   preferred. Pact Magic uses dnd5e's Pact model (slot level, `pact` method). The Wizard chooses spellbook entries (`spellbook:wizard:spellbook`), then prepares from the spellbook. The spellbook size (six spells at level 1, two more per Wizard level) is a PHB rule that dnd5e does not track, so the MCP applies it; spells granted by a subclass or a feat do not count.
+- **Character creation and progression:**
+  - `build_actor` with `engine: "native"` creates a character as a user would. It drops the species, the
+    background and the class from compendiums, lets dnd5e ask its choices, then adds the class levels and the
+    spellbook. The preview chains dnd5e's managers on in-memory actor clones, so nothing is written;
+    `apply: true` creates the sheet and replays the same choices.
+  - `progress_actor` with `engine: "native"` adds one class level, or a new class through `class_source`, and
+    returns the spellbook decisions that the level opens.
+  - Sources without native advancements (importer-only content) are refused, never approximated.
 - **Recovery:** a native commit (`apply: true`) is wrapped in the MCP's recoverable actor snapshot.
 - **Enabling:** run `npm ci --prefix native-client` and set `FOUNDRY_NATIVE_ADVANCEMENT=1` on the service. It is
   disabled by default. The engine is experimental, and the default `legacy` engine is unchanged.
