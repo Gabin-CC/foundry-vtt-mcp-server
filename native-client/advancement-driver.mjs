@@ -175,15 +175,25 @@ const SOURCE_RANK = (uuid, type) => uuid.startsWith("Compendium.correctifs-dnd5e
   : ["class", "subclass"].includes(type)
     ? (uuid.startsWith("Compendium.dnd5e.") ? 1 : uuid.startsWith("Compendium.world.") ? 3 : 2)
     : (uuid.startsWith("Compendium.world.") ? 1 : uuid.startsWith("Compendium.dnd5e.") ? 3 : 2);
-export function preferredEntries(found) {
+// A document "grants natively" when it has advancements beyond its size and scale values: Plutonium's importer-only
+// copies of species, feats or backgrounds carry at most those.
+export async function grantsNatively(entry) {
+  const doc = await fromUuid(entry.uuid);
+  return [...(doc?.system?.advancement?.values?.() ?? [])].some(a => !["Size", "ScaleValue"].includes(a.constructor.typeName));
+}
+
+export async function preferredEntries(found, grants = grantsNatively) {
   const replacedBy = new Map(found.filter(e => e.flags?.vecna?.custom?.remplace).map(e => [e.flags.vecna.custom.remplace, e.uuid]));
   const kept = new Map(), superseded = [];
   for (const e of found) {
     if (replacedBy.has(e.uuid)) { superseded.push({ ...entry(e), replaced_by: replacedBy.get(e.uuid) }); continue; }
     const key = [e.type, e.system?.classIdentifier ?? "", e.system?.identifier || e.name, e.system?.source?.rules ?? ""].join("|");
     const previous = kept.get(key);
-    if (!previous) kept.set(key, e);
-    else if (SOURCE_RANK(e.uuid, e.type) < SOURCE_RANK(previous.uuid, previous.type)) { superseded.push({ ...entry(previous), replaced_by: e.uuid }); kept.set(key, e); }
+    if (!previous) { kept.set(key, e); continue; }
+    // Among copies: the one that grants natively wins; then the source ranking.
+    const [mine, theirs] = [await grants(e), await grants(previous)];
+    const better = mine !== theirs ? mine : SOURCE_RANK(e.uuid, e.type) < SOURCE_RANK(previous.uuid, previous.type);
+    if (better) { superseded.push({ ...entry(previous), replaced_by: e.uuid }); kept.set(key, e); }
     else superseded.push({ ...entry(e), replaced_by: previous.uuid });
   }
   return { kept: [...kept.values()], superseded };
@@ -235,7 +245,7 @@ export async function describeStep(step) {
         d.allow_other_compendium_items = !!config.allowDrops;
         if (config.allowDrops) {
           const browse = await captureBrowse(flow);
-          const resolved = preferredEntries(browse ? await browserResults(browse) : []);
+          const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
           const found = resolved.kept.map(entry);
           if (resolved.superseded.length) d.superseded = resolved.superseded;
           d.compendium_limit = browse?.selection?.max ?? null;
@@ -270,7 +280,7 @@ export async function describeStep(step) {
         break;
       case "Subclass": {
         const browse = await captureBrowse(flow);
-        const resolved = preferredEntries(browse ? await browserResults(browse) : []);
+        const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
         d.options = resolved.kept.map(entry);
         if (resolved.superseded.length) d.superseded = resolved.superseded;
         // A subclass document without any ItemGrant gives nothing at subclass levels (importer-only content): say so.
@@ -291,7 +301,7 @@ export async function describeStep(step) {
             can_improve: adv.canImprove(k) && !adv.configuration.locked.has(k) }]));
         if (adv.allowFeat) {
           const browse = await captureBrowse(flow);
-          const resolved = preferredEntries(browse ? await browserResults(browse) : []);
+          const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
           d.feats = resolved.kept.map(entry);
           if (resolved.superseded.length) d.superseded = resolved.superseded;
         }

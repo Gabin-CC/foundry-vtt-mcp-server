@@ -40,9 +40,15 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   }
   if (!game.user.can("ACTOR_CREATE")) throw new Error("This Foundry user may not create actors");
   await installAdvancementDriver();
+  const warnings = [];
   const docs = { cls: await source(sources.class, "class"), level,
     species: sources.species ? await source(sources.species, "race") : null,
     background: sources.background ? await source(sources.background, "background") : null };
+  for (const doc of [docs.species, docs.background].filter(Boolean)) {
+    if (![...doc.system.advancement.values()].some(a => !["Size", "ScaleValue"].includes(a.constructor.typeName))) {
+      warnings.push(`${doc.name} grants no traits, proficiencies or feats natively (only its size): importer-only content. Prefer a document with native advancements (e.g. dnd5e's own).`);
+    }
+  }
   const advancementChoices = Object.fromEntries(Object.entries(choices).filter(([k]) => !k.startsWith("spellbook:")));
   const spellChoices = Object.fromEntries(Object.entries(choices).filter(([k]) => k.startsWith("spellbook:")));
   const data = { name: name.trim(), type: "character", system: { abilities: Object.fromEntries(ABILITIES.map(k => [k, { value: abilities[k] }])) },
@@ -72,7 +78,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     skills: Object.entries(actor.system.skills).filter(([, s]) => s.value > 0).map(([k]) => k),
     features: actor.itemTypes.feat.map(i => i.name)
   };
-  if (!apply) return { status: "preview", stages, sheet: summary, spellbook: book.plan };
+  if (!apply) return { status: "preview", stages, sheet: summary, spellbook: book.plan, ...(warnings.length ? { warnings } : {}) };
 
   // Commit: the real actor, the same decisions, through dnd5e.
   const created = await Actor.implementation.create(data);
@@ -85,6 +91,6 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     }
   }
   const committedBook = await spellbookFor(created, spellChoices, true);
-  return { status: "committed", actor: { id: created.id, name: created.name }, stages, sheet: summary,
+  return { status: "committed", actor: { id: created.id, name: created.name }, stages, sheet: summary, ...(warnings.length ? { warnings } : {}),
     spellbook: { created: committedBook.created, preparation: committedBook.preparation, notes: committedBook.notes } };
 }
