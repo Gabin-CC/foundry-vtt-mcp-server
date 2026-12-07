@@ -259,7 +259,7 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
   Cantrips and prepared spells are player decisions (`spellbook:<class>:cantrips` / `:prepared`, arrays of spell
   identifiers). Cleric, Druid, Paladin and Ranger also receive their whole accessible list unprepared: this is MCP
   policy, not engine logic. When a list holds the same spell from several compendiums, the world's copy is
-  preferred. Not handled yet: Pact Magic and the Wizard's spellbook; the result says so.
+  preferred. Pact Magic uses dnd5e's Pact model (slot level, `pact` method). The Wizard chooses spellbook entries (`spellbook:wizard:spellbook`), then prepares from the spellbook. The spellbook size (six spells at level 1, two more per Wizard level) is a PHB rule that dnd5e does not track, so the MCP applies it; spells granted by a subclass or a feat do not count.
 - **Recovery:** a native commit (`apply: true`) is wrapped in the MCP's recoverable actor snapshot.
 - **Enabling:** run `npm ci --prefix native-client` and set `FOUNDRY_NATIVE_ADVANCEMENT=1` on the service. It is
   disabled by default. The engine is experimental, and the default `legacy` engine is unchanged.

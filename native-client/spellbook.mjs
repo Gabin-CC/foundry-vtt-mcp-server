@@ -17,8 +17,8 @@ async function planClass(actor, identifier, cls, choices) {
   const sc = cls.system.spellcasting;
   const plan = { class: identifier, name: cls.name, type: sc.type, add: [], prepare: [], required: [], errors: [], notes: [] };
   const model = CONFIG.DND5E.spellcasting[sc.type];
-  if (sc.type !== "spell" || !model?.slots) { plan.notes.push(`Spellcasting type "${sc.type}" is not handled by the native spellbook yet.`); return plan; }
-  if (identifier === "wizard") { plan.notes.push("The Wizard's spellbook is not handled by the native spellbook yet."); return plan; }
+  // Leveled ("spell") and Pact Magic ("pact") casting, with dnd5e's own slot models.
+  if (!["spell", "pact"].includes(sc.type) || !model?.slots) { plan.notes.push(`Spellcasting type "${sc.type}" is not handled by the native spellbook yet.`); return plan; }
   const list = dnd5e.registry.spellLists.forType("class", identifier);
   if (!list) { plan.errors.push(`dnd5e has no registered spell list for "${identifier}".`); return plan; }
 
@@ -65,13 +65,37 @@ async function planClass(actor, identifier, cls, choices) {
     } else for (const id of picked) { plan.add.push(options.find(o => o.identifier === id)); addIds.add(id); }
   }
 
+  // Wizard: spellbook entries are player choices. Its size (six spells at level 1, two more per Wizard level) is a
+  // PHB rule that dnd5e does not track: MCP rule, documented. Spells to prepare come from the spellbook.
+  if (identifier === "wizard") {
+    const target = 6 + 2 * (Number(cls.system.levels) - 1);
+    // Spellbook entries are the class's own spells; spells granted by a subclass or a feat do not count.
+    const current = [...owned.values()].filter(s => s.system.level >= 1 && s.system.sourceItem === `class:${identifier}`).length;
+    if (target > current) {
+      const key = "spellbook:wizard:spellbook";
+      const options = accessible.filter(e => !owned.has(ident(e))).map(brief);
+      const count = Math.min(target - current, options.length);
+      const picked = choices[key];
+      if (!count) plan.notes.push(`${target - current} spellbook spell(s) owed but none of the list is available.`);
+      else if (picked === undefined) {
+        plan.required.push({ key, kind: "spellbook", class: identifier, count, size: current, target, options });
+        return plan;   // prepared spells are chosen from the spellbook once it is known
+      } else if (!Array.isArray(picked) || new Set(picked).size !== picked.length || picked.length !== count
+        || picked.some(id => !options.some(o => o.identifier === id))) {
+        plan.errors.push(`${key}: choose exactly ${count} different spell identifier(s) among the options.`);
+        return plan;
+      } else for (const id of picked) { plan.add.push(options.find(o => o.identifier === id)); addIds.add(id); }
+    }
+  }
+
   // Prepared spells: dnd5e's own count against the class preparation formula.
   const max = Number(sc.preparation?.max ?? 0), value = Number(sc.preparation?.value ?? 0);
   if (max > value) {
     const key = `spellbook:${identifier}:prepared`;
     const ownedOptions = [...owned.values()].filter(s => s.system.level >= 1 && s.system.level <= maxLevel && s.system.prepared === 0)
       .map(s => ({ identifier: s.system.identifier, name: s.name, level: s.system.level, item: s.id }));
-    const listOptions = accessible.filter(e => !owned.has(ident(e))).map(brief);
+    const listOptions = identifier === "wizard" ? plan.add.filter(s => s.level >= 1)
+      : accessible.filter(e => !owned.has(ident(e))).map(brief);
     const options = [...ownedOptions, ...listOptions];
     const count = Math.min(max - value, options.length);
     const picked = choices[key];
@@ -95,7 +119,7 @@ export async function runSpellbook({ actorId, choices = {}, apply = false }) {
   if (actor.type !== "character") throw new Error("The native spellbook applies to characters");
   await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
   const known = new Set(Object.entries(actor.spellcastingClasses).map(([id]) => `spellbook:${id}:`));
-  const stray = Object.keys(choices).filter(k => ![...known].some(prefix => k.startsWith(prefix)) || !/:(cantrips|prepared)$/.test(k));
+  const stray = Object.keys(choices).filter(k => ![...known].some(prefix => k.startsWith(prefix)) || !/:(cantrips|prepared|spellbook)$/.test(k));
   if (stray.length) return { status: "invalid_decision", errors: [`Unknown decision key(s): ${stray.join(", ")}`] };
 
   const plans = [];
@@ -120,7 +144,7 @@ export async function runSpellbook({ actorId, choices = {}, apply = false }) {
       const item = game.items.fromCompendium(source);
       // Compendium copies may store another preparation state (Plutonium imports: "always"): a class cantrip is
       // prepared (dnd5e's own default for a creature's cantrip), a list spell is prepared only if chosen.
-      item.system = { ...item.system, sourceItem: `class:${p.class}`, method: "spell",
+      item.system = { ...item.system, sourceItem: `class:${p.class}`, method: p.type,
         prepared: s.level >= 1 ? (toPrepare.has(s.identifier) ? 1 : 0) : 1 };
       data.push(item);
     }
