@@ -16,7 +16,7 @@ process.on("message", async ({ id, connection, request }) => {
   try {
     if (!booted) {
       userId = connection.userId;
-      booted = bootFoundryClient(connection);
+      booted = bootFoundryClient({ ...connection, allowModules: new Set(connection.modules ?? []) });
     } else if (connection.userId !== userId) {
       throw Object.assign(new Error("Native client bound to another user"), { restart: true });
     }
