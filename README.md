@@ -238,8 +238,11 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
 - **One advancement per call:** a compendium `source.uuid`, or an owned class (`item`) with the explicit next `level`.
   dnd5e's own steps, options and checks are returned as `decision_required` (a `step.key` and a decision shape). Pass
   the answers in `choices`. The call returns a `preview` by default; `apply: true` commits through dnd5e.
-- **Isolation:** one forked worker per operation, one operation at a time, a 120 s timeout and a bounded heap
-  (about 0.7–0.8 GB RSS). The worker gets no MCP secrets.
+- **Isolation and latency:** at most one forked worker, bound to one Foundry user and reused only for that user.
+  The first call boots the client in about 15–18 s; later calls answer in under a second. The worker stops after
+  `FOUNDRY_NATIVE_IDLE_MS` without use (default 2 min) and after `FOUNDRY_NATIVE_MAX_AGE_MS` (default 10 min).
+  Operations run one at a time, with a 120 s timeout and a bounded heap (about 0.7–0.8 GB RSS). The worker gets
+  no MCP secrets. A worker that dies is never retried automatically: it may have been in the middle of a commit.
 - **Enabling:** run `npm ci --prefix native-client` and set `FOUNDRY_NATIVE_ADVANCEMENT=1` on the service. It is
   disabled by default. The engine is experimental, and the default `legacy` engine is unchanged.
 

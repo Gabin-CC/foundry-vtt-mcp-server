@@ -1,7 +1,60 @@
 import { fork } from "node:child_process";
 import { FOUNDRY } from "./foundry.mjs";
 
+// A booted headless client costs ~15 s and ~0.7–0.8 GB: keep at most one, for one Foundry user, while it is
+// in use. It is reused only for the same user, stopped after an idle delay or a maximum age, and never
+// shared between users. Requests are serialized (one native operation at a time on this service).
+const IDLE_MS = Number(process.env.FOUNDRY_NATIVE_IDLE_MS) || 120_000;
+const MAX_AGE_MS = Number(process.env.FOUNDRY_NATIVE_MAX_AGE_MS) || 600_000;
+const REQUEST_MS = 120_000;
 let running = false;
+let current = null;
+let sequence = 0;
+
+function stop(worker) {
+  if (!worker) return;
+  clearTimeout(worker.idle);
+  worker.child.kill("SIGKILL");
+  if (current === worker) current = null;
+}
+
+function spawn(userId) {
+  const child = fork(new URL("../native-client/worker.mjs", import.meta.url), {
+    // Bounded heap: the headless client measured ~0.7–0.8 GB RSS with these V8 limits.
+    execArgv: ["--max-old-space-size=640", "--max-semi-space-size=4", "--optimize-for-size"],
+    env: { PATH: process.env.PATH, LANG: "C.UTF-8" },
+    stdio: ["ignore", "ignore", "ignore", "ipc"]
+  });
+  const worker = { child, userId, started: Date.now(), pending: new Map() };
+  child.on("message", message => {
+    const pending = worker.pending.get(message?.id);
+    if (!pending) return;
+    worker.pending.delete(message.id);
+    pending(message);
+  });
+  const fail = () => {
+    for (const pending of worker.pending.values()) // Never retried: the worker may have died in the middle of a commit.
+      pending({ error: "Native client exited without a result. Verify its dependencies and inspect the actor before retrying a commit." });
+    worker.pending.clear();
+    if (current === worker) current = null;
+  };
+  child.once("exit", fail);
+  child.once("error", fail);
+  return worker;
+}
+
+function send(worker, payload) {
+  return new Promise(resolve => {
+    const id = ++sequence;
+    const timer = setTimeout(() => {
+      worker.pending.delete(id);
+      stop(worker);
+      resolve({ error: "Native operation timed out. Inspect the actor before retrying a commit.", timeout: true });
+    }, REQUEST_MS);
+    worker.pending.set(id, message => { clearTimeout(timer); resolve(message); });
+    worker.child.send({ id, ...payload });
+  });
+}
 
 export async function nativeAdvancement(session, args, actor, itemId) {
   if (process.env.FOUNDRY_NATIVE_ADVANCEMENT !== "1") {
@@ -21,31 +74,29 @@ export async function nativeAdvancement(session, args, actor, itemId) {
   if (args.apply !== undefined && typeof args.apply !== "boolean") throw new Error("apply must be a boolean");
   if (running) throw new Error("Another native advancement client is running. Retry after it completes.");
   running = true;
+  const payload = {
+    connection: { url: FOUNDRY, session: session.session, userId: session.userId },
+    request: { actorId: actor._id, sourceUuid: uuid, itemId, choices: args.choices, apply: args.apply === true, level: args.level }
+  };
   try {
-    return await new Promise((resolve, reject) => {
-      const worker = fork(new URL("../native-client/worker.mjs", import.meta.url), {
-        // Bounded heap: the headless client measured ~0.7–0.8 GB RSS with these V8 limits.
-        execArgv: ["--max-old-space-size=640", "--max-semi-space-size=4", "--optimize-for-size"],
-        env: { PATH: process.env.PATH, LANG: "C.UTF-8" },
-        stdio: ["ignore", "ignore", "ignore", "ipc"]
-      });
-      const timeout = setTimeout(() => {
-        worker.kill("SIGKILL");
-        reject(new Error("Native operation timed out. Inspect the actor before retrying a commit."));
-      }, 120_000);
-      worker.once("error", reject);
-      worker.once("exit", () => {
-        clearTimeout(timeout);
-        reject(new Error("Native client exited without a result. Verify its dependencies and inspect the actor before retrying a commit."));
-      });
-      worker.once("message", message => {
-        if (message.error) reject(new Error(message.error));
-        else resolve(message.result);
-      });
-      worker.send({
-        connection: { url: FOUNDRY, session: session.session, userId: session.userId },
-        request: { actorId: actor._id, sourceUuid: uuid, itemId, choices: args.choices, apply: args.apply === true, level: args.level }
-      });
-    });
-  } finally { running = false; }
+    if (current && (current.userId !== session.userId || Date.now() - current.started > MAX_AGE_MS)) stop(current);
+    let message;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      current ??= spawn(session.userId);
+      clearTimeout(current.idle);
+      message = await send(current, payload);
+      // A lost connection or a client bound elsewhere is restarted once; operation errors are not retried.
+      if (!message.restart || message.timeout) break;
+      stop(current);
+    }
+    if (message.error) throw new Error(message.error);
+    return message.result;
+  } finally {
+    running = false;
+    if (current) {
+      const worker = current;
+      worker.idle = setTimeout(() => stop(worker), IDLE_MS);
+      worker.idle.unref?.();
+    }
+  }
 }
