@@ -1,0 +1,135 @@
+// Class spellbook completion with dnd5e's own data: the registered class spell lists, the spellcasting model's slot
+// progression (each class counted as single-classed), the class preparation formula and dnd5e's prepared-spell
+// count, and native spell creation (SpellData#_preCreate). Decisions that belong to the player (cantrips, prepared
+// spells) are returned as `decision_required`, never filled in.
+//
+// MCP policy, not engine logic: classes that prepare from their whole class list after a Long Rest receive that
+// list unprepared (FULL_LIST). Spells are identified by their dnd5e identifier; when a list holds the same spell
+// from several compendiums, the world's (Plutonium) copy is preferred over the system's SRD copy.
+import { installAdvancementDriver } from "./advancement-driver.mjs";
+
+const FULL_LIST = new Set(["cleric", "druid", "paladin", "ranger"]);
+const rank = uuid => uuid.startsWith("Compendium.world.") ? 0 : uuid.startsWith("Compendium.dnd5e.") ? 2 : 1;
+const ident = entry => entry.system?.identifier || dnd5e.utils.formatIdentifier(entry.name);
+const brief = entry => ({ identifier: ident(entry), name: entry.name, level: entry.system?.level, uuid: entry.uuid });
+
+async function planClass(actor, identifier, cls, choices) {
+  const sc = cls.system.spellcasting;
+  const plan = { class: identifier, name: cls.name, type: sc.type, add: [], prepare: [], required: [], errors: [], notes: [] };
+  const model = CONFIG.DND5E.spellcasting[sc.type];
+  if (sc.type !== "spell" || !model?.slots) { plan.notes.push(`Spellcasting type "${sc.type}" is not handled by the native spellbook yet.`); return plan; }
+  if (identifier === "wizard") { plan.notes.push("The Wizard's spellbook is not handled by the native spellbook yet."); return plan; }
+  const list = dnd5e.registry.spellLists.forType("class", identifier);
+  if (!list) { plan.errors.push(`dnd5e has no registered spell list for "${identifier}".`); return plan; }
+
+  // Highest spell level this class reaches on its own (multiclass rule), from dnd5e's own progression.
+  const progression = { [model.key]: 0 };
+  model.computeProgression(progression, actor, cls, sc, 1);
+  const slots = model.calculateSlots(progression[model.key]);
+  const maxLevel = Math.max(0, ...Object.entries(slots).filter(([, n]) => n > 0).map(([l]) => Number(l)));
+  plan.max_spell_level = maxLevel;
+
+  // The registry indexes packs with default fields: add the ones read here (dnd5e's own pack index API).
+  const packs = new Set([...list.uuids].map(u => foundry.utils.parseUuid(u)?.collection).filter(Boolean));
+  for (const pack of packs) await pack.getIndex?.({ fields: ["system.level", "system.identifier", "system.school"] });
+  const candidates = new Map();
+  for (const entry of [...list.uuids].map(u => fromUuidSync(u))) {
+    if (!entry || entry.type !== "spell") continue;
+    const id = ident(entry);
+    const previous = candidates.get(id);
+    if (!previous || rank(entry.uuid) < rank(previous.uuid)) candidates.set(id, entry);
+  }
+  const unlinked = [...list.identifiers].filter(id => !candidates.has(id)).length;
+  if (unlinked) plan.notes.push(`${unlinked} spell(s) of this list are not imported in the world (unlinked list entries).`);
+  const owned = new Map(actor.itemTypes.spell.filter(s => s.system.classIdentifier === identifier).map(s => [s.system.identifier, s]));
+  const accessible = [...candidates.values()].filter(e => e.system?.level >= 1 && e.system.level <= maxLevel);
+  const addIds = new Set();
+
+  if (FULL_LIST.has(identifier)) {
+    for (const e of accessible) if (!owned.has(ident(e))) { plan.add.push(brief(e)); addIds.add(ident(e)); }
+  }
+
+  // Cantrips: the class's own "cantrips-known" scale value.
+  const cantripsTarget = Number(actor.getRollData().scale?.[identifier]?.["cantrips-known"]?.value ?? 0);
+  const cantripsOwned = [...owned.values()].filter(s => s.system.level === 0).length;
+  const missingCantrips = cantripsTarget - cantripsOwned;
+  if (missingCantrips > 0) {
+    const key = `spellbook:${identifier}:cantrips`;
+    const options = [...candidates.values()].filter(e => e.system?.level === 0 && !owned.has(ident(e))).map(brief);
+    const picked = choices[key];
+    if (!options.length) plan.notes.push(`${missingCantrips} cantrip(s) owed but none of the class list is available.`);
+    else if (picked === undefined) plan.required.push({ key, kind: "cantrips", class: identifier, count: Math.min(missingCantrips, options.length), options });
+    else if (!Array.isArray(picked) || new Set(picked).size !== picked.length || picked.length !== Math.min(missingCantrips, options.length)
+      || picked.some(id => !options.some(o => o.identifier === id))) {
+      plan.errors.push(`${key}: choose exactly ${Math.min(missingCantrips, options.length)} different cantrip identifier(s) among the options.`);
+    } else for (const id of picked) { plan.add.push(options.find(o => o.identifier === id)); addIds.add(id); }
+  }
+
+  // Prepared spells: dnd5e's own count against the class preparation formula.
+  const max = Number(sc.preparation?.max ?? 0), value = Number(sc.preparation?.value ?? 0);
+  if (max > value) {
+    const key = `spellbook:${identifier}:prepared`;
+    const ownedOptions = [...owned.values()].filter(s => s.system.level >= 1 && s.system.level <= maxLevel && s.system.prepared === 0)
+      .map(s => ({ identifier: s.system.identifier, name: s.name, level: s.system.level, item: s.id }));
+    const listOptions = accessible.filter(e => !owned.has(ident(e))).map(brief);
+    const options = [...ownedOptions, ...listOptions];
+    const count = Math.min(max - value, options.length);
+    const picked = choices[key];
+    if (!count) plan.notes.push(`${max - value} prepared spell(s) owed but no class spell is available to prepare.`);
+    else if (picked === undefined) plan.required.push({ key, kind: "prepared", class: identifier, count, prepared: value, max, options });
+    else if (!Array.isArray(picked) || new Set(picked).size !== picked.length || picked.length !== count
+      || picked.some(id => !options.some(o => o.identifier === id))) {
+      plan.errors.push(`${key}: choose exactly ${count} different spell identifier(s) among the options.`);
+    } else for (const id of picked) {
+      const option = options.find(o => o.identifier === id);
+      plan.prepare.push(option);
+      if (!option.item && !addIds.has(id)) { plan.add.push(option); addIds.add(id); }
+    }
+  }
+  return plan;
+}
+
+export async function runSpellbook({ actorId, choices = {}, apply = false }) {
+  const actor = game.actors.get(actorId);
+  if (!actor || !actor.canUserModify(game.user, "update")) throw new Error("Actor ownership required");
+  if (actor.type !== "character") throw new Error("The native spellbook applies to characters");
+  await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
+  const known = new Set(Object.entries(actor.spellcastingClasses).map(([id]) => `spellbook:${id}:`));
+  const stray = Object.keys(choices).filter(k => ![...known].some(prefix => k.startsWith(prefix)) || !/:(cantrips|prepared)$/.test(k));
+  if (stray.length) return { status: "invalid_decision", errors: [`Unknown decision key(s): ${stray.join(", ")}`] };
+
+  const plans = [];
+  for (const [id, cls] of Object.entries(actor.spellcastingClasses)) plans.push(await planClass(actor, id, cls, choices));
+  const summary = plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level, add: p.add.length,
+    prepare: p.prepare.map(s => s.name), notes: p.notes }));
+  const errors = plans.flatMap(p => p.errors);
+  if (errors.length) return { status: "invalid_decision", errors, plan: summary };
+  const required = plans.flatMap(p => p.required);
+  if (required.length) return { status: "decision_required", decisions: required, plan: summary };
+  if (!apply) return { status: "preview", plan: plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level,
+    add: p.add.map(s => `${s.name} (${s.level})`), prepare: p.prepare.map(s => s.name), notes: p.notes })) };
+
+  // Commit with dnd5e's own document workflow.
+  const created = [], prepared = [];
+  for (const p of plans) {
+    const toPrepare = new Set(p.prepare.map(s => s.identifier));
+    const data = [];
+    for (const s of p.add) {
+      const source = await fromUuid(s.uuid);
+      if (!source) throw new Error(`Spell unavailable: ${s.uuid}`);
+      const item = game.items.fromCompendium(source);
+      // Compendium copies may store another preparation state (Plutonium imports: "always"): a class cantrip is
+      // prepared (dnd5e's own default for a creature's cantrip), a list spell is prepared only if chosen.
+      item.system = { ...item.system, sourceItem: `class:${p.class}`, method: "spell",
+        prepared: s.level >= 1 ? (toPrepare.has(s.identifier) ? 1 : 0) : 1 };
+      data.push(item);
+    }
+    if (data.length) created.push(...(await actor.createEmbeddedDocuments("Item", data)).map(i => i.name));
+    const updates = p.prepare.filter(s => s.item).map(s => ({ _id: s.item, "system.prepared": 1 }));
+    if (updates.length) prepared.push(...(await actor.updateEmbeddedDocuments("Item", updates)).map(i => i.name));
+  }
+  const check = Object.entries(actor.spellcastingClasses).map(([id, cls]) => ({ class: id,
+    prepared: cls.system.spellcasting.preparation.value, max: cls.system.spellcasting.preparation.max }));
+  return { status: "committed", created: created.length, prepared_now: prepared, preparation: check,
+    notes: plans.flatMap(p => p.notes) };
+}

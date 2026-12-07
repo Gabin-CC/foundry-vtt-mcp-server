@@ -11,6 +11,7 @@ import { validateActor2024 } from "../actor-validate.mjs";
 import { planActorMigration2024 } from "../actor-migration-2024.mjs";
 import { sheet } from "../dnd5e.mjs";
 import { OUT, out, pick, findActor, scopedBuildValidation } from "../tool-context.mjs";
+import { nativeSpellbook, withActorSnapshot } from "../native-advancement.mjs";
 
 export async function runCharacterBuild({ fs, session, params, a, rulesAudience, runTool }) {
   switch (params.name) {
@@ -24,6 +25,8 @@ export async function runCharacterBuild({ fs, session, params, a, rulesAudience,
     case "complete_actor": {
       const actor = await findActor(fs, a.actor);
       if (actor.type !== "character") throw new Error("complete_actor requires a character.");
+      if (a.engine === "native") return out(await withActorSnapshot(fs, actor, "complete_actor", a.apply === true, () => nativeSpellbook(session, a, actor)));
+      if (a.engine !== undefined && a.engine !== "legacy") throw new Error("Unknown completion engine");
       const completion = await planCompletion(fs, actor);
       const planned = await stepsOf(fs, actor, completion, a.choices || {});
       const preview = { simulation: true, acteur: { id: actor._id, name: actor.name }, ...describeCompletion(completion),

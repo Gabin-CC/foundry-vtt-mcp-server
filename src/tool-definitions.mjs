@@ -198,6 +198,7 @@ export const TOOL_DEFINITIONS = [
   { name: "complete_actor", description: "Complète une fiche D&D 2024 existante avec tout ce que les règles lui accordent à son niveau et qui manque : liste complète des sorts de classe en non préparé (Clerc, Druide, Paladin, Rôdeur), aptitudes de classe/sous-classe dues et absentes, choix dus non faits (manœuvres, manifestations, maîtrises d'outil ou de compétence…), utilisations liées à un dé de ressource. Simulation sans écriture par défaut ; les choix du joueur sont demandés (choix_requis), jamais inventés ; apply=true crée un instantané récupérable.",
     inputSchema: { type: "object", required: ["actor"], properties: {
       actor: { type: "string", description: "Nom ou identifiant de la fiche" },
+      engine: { type: "string", enum: ["legacy", "native"], description: "Moteur : legacy (par défaut) ou native (grimoire de classe calculé par dnd5e : listes de sorts enregistrées, niveaux accessibles, formule et décompte des sorts préparés ; désactivé sauf FOUNDRY_NATIVE_ADVANCEMENT=1). native : choix spellbook:<classe>:cantrips / :prepared (listes d'identifiants de sorts)." },
       choices: { type: "object", description: "Choix demandés pendant la simulation (identifiant → valeur)" },
       apply: { type: "boolean", default: false, description: "false : simulation ; true : appliquer avec instantané" }
     } } },

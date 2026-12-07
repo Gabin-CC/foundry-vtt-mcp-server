@@ -1,6 +1,8 @@
 import { fork } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { FOUNDRY } from "./foundry.mjs";
+import { saveSnapshot, finalizeActorSnapshot } from "./snapshots.mjs";
+import { captureActorState } from "./actor-progress.mjs";
 
 // A booted headless client costs ~15 s and ~0.7–0.8 GB: keep at most one, for one Foundry user, while it is
 // in use. It is reused only for the same user, stopped after an idle delay or a maximum age, and never
@@ -68,11 +70,27 @@ function send(worker, payload) {
   });
 }
 
-export async function nativeAdvancement(session, args, actor, itemId) {
+function assertEnabled(session) {
   if (process.env.FOUNDRY_NATIVE_ADVANCEMENT !== "1") {
     throw new Error("The native advancement client is disabled on this MCP service.");
   }
   if (!session.session || !session.userId) throw new Error("Authenticated Foundry session required");
+}
+
+/** Class spellbook completion (native-client/spellbook.mjs): lists, slots and preparation counts from dnd5e. */
+export async function nativeSpellbook(session, args, actor) {
+  assertEnabled(session);
+  const allowed = new Set(["actor", "engine", "choices", "apply"]);
+  if (Object.keys(args).some(key => !allowed.has(key))) throw new Error("Unsupported option for the native spellbook");
+  if (args.apply !== undefined && typeof args.apply !== "boolean") throw new Error("apply must be a boolean");
+  if (args.choices !== undefined && (typeof args.choices !== "object" || args.choices === null || Array.isArray(args.choices))) {
+    throw new Error("choices must be an object");
+  }
+  return runNative(session, { kind: "spellbook", actorId: actor._id, choices: args.choices ?? {}, apply: args.apply === true });
+}
+
+export async function nativeAdvancement(session, args, actor, itemId) {
+  assertEnabled(session);
   const allowed = new Set(["actor", "engine", "source", "item", "choices", "level", "apply"]);
   if (Object.keys(args).some(key => !allowed.has(key))) throw new Error("Unsupported option for native advancement");
   const uuid = args.source?.uuid;
@@ -84,12 +102,13 @@ export async function nativeAdvancement(session, args, actor, itemId) {
     throw new Error("Explicit target class level (2–20) required");
   }
   if (args.apply !== undefined && typeof args.apply !== "boolean") throw new Error("apply must be a boolean");
+  return runNative(session, { actorId: actor._id, sourceUuid: uuid, itemId, choices: args.choices, apply: args.apply === true, level: args.level });
+}
+
+async function runNative(session, request) {
   if (running) throw new Error("Another native advancement client is running. Retry after it completes.");
   running = true;
-  const payload = {
-    connection: { url: FOUNDRY, session: session.session, userId: session.userId, modules: MODULES },
-    request: { actorId: actor._id, sourceUuid: uuid, itemId, choices: args.choices, apply: args.apply === true, level: args.level }
-  };
+  const payload = { connection: { url: FOUNDRY, session: session.session, userId: session.userId, modules: MODULES }, request };
   try {
     if (current && (current.userId !== session.userId || Date.now() - current.started > MAX_AGE_MS)) stop(current);
     let message;
@@ -110,5 +129,22 @@ export async function nativeAdvancement(session, args, actor, itemId) {
       worker.idle = setTimeout(() => stop(worker), IDLE_MS);
       worker.idle.unref?.();
     }
+  }
+}
+
+/**
+ * Run a native operation; a commit (apply=true) is wrapped in the MCP's recoverable actor snapshot, like the
+ * legacy write tools. Previews and decision rounds write nothing and take no snapshot.
+ */
+export async function withActorSnapshot(fs, actor, tool, apply, operation) {
+  if (!apply) return operation();
+  const snapshot = await saveSnapshot(fs, tool, `${actor.name}: native ${tool}`,
+    [{ action: "actor_state", type: "Actor", actor_id: actor._id, before: captureActorState(actor) }]);
+  try {
+    const result = await operation();
+    return { ...result, snapshot };
+  } finally {
+    const fresh = (await fs.doc("get", "Actor", { query: { _id: actor._id } }))?.[0];
+    if (fresh) await finalizeActorSnapshot(snapshot, actor._id, captureActorState(fresh));
   }
 }
