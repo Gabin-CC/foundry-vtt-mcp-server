@@ -251,8 +251,10 @@ test("selected-spell build imports only the chosen spells and equips legal start
   // Exactly the chosen spells are prepared; a Paladin swaps prepared spells from its whole
   // list after a Long Rest, so the rest of the accessible list is present unprepared.
   assert.deepEqual(spells.filter(i => i.system.prepared === 1).map(i => i.name).sort(), ["Bless", "Cure Wounds"]);
-  assert.deepEqual(spells.filter(i => i.system.prepared !== 1).map(i => [i.name, i.system.prepared, i.system.sourceClass]),
-    [["Command", 0, "paladin"]]);
+  assert.deepEqual(spells.filter(i => i.system.prepared !== 1).map(i => [i.name, i.system.prepared, i.system.sourceItem]),
+    [["Command", 0, "class:paladin"]]);
+  assert.ok(spells.every(i => i.system.sourceItem === "class:paladin" && !Object.hasOwn(i.system, "sourceClass")),
+    "class spells are recorded in the dnd5e 6.1 shape only");
   assert.equal(new Set(spells.map(i => i.name)).size, spells.length, "no duplicate of a prepared spell");
   const equipped = actor.items.filter(i => i.system?.equipped).map(i => i.name).sort();
   assert.deepEqual(equipped, ["Chain Mail", "Longsword", "Shield"]);

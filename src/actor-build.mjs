@@ -4,6 +4,7 @@
 import { fetchUuid, plan as advancementPlan, requireBuildableClass2024 } from "./advancement.mjs";
 import { loadRoot2024 } from "./root-sources-2024.mjs";
 import { planClassSpells, planSelectedClassSpells } from "./spells.mjs";
+import { setSpellClass } from "./spell-class.mjs";
 
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
 const ROOTS = [
@@ -73,15 +74,15 @@ export async function planActorBuild(fs, input = {}) {
         grantedSpells.add(d.uuid);
         if (d.doc.system?.identifier) grantedSpellIdentifiers.add(d.doc.system.identifier);
         // Spells granted by the class, its subclass or a class feature are
-        // attributed to that class on application (sourceClass) and count
+        // attributed to that class on application (sourceItem) and count
         // toward its limits (e.g. a feature's extra cantrip chosen through
         // its own ItemChoice, while an effect raises the cantrip scale).
         const owner = s.item?.type === "class" || s.item?.type === "subclass" ||
           (s.item?.type === "feat" && s.item.system?.type?.value === "class");
         if (root.type === "class" && owner) plannedClassSpells.push({ type: "spell", name: d.doc.name,
           flags: { dnd5e: { advancementOrigin: `planned.${s.adv?._id || "grant"}` } },
-          system: { level: Number(d.doc.system?.level) || 0, sourceClass: doc.system?.identifier,
-            prepared: Number(s.spell?.prepared ?? d.doc.system?.prepared) || 0 } });
+          system: setSpellClass({ level: Number(d.doc.system?.level) || 0,
+            prepared: Number(s.spell?.prepared ?? d.doc.system?.prepared) || 0 }, doc.system?.identifier) });
       } else if (d.doc) plannedFeatures.push(d.doc);
     stages.push({ type: root.type, nom: doc.name, source: uuid, etapes: p.steps.length });
   }

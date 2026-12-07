@@ -82,8 +82,8 @@ test("a Cleric gets every list spell of an unlocked level, unprepared, without d
   assert.deepEqual(plan[0].missing.map(s => s.uuid).sort(), [spellUuid("beta"), spellUuid("delta")].sort(),
     "level 9 is locked; prepared and always-prepared spells are not duplicated");
   await applyAccessibleClassSpells(fs, actor, plan);
-  assert.deepEqual(writes.map(w => [w.system.prepared, w.system.sourceClass, w.flags.mcp.classSpellList]),
-    [[0, "cleric", "cleric"], [0, "cleric", "cleric"]]);
+  assert.deepEqual(writes.map(w => [w.system.prepared, w.system.sourceItem, Object.hasOwn(w.system, "sourceClass"), w.flags.mcp.classSpellList]),
+    [[0, "class:cleric", false, "cleric"], [0, "class:cleric", false, "cleric"]]);
   assert.equal((await planAccessibleClassSpells(fs, actor))[0].missing.length, 0, "idempotent");
 });
 

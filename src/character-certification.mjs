@@ -5,6 +5,7 @@ import { verifiedSource2024 } from "./book-sources.mjs";
 import { loadRoot2024 } from "./root-sources-2024.mjs";
 import { fetchUuid } from "./advancement.mjs";
 import { slotMax, sheet } from "./dnd5e.mjs";
+import { spellClassIdentifier } from "./spell-class.mjs";
 import { assertTestWorld, TEST_WORLD_PREFIX } from "../scripts/integration-guard.mjs";
 
 const ID = /^[A-Za-z0-9]{16}$/;
@@ -57,7 +58,7 @@ export function certificationFacts(actor) {
     spell_slots:slotMax(actor),
     spells:sorted(items.filter(i=>i.type==="spell"&&!i.flags?.dnd5e?.cachedFor).map(i=>({
       source:src(i),identifier:identifier(i),level:Number(i.system?.level),edition:i.system?.source?.rules??null,
-      class:i.system?.sourceClass??null,prepared:i.system?.prepared??null
+      class:spellClassIdentifier(i,items)||null,prepared:i.system?.prepared??null
     }))),
     features:sorted(items.filter(i=>i.type==="feat").map(mechanics)),
     equipment:sorted(items.filter(i=>GEAR.has(i.type)).map(i=>({...mechanics(i),

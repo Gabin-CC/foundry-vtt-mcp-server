@@ -2,6 +2,7 @@ import { GM_ROLE } from "../gm.mjs";
 import { fetchUuid, requireBuildableClass2024 } from "../advancement.mjs";
 import { loadRoot2024 } from "../root-sources-2024.mjs";
 import { applyClassSpells, spellKey } from "../spells.mjs";
+import { spellClassIdentifier } from "../spell-class.mjs";
 import { message } from "../i18n.mjs";
 import { saveSnapshot, finalizeActorSnapshot } from "../snapshots.mjs";
 import { captureActorState, summarizeLevelPlan } from "../actor-progress.mjs";
@@ -212,7 +213,7 @@ export async function runCharacterProgress({ fs, session, params, a, rulesAudien
             { ...spellPlan.step, cls: selected[0] }, selected[0]._id);
           fresh = await findActor(fs, actor._id);
           const ownSpells = (fresh.items || []).filter(i => i.type === "spell" &&
-            i.system?.sourceClass === incoming.system?.identifier);
+            spellClassIdentifier(i, fresh.items) === incoming.system?.identifier);
           const sources = new Set(ownSpells.map(i => i._stats?.compendiumSource || i.flags?.dnd5e?.sourceId));
           if (spellPlan.selectedUuids.some(uuid => !sources.has(uuid)))
             throw new Error("Some selected 2024 class spells were not imported; inspect and restore the partial actor.");

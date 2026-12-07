@@ -4,6 +4,7 @@ import { eligible2024ClassSpells, verifyExactSpellSource } from "./imported-2024
 import { slotMax } from "./dnd5e.mjs";
 import { classSpellList, scaleBonus, spellKey } from "./spells.mjs";
 import { verifySubclass, THIRD_CASTER_WIZARD_LIST } from "./subclass-spells.mjs";
+import { spellClassIdentifier } from "./spell-class.mjs";
 
 const UUID = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/;
 const CHOICE_KEYS = new Set(["spells:cantrips", "spells:prepared", "spells:spellbook", "spells:replace"]);
@@ -55,7 +56,7 @@ export async function planMulticlassSpells(fs, actor, cls, level, choices = {}) 
   const listClassDoc = third ? { ...cls, system: { ...cls.system, identifier: listClass } } : cls;
   const listed = await classSpellList(fs, listClassDoc);
   const allowed = listed.filter(s => official.has(s.uuid) && s.rules === "2024" && UUID.test(s.uuid));
-  const own = (actor.items || []).filter(i => i.type === "spell" && i.system?.sourceClass === id);
+  const own = (actor.items || []).filter(i => i.type === "spell" && spellClassIdentifier(i, actor.items) === id);
   const existing = new Set(own.map(identity));
   const available = allowed.filter(s => !existing.has(identity(s)));
   const single = singleClassSlots(cls, level, third);
