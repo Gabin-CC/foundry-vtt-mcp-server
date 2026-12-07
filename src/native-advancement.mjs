@@ -11,6 +11,8 @@ const IDLE_MS = Number(process.env.FOUNDRY_NATIVE_IDLE_MS) || 120_000;
 const MAX_AGE_MS = Number(process.env.FOUNDRY_NATIVE_MAX_AGE_MS) || 600_000;
 const REQUEST_MS = 120_000;
 const CLIENT_DIR = fileURLToPath(new URL("../native-client/", import.meta.url));
+// Its dependencies (jsdom) are regular MCP dependencies, installed by the usual `npm ci` of the deploy.
+const MODULES_DIR = fileURLToPath(new URL("../node_modules/", import.meta.url));
 // Node >= 25 also gates the network under --permission; older versions do not know the flag.
 const NET = process.allowedNodeEnvironmentFlags.has("--allow-net") ? ["--allow-net"] : [];
 // Modules whose code the headless client runs: translations only by default. Automation, socket and UI modules
@@ -34,7 +36,7 @@ function spawn(userId) {
     // directory (no MCP configuration or secrets), write nothing and start no process. Network stays open
     // (it must reach Foundry). Bounded heap: ~0.7–0.8 GB RSS measured with these V8 limits.
     // --allow-worker: the ESM loader hooks (module.register) run on an internal thread, under the same limits.
-    execArgv: ["--permission", `--allow-fs-read=${CLIENT_DIR}`, "--allow-worker", ...NET,
+    execArgv: ["--permission", `--allow-fs-read=${CLIENT_DIR}`, `--allow-fs-read=${MODULES_DIR}`, "--allow-worker", ...NET,
       "--max-old-space-size=640", "--max-semi-space-size=4", "--optimize-for-size"],
     env: { PATH: process.env.PATH, LANG: "C.UTF-8" },
     stdio: ["ignore", "ignore", "ignore", "ipc"]
