@@ -161,7 +161,30 @@ export async function browserResults(options) {
   const filters = CB.applyFilters(context.filterDefinitions, context.filters);
   if (context.filters.arbitrary?.length) filters.push(...context.filters.arbitrary);
   return CB.fetch(CONFIG[context.filters.documentClass].documentClass, { filters, types: context.filters.types,
-    indexFields: new Set(["system.source", "system.identifier"]) });
+    indexFields: new Set(["system.source", "system.identifier", "system.classIdentifier", "flags.vecna.custom.remplace"]) });
+}
+
+// Content resolution, driven by data: an entry that a correctifs document declares it replaces
+// (flags.vecna.custom.remplace) is superseded; among copies of the same document (type, class, identifier, rules),
+// the corrected copy wins. Then, for classes and subclasses, the system's own documents win over the world's
+// (Plutonium stores those for its importer, without feature grants); for other content (feats, spells, items) the
+// world's Plutonium copy wins over the system's SRD copy. Superseded entries are reported, never silently dropped.
+const SOURCE_RANK = (uuid, type) => uuid.startsWith("Compendium.correctifs-dnd5e-2024.") ? 0
+  : ["class", "subclass"].includes(type)
+    ? (uuid.startsWith("Compendium.dnd5e.") ? 1 : uuid.startsWith("Compendium.world.") ? 3 : 2)
+    : (uuid.startsWith("Compendium.world.") ? 1 : uuid.startsWith("Compendium.dnd5e.") ? 3 : 2);
+export function preferredEntries(found) {
+  const replacedBy = new Map(found.filter(e => e.flags?.vecna?.custom?.remplace).map(e => [e.flags.vecna.custom.remplace, e.uuid]));
+  const kept = new Map(), superseded = [];
+  for (const e of found) {
+    if (replacedBy.has(e.uuid)) { superseded.push({ ...entry(e), replaced_by: replacedBy.get(e.uuid) }); continue; }
+    const key = [e.type, e.system?.classIdentifier ?? "", e.system?.identifier || e.name, e.system?.source?.rules ?? ""].join("|");
+    const previous = kept.get(key);
+    if (!previous) kept.set(key, e);
+    else if (SOURCE_RANK(e.uuid, e.type) < SOURCE_RANK(previous.uuid, previous.type)) { superseded.push({ ...entry(previous), replaced_by: e.uuid }); kept.set(key, e); }
+    else superseded.push({ ...entry(e), replaced_by: previous.uuid });
+  }
+  return { kept: [...kept.values()], superseded };
 }
 
 const entry = e => ({ uuid: e.uuid, name: e.name, source: e.system?.source?.book || null,
@@ -210,7 +233,9 @@ export async function describeStep(step) {
         d.allow_other_compendium_items = !!config.allowDrops;
         if (config.allowDrops) {
           const browse = await captureBrowse(flow);
-          const found = browse ? (await browserResults(browse)).map(entry) : [];
+          const resolved = preferredEntries(browse ? await browserResults(browse) : []);
+          const found = resolved.kept.map(entry);
+          if (resolved.superseded.length) d.superseded = resolved.superseded;
           d.compendium_limit = browse?.selection?.max ?? null;
           // The browser filters spell lists by identifier, while the advancement's own check (used when an item is
           // dropped) requires the exact document on a registered spell list: keep only what dnd5e itself accepts.
@@ -231,7 +256,15 @@ export async function describeStep(step) {
         break;
       case "Subclass": {
         const browse = await captureBrowse(flow);
-        d.options = browse ? (await browserResults(browse)).map(entry) : [];
+        const resolved = preferredEntries(browse ? await browserResults(browse) : []);
+        d.options = resolved.kept.map(entry);
+        if (resolved.superseded.length) d.superseded = resolved.superseded;
+        // A subclass document without any ItemGrant gives nothing at subclass levels (importer-only content): say so.
+        for (const option of d.options) {
+          const doc = await fromUuid(option.uuid);
+          const grants = [...(doc?.system.advancement?.values?.() ?? [])].filter(a => a.constructor.typeName === "ItemGrant");
+          if (!grants.length) option.warning = "No feature grants in this document: dnd5e would grant no subclass feature.";
+        }
         d.decision = { uuid: "UUID of one of the options" };
         break;
       }
@@ -244,7 +277,9 @@ export async function describeStep(step) {
             can_improve: adv.canImprove(k) && !adv.configuration.locked.has(k) }]));
         if (adv.allowFeat) {
           const browse = await captureBrowse(flow);
-          d.feats = browse ? (await browserResults(browse)).map(entry) : [];
+          const resolved = preferredEntries(browse ? await browserResults(browse) : []);
+          d.feats = resolved.kept.map(entry);
+          if (resolved.superseded.length) d.superseded = resolved.superseded;
         }
         d.decision = { type: '"asi" with assignments {ability: +n}, or "feat" with uuid' };
         break;
