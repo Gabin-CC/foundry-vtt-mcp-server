@@ -1,0 +1,392 @@
+// Drive dnd5e's own AdvancementManager without a user interface.
+// - Steps, options, validation, application and the final write are dnd5e's.
+// - Options shown to the AI come from the same sources as dnd5e's screens: each flow's own context, the
+//   Advancement's own methods and the CompendiumBrowser query that the flow's "browse" button opens.
+// - Decisions enter through dnd5e's automatic-application channel (Advancement#apply data contract), after the
+//   checks that dnd5e's screens perform (allowed options, counts, item type, prerequisites). Native `apply` does not
+//   check these, and some apply methods silently clamp: an invalid decision is refused, never adjusted.
+// - "dnd5e.preAdvancementManagerComplete" gives the exact native change set; returning false makes it a preview.
+
+const sessions = new Set();
+let installed = false;
+
+export async function installAdvancementDriver({ timeoutMs = 60000 } = {}) {
+  if (installed) return;
+  // dnd5e fills its registries (spell lists, items...) asynchronously after "ready": option lists and checks that
+  // read them (e.g. spell-list restrictions) are only complete once dnd5e's own readiness promise resolves.
+  // dnd5e.registry.ready resolves once, possibly before spell-list registration starts: also wait for the spell-list
+  // registry's own "ready" flag (no page still loading).
+  const deadline = Date.now() + timeoutMs;
+  let timer;
+  try {
+    await Promise.race([dnd5e.registry.ready, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("dnd5e registry timed out")), timeoutMs);
+    })]);
+  } finally { clearTimeout(timer); }
+  while (!dnd5e.registry.spellLists.ready) {
+    if (Date.now() > deadline) throw new Error("dnd5e spell lists did not become ready");
+    await new Promise(r => setTimeout(r, 50));
+  }
+  enableClientAdvancements(game.settings);
+  Hooks.on("dnd5e.preAdvancementManagerRender", manager => {
+    for (const s of sessions) if (s.onPreRender(manager) === false) return false;
+  });
+  Hooks.on("dnd5e.preAdvancementManagerComplete", (manager, updates, toCreate, toUpdate, toDelete) => {
+    for (const s of sessions) if (s.onPreComplete(manager, { updates, toCreate, toUpdate, toDelete }) === false) return false;
+  });
+  Hooks.on("dnd5e.advancementManagerComplete", manager => { for (const s of sessions) s.onComplete(manager); });
+  installed = true;
+}
+
+// Only this client instance consults the override. Foundry's world Setting document stays authoritative elsewhere.
+export function enableClientAdvancements(settings) {
+  const get = settings.get;
+  settings.get = function(namespace, key, ...args) {
+    if (namespace === "dnd5e" && key === "disableAdvancements") return false;
+    return get.call(this, namespace, key, ...args);
+  };
+}
+
+export const stepKey = step => `${step.flow.advancement.id}@${step.flow.level}`;
+
+export class AdvancementSession {
+  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000 }) {
+    Object.assign(this, { actor, commit, timeoutMs });
+    this.decisions = new Map(Object.entries(decisions));
+    this.manager = null;
+    this.allowed = new WeakSet();
+    this.applied = [];
+    this.notifications = [];
+    let resolve; this.done = new Promise(r => { resolve = r; }); this.resolve = resolve;
+  }
+
+  claims(manager) { return this.manager ? manager === this.manager : manager.actor === this.actor; }
+
+  onPreRender(manager) {
+    if (!this.claims(manager)) return;
+    this.manager ??= manager;
+    const step = manager.step;
+    if (!step || step.automatic || !step.flow || this.allowed.has(step)) return;
+    queueMicrotask(() => this.#evaluate(manager, step).catch(e => this.resolve({ status: "error", error: e.message })));
+    return false;   // never show a UI: evaluate the step first
+  }
+
+  async #evaluate(manager, step) {
+    const flow = step.flow;
+    const key = stepKey(step);
+    const hasDecision = this.decisions.has(key);
+    let value;
+    if (hasDecision) {
+      value = this.decisions.get(key);
+      const description = await describeStep(step);
+      const errors = await validateDecision(step, value, description);
+      if (errors.length) {
+        this.resolve({ status: "invalid_decision", step: description, decision: value, errors, applied: this.applied });
+        return;
+      }
+    } else {
+      value = step.error ? false : await flow.getAutomaticApplicationValue();
+      if (value === false || value === undefined) {
+        this.resolve({ status: "decision_required", step: await describeStep(step), applied: this.applied });
+        return;
+      }
+    }
+    flow.getAutomaticApplicationValue = async () => value;   // this flow instance only
+    this.applied.push({ key, type: flow.advancement.constructor.typeName, level: flow.level,
+      item: flow.item?.name, source: hasDecision ? "decision" : "dnd5e-automatic", value });
+    this.allowed.add(step);
+    manager.render(true);
+  }
+
+  onPreComplete(manager, changes) {
+    if (!this.claims(manager)) return;
+    const used = new Set(this.applied.filter(a => a.source === "decision").map(a => a.key));
+    if ([...this.decisions.keys()].some(key => !used.has(key))) {
+      this.resolve({ status: "invalid_decision", errors: ["A decision did not match a step in this advancement"] });
+      return false;
+    }
+    this.changes = summarizeChanges(this.actor, changes);
+    if (!this.commit) { this.resolve({ status: "preview", changes: this.changes, applied: this.applied }); return false; }
+  }
+
+  onComplete(manager) {
+    if (this.claims(manager)) this.resolve({ status: "committed", changes: this.changes, applied: this.applied });
+  }
+
+  async run(start) {
+    sessions.add(this);
+    const notify = ui.notifications.notify.bind(ui.notifications);
+    ui.notifications.notify = (message, type, options) => { this.notifications.push({ type, message: String(message) }); return notify(message, type, options); };
+    let timer;
+    try {
+      const started = start();
+      const result = await Promise.race([this.done,
+        Promise.resolve(started).then(() => new Promise(r => setTimeout(() => r(this.manager ? null : { status: "no_advancement" }), 2000))).then(r => r ?? this.done),
+        new Promise(r => { timer = setTimeout(() => r({ status: "timeout" }), this.timeoutMs); })]);
+      return { ...result, notifications: this.notifications };
+    } finally {
+      clearTimeout(timer);
+      ui.notifications.notify = notify;
+      sessions.delete(this);
+      if (this.manager && !this.commit) await this.manager.close({ skipConfirmation: true }).catch(() => {});
+    }
+  }
+}
+
+/**
+ * Run the flow's own "browse" button handler and capture the CompendiumBrowser configuration it opens
+ * (locked filters, prerequisites, selection limits), answering the browser with "nothing selected".
+ * Returns null when the flow has no browse button or does not open the browser in its current state.
+ */
+export async function captureBrowse(flow) {
+  const action = flow.options?.actions?.browse;
+  const handler = typeof action === "function" ? action : action?.handler;
+  if (!handler) return null;
+  const CB = dnd5e.applications.CompendiumBrowser;
+  const own = Object.getOwnPropertyDescriptor(CB, "select");
+  let captured = null;
+  Object.defineProperty(CB, "select", { configurable: true, writable: true, value: async options => { captured = options; return null; } });
+  try { await handler.call(flow, new PointerEvent("click"), document.createElement("button")); }
+  finally { if (own) Object.defineProperty(CB, "select", own); else delete CB.select; }
+  return captured;
+}
+
+/** Entries the CompendiumBrowser would list for a configuration (its own context, filters and fetch). */
+export async function browserResults(options) {
+  const CB = dnd5e.applications.CompendiumBrowser;
+  const browser = new CB(options);
+  const context = await browser._prepareContext({});
+  const filters = CB.applyFilters(context.filterDefinitions, context.filters);
+  if (context.filters.arbitrary?.length) filters.push(...context.filters.arbitrary);
+  return CB.fetch(CONFIG[context.filters.documentClass].documentClass, { filters, types: context.filters.types,
+    indexFields: new Set(["system.source", "system.identifier"]) });
+}
+
+const entry = e => ({ uuid: e.uuid, name: e.name, source: e.system?.source?.book || null,
+  rules: e.system?.source?.rules || null, pack: e.uuid?.startsWith("Compendium.") ? e.uuid.split(".").slice(1, 3).join(".") : null });
+
+/** Structured description of a pending choice, using dnd5e's own option sources. */
+export async function describeStep(step) {
+  const { flow } = step;
+  const adv = flow.advancement;
+  const type = adv.constructor.typeName;
+  const config = adv.toObject().configuration;
+  const d = {
+    key: stepKey(step), type, level: flow.level, character_level: step.level ?? null, class_level: step.class?.level ?? null,
+    item: { name: flow.item?.name, type: flow.item?.type, identifier: flow.item?.identifier,
+      source: flow.item?._stats?.compendiumSource ?? flow.item?.flags?.dnd5e?.sourceId ?? null },
+    title: adv.titleForLevel?.(flow.level) ?? adv.title, hint: adv.hint || undefined,
+    error: step.error?.message
+  };
+  try {
+    switch (type) {
+      case "Trait": {
+        // Open slots exactly as dnd5e counts them: one entry per pick, smallest option sets first.
+        const { available } = await adv.unfulfilledChoices();
+        const groups = [];
+        for (const a of available) {
+          const options = [...a.choices.asSet()];
+          const sig = `${a.type}|${a.choiceIdx ?? ""}|${options.join(",")}`;
+          const g = groups.find(g => g.sig === sig);
+          if (g) g.count += 1; else groups.push({ sig, kind: a.type, count: 1, options });
+        }
+        d.choices = groups.map(({ kind, count, options }) => ({ kind, count,
+          options: options.map(k => ({ key: k, label: traitLabel(k, config.type) })) }));
+        d.mode = config.mode;
+        d.decision = { chosen: "array of option keys: `count` keys from each group" };
+        break;
+      }
+      case "ItemChoice": {
+        const counts = adv.getCounts(flow.level);
+        d.count = counts.max - counts.current;
+        // The flow's own list for this level (pool entries that pass dnd5e's prerequisite and spell-level checks).
+        const context = await flow._prepareContentContext({}, {});
+        const current = [...(context.sections ?? [])].find(s => s.isCurrentLevel);
+        d.pool = (current?.items ?? []).filter(i => !i.dropped).map(i => ({ uuid: i.uuid, name: i.name }));
+        d.replacement_allowed = !!context.replaceable && !context.noReplacement;
+        d.spell_abilities = [...(adv.configuration.spell?.ability ?? [])];
+        d.allow_other_compendium_items = !!config.allowDrops;
+        if (config.allowDrops) {
+          const browse = await captureBrowse(flow);
+          const found = browse ? (await browserResults(browse)).map(entry) : [];
+          d.compendium_limit = browse?.selection?.max ?? null;
+          // The browser filters spell lists by identifier, while the advancement's own check (used when an item is
+          // dropped) requires the exact document on a registered spell list: keep only what dnd5e itself accepts.
+          if (config.type === "spell" && config.restriction?.list?.length) {
+            const docs = await Promise.all(found.map(e => fromUuid(e.uuid)));
+            d.compendium = found.filter((e, i) => adv._validateItemType(docs[i], { strict: false }));
+            d.excluded = found.filter(e => !d.compendium.includes(e)).map(e => ({ ...e, reason: "not on a dnd5e spell list (dnd5e checks the exact document)" }));
+          } else d.compendium = found;
+        }
+        d.restriction = { type: config.type, ...config.restriction };
+        d.decision = { selected: `array of ${d.count} UUID(s) from pool or compendium`, ability: "spellcasting ability if several" };
+        break;
+      }
+      case "ItemGrant":
+        d.items = config.items.map(i => ({ uuid: i.uuid, name: fromUuidSync(i.uuid)?.name ?? i.uuid, optional: !!(config.optional || i.optional) }));
+        d.spell_abilities = config.spell?.ability ?? [];
+        d.decision = { selected: "array of UUIDs from items (all mandatory ones)", ability: "spellcasting ability if several" };
+        break;
+      case "Subclass": {
+        const browse = await captureBrowse(flow);
+        d.options = browse ? (await browserResults(browse)).map(entry) : [];
+        d.decision = { uuid: "UUID of one of the options" };
+        break;
+      }
+      case "AbilityScoreImprovement": {
+        d.points = adv.configuration.points; d.cap = adv.configuration.cap ?? null;
+        d.fixed = config.fixed; d.locked = config.locked; d.allow_feat = adv.allowFeat;
+        d.abilities = Object.fromEntries(Object.entries(adv.actor.system.abilities).map(([k, a]) => [k,
+          { value: adv.actor.system._source.abilities[k]?.value ?? a.value, max: Math.max(a.max, adv.configuration.max ?? -Infinity),
+            // Same rule as AbilityScoreImprovementFlow: improvable ability that this advancement does not lock.
+            can_improve: adv.canImprove(k) && !adv.configuration.locked.has(k) }]));
+        if (adv.allowFeat) {
+          const browse = await captureBrowse(flow);
+          d.feats = browse ? (await browserResults(browse)).map(entry) : [];
+        }
+        d.decision = { type: '"asi" with assignments {ability: +n}, or "feat" with uuid' };
+        break;
+      }
+      case "HitPoints":
+        d.hit_die = adv.hitDie; d.faces = adv.hitDieValue;
+        d.decision = { [flow.level]: `"avg" or an integer from 1 to ${adv.hitDieValue}` };
+        break;
+      case "Size":
+        d.sizes = [...adv.configuration.sizes]; d.decision = { size: "one of sizes" };
+        break;
+      default:
+        d.configuration = config;
+    }
+  } catch (e) { d.describe_error = e.message; }
+  return d;
+}
+
+/* -------------------------------------------- */
+/*  Decision checks (the checks dnd5e's screens make before calling apply)
+/* -------------------------------------------- */
+
+export async function validateDecision(step, value, d) {
+  const { flow } = step;
+  const adv = flow.advancement;
+  const errors = [];
+  if (!value || typeof value !== "object" || Array.isArray(value)) return ["decision must be an object"];
+  const fields = {
+    Trait: ["chosen"], ItemChoice: ["selected", "ability"], ItemGrant: ["selected", "ability"],
+    Subclass: ["uuid"], AbilityScoreImprovement: value.type === "feat" ? ["type", "uuid"] : ["type", "assignments"],
+    HitPoints: [String(flow.level)], Size: ["size"]
+  };
+  if (!Object.hasOwn(fields, d.type)) return ["This advancement type does not accept a headless decision"];
+  if (Object.keys(value).some(key => !fields[d.type].includes(key))) return ["Unexpected field in decision"];
+  if (d.describe_error) return [`options unavailable: ${d.describe_error}`];
+  switch (d.type) {
+    case "Trait": {
+      const keys = value.chosen;
+      if (!Array.isArray(keys)) return ["chosen must be an array of option keys"];
+      if (new Set(keys).size !== keys.length) errors.push("the same option is chosen twice");
+      // dnd5e's own fulfilment rule (Trait#unfulfilledChoices): each key fills the first open slot that offers it.
+      const { available } = await adv.unfulfilledChoices();
+      const open = available.map(a => a.choices.asSet());
+      for (const k of keys) {
+        const i = open.findIndex(s => s.has(k));
+        if (i >= 0) open.splice(i, 1);
+        else errors.push(available.some(a => a.choices.asSet().has(k)) ? `too many choices (${k})` : `${k} is not an allowed option`);
+      }
+      if (!errors.length && open.length) errors.push(`${open.length} choice(s) missing`);
+      break;
+    }
+    case "ItemChoice": {
+      const selected = value.selected ?? [];
+      if (!Array.isArray(selected)) return ["selected must be an array of UUIDs"];
+      if (selected.length > d.count) errors.push(`${selected.length} items chosen, ${d.count} allowed`);
+      if (selected.length < d.count) errors.push(`${d.count - selected.length} choice(s) missing`);
+      if (new Set(selected).size !== selected.length) errors.push("the same item is chosen twice");
+      const pool = new Set(d.pool.map(p => p.uuid));
+      const compendium = new Set((d.compendium ?? []).map(p => p.uuid));
+      for (const uuid of selected) {
+        if (pool.has(uuid)) continue;
+        if (!compendium.has(uuid)) { errors.push(`${uuid} is not offered by this choice`); continue; }
+        // Same checks as ItemChoiceFlow#_onDrop for an item that is not in the pool.
+        const item = await fromUuid(uuid);
+        try {
+          adv._validateItemType(item);
+          item.system.assertPrerequisites?.(adv.actor, { level: flow.featureLevel, throwError: true });
+        } catch (e) { errors.push(`${item?.name ?? uuid}: ${e.message}`); }
+      }
+      if (d.spell_abilities.length > 1 && !value.ability) errors.push("spellcasting ability required");
+      if (value.ability !== undefined && !d.spell_abilities.includes(value.ability)) errors.push(`ability must be one of ${d.spell_abilities.join(", ")}`);
+      break;
+    }
+    case "ItemGrant": {
+      const selected = value.selected ?? [];
+      if (!Array.isArray(selected)) return ["selected must be an array of UUIDs"];
+      const items = new Map(d.items.map(i => [i.uuid, i]));
+      if (new Set(selected).size !== selected.length) errors.push("the same item is chosen twice");
+      for (const uuid of selected) if (!items.has(uuid)) errors.push(`${uuid} is not granted by this advancement`);
+      for (const i of d.items) if (!i.optional && !selected.includes(i.uuid)) errors.push(`${i.name} is mandatory`);
+      if (d.spell_abilities.length > 1 && !d.spell_abilities.includes(value.ability)) errors.push(`ability must be one of ${d.spell_abilities.join(", ")}`);
+      break;
+    }
+    case "Subclass":
+      if (!d.options.some(o => o.uuid === value.uuid)) errors.push(`${value.uuid} is not a subclass offered for ${d.item.name}`);
+      break;
+    case "AbilityScoreImprovement": {
+      if (value.type === "feat") {
+        if (!d.allow_feat) { errors.push("a feat is not allowed here"); break; }
+        if (!d.feats.some(f => f.uuid === value.uuid)) { errors.push(`${value.uuid} is not an offered feat`); break; }
+        const item = await fromUuid(value.uuid);
+        const ok = item.system.assertPrerequisites?.(adv.actor, { showMessage: false });
+        if (ok !== undefined && ok !== true) errors.push(`${item.name}: prerequisites not met`);
+      } else if (value.type === "asi") {
+        const a = value.assignments ?? {};
+        let total = 0;
+        for (const [k, n] of Object.entries(a)) {
+          const ab = Object.hasOwn(d.abilities, k) && d.abilities[k];
+          if (!ab) { errors.push(`unknown ability ${k}`); continue; }
+          if (!Number.isInteger(n) || n < 1) { errors.push(`${k}: increase must be a positive integer`); continue; }
+          if (!ab.can_improve) errors.push(`${k} cannot be improved`);
+          if (d.cap && n > d.cap) errors.push(`${k}: at most +${d.cap}`);
+          if (ab.value + n > ab.max) errors.push(`${k}: ${ab.value}+${n} exceeds ${ab.max}`);
+          total += n;
+        }
+        const headroom = Object.values(d.abilities).reduce((t, ab) => t + (ab.can_improve ? Math.max(0, Math.min(d.cap ?? Infinity, ab.max - ab.value)) : 0), 0);
+        if (total > d.points) errors.push(`${total} point(s) assigned, ${d.points} available`);
+        else if (total < Math.min(d.points, headroom)) errors.push(`${total} point(s) assigned, ${d.points} required`);
+      } else errors.push('type must be "asi" or "feat"');
+      break;
+    }
+    case "HitPoints": {
+      const v = value[flow.level];
+      if (!(v === "avg" || (Number.isInteger(v) && v >= 1 && v <= d.faces))) errors.push(`hit points for level ${flow.level} must be "avg" or 1-${d.faces}`);
+      break;
+    }
+    case "Size":
+      if (!d.sizes.includes(value.size)) errors.push(`size must be one of ${d.sizes.join(", ")}`);
+      break;
+  }
+  return errors;
+}
+
+function traitLabel(key, type) {
+  try { return dnd5e.documents.Trait.keyLabel(key, { type }) ?? key; } catch { return key; }
+}
+
+function summarizeChanges(actor, { updates, toCreate, toUpdate, toDelete }) {
+  const pick = (o, p) => foundry.utils.getProperty(o, p);
+  const before = actor.toObject();
+  const fields = ["system.attributes.hp.value", "system.attributes.hp.max", "system.details.level",
+    "system.traits.size", "system.traits.weaponProf.value", "system.traits.weaponProf.mastery.value",
+    "system.traits.armorProf.value", "system.traits.languages.value"];
+  const abilities = Object.fromEntries(Object.keys(updates.system?.abilities ?? {}).map(k => [k,
+    { value: [pick(before, `system.abilities.${k}.value`), pick(updates, `system.abilities.${k}.value`)],
+      proficient: [pick(before, `system.abilities.${k}.proficient`), pick(updates, `system.abilities.${k}.proficient`)] }])
+    .filter(([, v]) => v.value[0] !== v.value[1] || v.proficient[0] !== v.proficient[1]));
+  const skills = Object.entries(updates.system?.skills ?? {})
+    .filter(([k, s]) => (s.value ?? 0) !== (pick(before, `system.skills.${k}.value`) ?? 0)).map(([k, s]) => `${k}=${s.value}`);
+  return {
+    actor: Object.fromEntries(fields.map(f => [f, [pick(before, f), pick(updates, f)]]).filter(([, [a, b]]) => JSON.stringify(a) !== JSON.stringify(b))),
+    abilities, skills,
+    create: toCreate.map(i => ({ name: i.name, type: i.type, source: i._stats?.compendiumSource ?? i.flags?.dnd5e?.sourceId ?? null,
+      origin: i.flags?.dnd5e?.advancementOrigin ?? null })),
+    update: toUpdate.length, delete: toDelete
+  };
+}

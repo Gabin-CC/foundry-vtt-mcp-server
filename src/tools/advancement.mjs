@@ -1,3 +1,4 @@
+import { nativeAdvancement } from "../native-advancement.mjs";
 import { plan as advPlan, apply as advApply, fetchUuid, preferOfficialClass, retrofitClass } from "../advancement.mjs";
 import { advancementBlueprint } from "../advancement-replay.mjs";
 import { planClassSpells, applyClassSpells } from "../spells.mjs";
@@ -12,6 +13,11 @@ export async function runAdvancement({ fs, session, params, a, rulesAudience, ru
   switch (params.name) {
     case "advance": {
       let actor = await findActor(fs, a.actor);
+      if (a.engine === "native") {
+        const item = a.item ? findItem(actor, a.item) : undefined;
+        return out(await nativeAdvancement(session, a, actor, item?._id));
+      }
+      if (a.engine !== undefined && a.engine !== "legacy") throw new Error("Unknown advancement engine");
       const blueprint = a.replay_from ? advancementBlueprint(await findActor(fs, a.replay_from)) : null;
       if (blueprint?.actor_id === actor._id) throw new Error(message(
         "Replay source and target must be different actors.", "L'acteur source et la cible du rejeu doivent être différents."));

@@ -226,6 +226,23 @@ Plutonium imports classes, subclasses, backgrounds and feats into world compendi
 - **Fallback**: if no class feature can be rebuilt, `advance` uses the official class with the same `system.identifier` from a dnd5e compendium (e.g. `fighter` → `dnd5e.classes24`) and says so in `avertissements`.
 - A Plutonium class already on a sheet, imported before this reconstruction, is completed on the next `advance`: missing advancements are stored on the item and missing features/proficiencies for levels already gained are added.
 
+
+## Native advancement engine (experimental)
+
+`advance` accepts `engine: "native"`. Instead of replaying advancements in the MCP, it runs the **installed
+dnd5e `AdvancementManager`** in a headless Foundry client: the unmodified Foundry core, system and active modules,
+loaded from the Foundry server into Node.js/jsdom, with no browser and no connected GM tab.
+
+- **Identity:** the client reuses the requesting user's Foundry session. Foundry permissions apply unchanged, and a
+  player can only advance actors they own.
+- **One advancement per call:** a compendium `source.uuid`, or an owned class (`item`) with the explicit next `level`.
+  dnd5e's own steps, options and checks are returned as `decision_required` (a `step.key` and a decision shape). Pass
+  the answers in `choices`. The call returns a `preview` by default; `apply: true` commits through dnd5e.
+- **Isolation:** one forked worker per operation, one operation at a time, a 120 s timeout and a bounded heap
+  (about 0.7–0.8 GB RSS). The worker gets no MCP secrets.
+- **Enabling:** run `npm ci --prefix native-client` and set `FOUNDRY_NATIVE_ADVANCEMENT=1` on the service. It is
+  disabled by default. The engine is experimental, and the default `legacy` engine is unchanged.
+
 ## Requirements
 
 - Node.js **20 or newer**.
