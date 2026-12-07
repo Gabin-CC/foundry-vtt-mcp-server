@@ -3,6 +3,7 @@
 import { recordedActorChoices } from "./advancement-replay.mjs";
 import { fetchUuid } from "./advancement.mjs";
 import { verifiedSource2024, book2024 } from "./book-sources.mjs";
+import { spellClassIdentifier } from "./spell-class.mjs";
 const UUID=/^Compendium\.([^.]+\.[^.]+)\.Item\.([A-Za-z0-9]{16})$/;
 const hash=i=>String(i?.flags?.plutonium?.hash||"").trim().toLowerCase();
 const src=i=>i?._stats?.compendiumSource||i?.flags?.dnd5e?.sourceId||i?.flags?.core?.sourceId||null;
@@ -26,7 +27,7 @@ export function recordedMigrationInventory(actor){
       hp:structuredClone(advs(i).find(a=>a.type==="HitPoints")?.value||{})})),
     unplaced_general_feats:(actor.items||[]).filter(i=>i.type==="feat"&&i.system?.type?.value==="feat"&&i.system?.type?.subtype==="general"&&!i.flags?.dnd5e?.advancementOrigin&&!recordedFeatRefs.has(src(i))&&!recordedFeatRefs.has("."+i._id)).map(i=>({id:i._id,identifier:ident(i),source:src(i),hash:hash(i),book:book2024(i).ok?book2024(i).book:null,acquisition_level:null})),
     spells:(actor.items||[]).filter(i=>i.type==="spell").map(i=>({id:i._id,source:src(i),identifier:ident(i),
-      class:i.system?.sourceClass||null,level:Number(i.system?.level),prepared:i.system?.prepared??null,hash:hash(i),book:book2024(i).ok?book2024(i).book:null}))};
+      class:spellClassIdentifier(i,actor.items)||null,level:Number(i.system?.level),prepared:i.system?.prepared??null,hash:hash(i),book:book2024(i).ok?book2024(i).book:null}))};
 }
 function ownerFor(items,p){
   const ctx=p.choice_context;

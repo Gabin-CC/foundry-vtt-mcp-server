@@ -6,6 +6,7 @@ import path from "node:path";
 import { planMulticlass } from "../src/actor-multiclass.mjs";
 import { planMulticlassSpells } from "../src/actor-multiclass-spells.mjs";
 import { slotMax } from "../src/dnd5e.mjs";
+import { spellClassIdentifier } from "../src/spell-class.mjs";
 
 process.env.NO_LISTEN = "1";
 process.env.SNAPSHOT_DIR = await mkdtemp(path.join(os.tmpdir(), "foundry-multiclass-tests-"));
@@ -429,8 +430,9 @@ test("multiclass selected Sorcerer spells are class-level-bounded, exact, and pr
   const applied = await call(f.fs, "multiclass_actor", { actor: ACTOR, class_source: src,
     spells: "selected", choices, apply: true });
   assert.equal(applied.simulation, false, JSON.stringify(applied));
-  const owned = f.actor.items.filter(i => i.type === "spell" && i.system?.sourceClass === "sorcerer");
+  const owned = f.actor.items.filter(i => i.type === "spell" && i.system?.sourceItem === "class:sorcerer");
   assert.deepEqual(owned.map(i => i.name).sort(), ["Light", "Magic Missile", "Shield", "Sorcerous Spark"].sort());
+  assert.ok(owned.every(i => !Object.hasOwn(i.system, "sourceClass")), "dnd5e 6.1 shape only");
   assert.ok(owned.filter(i => Number(i.system?.level) === 1).every(i => i.system.prepared === 1));
   await call(f.fs, "snapshots", { action: "restore", id: applied.instantane });
   assert.equal(f.actor.items.filter(i => i.type === "spell").length, 0);
@@ -448,7 +450,7 @@ test("Warlock Pact Magic is independent of shared Spellcasting slots", async () 
   const applied = await call(f.fs, "multiclass_actor", { actor: ACTOR, class_source: src,
     spells: "selected", choices, apply: true });
   assert.equal(applied.pret, true, JSON.stringify(applied));
-  assert.equal(f.actor.items.filter(i => i.type === "spell" && i.system.sourceClass === "warlock").length, 4);
+  assert.equal(f.actor.items.filter(i => i.type === "spell" && i.system.sourceItem === "class:warlock").length, 4);
 });
 
 test("Wizard spellbook requires six class-level-eligible entries and independent prepared choices", async () => {
@@ -463,11 +465,11 @@ test("Wizard spellbook requires six class-level-eligible entries and independent
   const applied = await call(f.fs, "multiclass_actor", { actor: ACTOR, class_source: src,
     spells: "selected", choices, apply: true });
   assert.equal(applied.pret, true, JSON.stringify(applied));
-  const wizardSpells = f.actor.items.filter(i => i.type === "spell" && i.system?.sourceClass === "wizard");
+  const wizardSpells = f.actor.items.filter(i => i.type === "spell" && i.system?.sourceItem === "class:wizard");
   assert.equal(wizardSpells.filter(i => Number(i.system?.level) === 1).length, 6,
     JSON.stringify(wizardSpells.map(i => [i.name, i.system?.level])));
   assert.equal(wizardSpells.filter(i => Number(i.system?.level) === 1 && i.system.prepared === 1).length, 4);
-  assert.ok(wizardSpells.every(i => i.system.sourceClass === "wizard"));
+  assert.ok(wizardSpells.every(i => !Object.hasOwn(i.system, "sourceClass")));
 
   const classItem = f.actor.items.find(i => i.type === "class" && i.system.identifier === "wizard");
   const next = await call(f.fs, "multiclass_actor", { actor: ACTOR, item: classItem._id, spells: "selected" });
@@ -477,8 +479,9 @@ test("Wizard spellbook requires six class-level-eligible entries and independent
     spells: "selected", choices: { "spells:spellbook": [f.sources.armor, f.sources.grease],
       "spells:prepared": [f.sources.grease] }, apply: true });
   assert.equal(again.pret, true, JSON.stringify(again));
-  assert.equal(f.actor.items.filter(i => i.type === "spell" && i.system.sourceClass === "wizard" && i.system.level === 1).length, 8);
-  assert.equal(f.actor.items.filter(i => i.type === "spell" && i.system.sourceClass === "wizard" && i.system.prepared === 1).length, 5);
+  // The second level reads back the spells the first one recorded as sourceItem.
+  assert.equal(f.actor.items.filter(i => i.type === "spell" && i.system.sourceItem === "class:wizard" && i.system.level === 1).length, 8);
+  assert.equal(f.actor.items.filter(i => i.type === "spell" && i.system.sourceItem === "class:wizard" && i.system.prepared === 1).length, 5);
 });
 
 test("same official spell can belong independently to two multiclass spell lists", async () => {
@@ -564,7 +567,9 @@ test("official 2024 third-caster can add and explicitly replace its own spells w
   const applied = await call(f.fs, "multiclass_actor", {
     actor: ACTOR, item: FIGHTER, spells: "selected", choices, apply: true });
   assert.equal(applied.pret, true, JSON.stringify(applied));
-  const owned = f.actor.items.filter(i => i.type === "spell" && i.system?.sourceClass === "fighter");
+  // Legacy sourceClass spells already on the sheet and new sourceItem ones belong to the same class.
+  const owned = f.actor.items.filter(i => i.type === "spell" && spellClassIdentifier(i, f.actor.items) === "fighter");
+  assert.ok(owned.some(i => i.system.sourceClass === "fighter") && owned.some(i => i.system.sourceItem === "class:fighter"));
   assert.ok(owned.some(i => i._stats?.compendiumSource === f.sources.ray && i.system.prepared === 0));
   assert.ok(owned.some(i => i._stats?.compendiumSource === f.sources.armor && i.system.prepared === 1));
   assert.ok(owned.some(i => i._stats?.compendiumSource === f.sources.grease && i.system.prepared === 1));

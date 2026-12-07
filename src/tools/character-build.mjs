@@ -3,6 +3,7 @@ import { planActorRebuild, copyResidualItems, copyResidualActorEffects, syncRebu
 import { planActorBuild, equipStartingItems } from "../actor-build.mjs";
 import { recoverBuildChoices } from "../choice-recovery-2024.mjs";
 import { planSelectedClassSpells, applyClassSpells } from "../spells.mjs";
+import { spellClassIdentifier } from "../spell-class.mjs";
 import { message } from "../i18n.mjs";
 import { saveSnapshot, finalizeActorSnapshot } from "../snapshots.mjs";
 import { captureActorState } from "../actor-progress.mjs";
@@ -123,7 +124,7 @@ export async function runCharacterBuild({ fs, session, params, a, rulesAudience,
           // (selected but not prepared) only need to be present.
           const mustPrepare = new Set(selected.step.leveled.filter(s => selected.step.prepared.has(s.key)).map(s => s.uuid));
           const ownSelected = (after.items || []).filter(i => i.type === "spell" &&
-            i.system?.sourceClass === cls.system?.identifier);
+            spellClassIdentifier(i, after.items) === cls.system?.identifier);
           const srcOf = i => i._stats?.compendiumSource || i.flags?.dnd5e?.sourceId;
           const present = new Set(ownSelected.map(srcOf));
           const ready = new Set(ownSelected.filter(i => Number(i.system?.level) === 0 || Number(i.system?.prepared) === 1).map(srcOf));

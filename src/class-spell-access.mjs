@@ -12,6 +12,7 @@ import { fetchUuid } from "./advancement.mjs";
 import { classSpellList } from "./spells.mjs";
 import { eligible2024ClassSpells } from "./imported-2024-spells.mjs";
 import { message } from "./i18n.mjs";
+import { setSpellClass } from "./spell-class.mjs";
 
 export const LONG_REST_FULL_LIST = Object.freeze({
   cleric: "any", druid: "any", paladin: "one", ranger: "one"
@@ -72,7 +73,7 @@ export async function applyAccessibleClassSpells(fs, actor, plan) {
       d._stats = { ...(d._stats || {}), compendiumSource: s.uuid };
       d.flags = { ...(d.flags || {}), dnd5e: { ...(d.flags?.dnd5e || {}), sourceId: s.uuid },
         mcp: { ...(d.flags?.mcp || {}), classSpellList: entry.id } };
-      d.system.sourceClass = entry.id;
+      setSpellClass(d.system, entry.id);
       d.system.prepared = 0;
       d.system.method = "spell";
       delete d.system.preparation;

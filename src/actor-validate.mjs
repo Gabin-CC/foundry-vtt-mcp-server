@@ -9,6 +9,7 @@ import { verifiedSource2024 } from "./book-sources.mjs";
 import { loadRoot2024, rootIdentifier } from "./root-sources-2024.mjs";
 import { eligible2024ClassSpells } from "./imported-2024-spells.mjs";
 import { planCompletion } from "./actor-complete.mjs";
+import { spellClassIdentifier } from "./spell-class.mjs";
 
 const UUID = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/;
 const attr = (actor, key) => Number(actor.system?.abilities?.[key]?.value);
@@ -60,6 +61,7 @@ export async function validateActor2024(fs, actor) {
   const castCaches = new Set(items.flatMap(it => Object.entries(it.system?.activities || {})
     .filter(([, act]) => act?.type === "cast").map(([aid]) => `.Item.${it._id}.Activity.${aid}`)));
   const spells = items.filter(i => i.type === "spell" && !castCaches.has(i.flags?.dnd5e?.cachedFor));
+  const spellClassOf = spell => spellClassIdentifier(spell, items).toLowerCase();
   const sum = classes.reduce((n, c) => n + (Number(c.system?.levels) || 0), 0);
   if (actor.type !== "character") check("error", "not_character", "This document is not a character.");
   if (!classes.length) check("unverified", "no_class", "No embedded class was found; class rules cannot be audited.");
@@ -219,10 +221,11 @@ export async function validateActor2024(fs, actor) {
       }
     }
 
-    // Saved spell sourceClass strings are not guaranteed to retain casing.
-    // Normalize them just like orphan detection, or class spells can vanish
-    // from every preparation/cantrip audit without being reported as orphaned.
-    const owned = spells.filter(s => String(s.system?.sourceClass || "").trim().toLowerCase() === id);
+    // Saved spell class identifiers (sourceItem, legacy sourceClass) are not
+    // guaranteed to retain casing. Normalize them just like orphan detection, or
+    // class spells can vanish from every preparation/cantrip audit without being
+    // reported as orphaned.
+    const owned = spells.filter(s => spellClassOf(s) === id);
     const level = Number(cls.system?.levels);
     if (officialClass) {
       verifiedClassGrantRoots.add(id);
@@ -378,7 +381,7 @@ export async function validateActor2024(fs, actor) {
     // An owned feature whose saved advancement records this spell, configured
     // as always prepared, explains the permanent preparation.
     if (recordedGrantOrigin(items, spell, { alwaysPrepared: true })) continue;
-    const owner = String(spell.system?.sourceClass || "").trim().toLowerCase();
+    const owner = spellClassOf(spell);
     if (!verifiedClassGrantRoots.has(owner) || incompleteGrantTraces.has(owner) ||
         subclasses.some(s => String(s.system?.classIdentifier || "").toLowerCase() === owner &&
           !verifiedSubclasses.has(owner))) continue;
@@ -390,11 +393,11 @@ export async function validateActor2024(fs, actor) {
   }
 
   for (const spell of spells.filter(s => {
-    const recorded = String(s.system?.sourceClass || "").trim().toLowerCase();
+    const recorded = spellClassOf(s);
     return recorded && !ids.includes(recorded);
   }))
-    check("unverified", "orphan_spell_class", `${spell.name}: sourceClass does not match any embedded class.`, spell._id);
-  // No sourceClass means none of the class spell limits above could inspect
+    check("unverified", "orphan_spell_class", `${spell.name}: its recorded class (sourceItem/sourceClass) does not match any embedded class.`, spell._id);
+  // No recorded class means none of the class spell limits above could inspect
   // this spell. Feat, species and equipment grants can legitimately lack a
   // class attribution, but they must not silently count as certified spells.
   // An exact, independently traced always-prepared subclass grant is enough
@@ -430,7 +433,7 @@ export async function validateActor2024(fs, actor) {
       check("error", "granted_spell_level_source_mismatch",
         `${spell.name}: its recorded level ${String(spell.system?.level)} differs from its exact official 2024 spell level ${source.entry.system.level}.`, spell._id, [src]);
   }
-  for (const spell of spells.filter(s => !String(s.system?.sourceClass || "").trim())) {
+  for (const spell of spells.filter(s => !spellClassOf(s))) {
     if (Number(spell.system?.prepared) === 2 &&
         (provenSpells.has(sourceUuid(spell)) || declaredAlwaysPrepared.has(sourceUuid(spell)))) continue;
     // A non-class grant (feat, species, background…) is attributed by its
@@ -536,7 +539,7 @@ export function recordedGrantOrigin(items, spell, { alwaysPrepared = false } = {
   const [parentId, advId, ...rest] = origin.split(".");
   if (!parentId || !advId || rest.length || parentId === spell._id) return null;
   const parent = items.find(i => i._id === parentId);
-  // Attribution: class/subclass grants must carry sourceClass instead.
+  // Attribution: class/subclass grants must record their class (sourceItem) instead.
   if (!parent || (!alwaysPrepared && ["class", "subclass"].includes(parent.type))) return null;
   const list = parent.system?.advancement;
   const adv = Array.isArray(list) ? list.find(a => a?._id === advId) : list?.[advId];

@@ -748,6 +748,49 @@ test("class spells with mixed-case sourceClass still count toward official spell
   assert.deepEqual(f.writes, []);
 });
 
+// dnd5e 6.1 clients record a spell's class as system.sourceItem ("class:<identifier>")
+// and never write sourceClass; a world holds both shapes side by side.
+const asSourceItem = (spell, sourceItem) => {
+  delete spell.system.sourceClass;
+  spell.system.sourceItem = sourceItem;
+  return spell;
+};
+
+test("dnd5e 6.1 sourceItem class spells are audited and limited like legacy sourceClass ones", async () => {
+  const f = fixture();
+  for (const key of ["acid", "light", "shieldspell"])
+    asSourceItem(f.actor.items.find(i => i._id === id(`owned${key}`)), "class:sorcerer");
+  asSourceItem(f.actor.items.find(i => i._id === id("listcure")), "class:paladin");
+  const mixed = await audit(f.fs);
+  assert.equal(mixed.status, "passed_scoped_checks", JSON.stringify(mixed.diagnostics));
+  assert.equal(mixed.verified_sources.spells.length, 7, "both shapes are checked against the class list");
+  f.actor.items.push(asSourceItem(makeSpell("burning", 1), "class:sorcerer"),
+    asSourceItem({ ...makeSpell("acid", 0), _id: id("modernCantrip") }, "class:sorcerer"));
+  const report = await audit(f.fs);
+  assert.ok(["too_many_prepared", "too_many_cantrips"].every(code => report.diagnostics.some(d =>
+    d.code === code && d.severity === "error")), JSON.stringify(report.diagnostics));
+  assert.ok(!report.diagnostics.some(d => ["unattributed_spell_origin", "orphan_spell_class"].includes(d.code)));
+  assert.deepEqual(f.writes, []);
+});
+
+test("dnd5e 6.1 sourceItem grants: a subclass names its class, a missing class is an orphan, a species no class", async () => {
+  const f = fixture();
+  const sub = { _id: id("ownedSub"), name: "Fixture Domain", type: "subclass", flags: {},
+    system: { identifier: "fixture-domain", classIdentifier: "sorcerer", source: { rules: "2024" }, advancement: [
+      { _id: id("domainGrant"), type: "ItemGrant", value: { added: { [id("domainspell")]: spellUuid("burning") } } }] } };
+  const granted = asSourceItem({ ...makeSpell("burning", 2), _id: id("domainspell"),
+    flags: { dnd5e: { advancementOrigin: `${sub._id}.${id("domainGrant")}` } } }, "subclass:fixture-domain");
+  const orphan = asSourceItem({ ...makeSpell("sleep", 0), _id: id("orphansleep") }, "class:wizard");
+  const folk = asSourceItem({ ...makeSpell("detect", 0), _id: id("folkdetect") }, "race:fixture-folk");
+  f.actor.items.push(sub, granted, orphan, folk);
+  const report = await audit(f.fs);
+  const codes = subject => report.diagnostics.filter(d => d.subject === subject).map(d => d.code);
+  assert.ok(!codes(granted._id).includes("unattributed_spell_origin"), JSON.stringify(report.diagnostics));
+  assert.ok(codes(orphan._id).includes("orphan_spell_class"));
+  assert.ok(codes(folk._id).includes("unattributed_spell_origin"), "a species grant never becomes a class spell");
+  assert.deepEqual(f.writes, []);
+});
+
 test("a noncaster class's attributed spell needs feature evidence, not a false scoped pass", async () => {
   const f = subclassFixture();
   const fighter = classItem("fighter", 3);
@@ -1594,7 +1637,7 @@ test("a feat grant recorded by advancementOrigin attributes a class-less spell; 
   assert.deepEqual(f.writes, []);
 });
 
-test("a subclass-granted spell without sourceClass stays unattributed even with an advancementOrigin", async () => {
+test("a subclass-granted spell without a recorded class stays unattributed even with an advancementOrigin", async () => {
   const f = fixture();
   const sub = { _id: id("ownedSub"), name: "Fixture Domain", type: "subclass", flags: {},
     system: { identifier: "fixture-domain", classIdentifier: "sorcerer", source: { rules: "2024" }, advancement: [
@@ -1604,7 +1647,7 @@ test("a subclass-granted spell without sourceClass stays unattributed even with 
   f.actor.items.push(sub, granted);
   const report = await audit(f.fs);
   assert.ok(report.diagnostics.some(d => d.code === "unattributed_spell_origin" && d.subject === granted._id),
-    "Class/subclass grants must carry their class: dnd5e derives the casting ability from sourceClass");
+    "Class/subclass grants must record their class (sourceItem): dnd5e derives the casting ability from it");
   assert.deepEqual(f.writes, []);
 });
 

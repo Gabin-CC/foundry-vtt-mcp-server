@@ -5,6 +5,7 @@ import { translations, trFor, slotMax } from "./dnd5e.mjs";
 import { spellLists, fetchUuid } from "./advancement.mjs";
 import { eligible2024ClassSpells, verifyExactSpellSource } from "./imported-2024-spells.mjs";
 import { message } from "./i18n.mjs";
+import { spellClassIdentifier, setSpellClass } from "./spell-class.mjs";
 
 const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const cap = s => String(s || "").replace(/(^|[-_ ])(\w)/g, (_, a, b) => (a ? " " : "") + b.toUpperCase());
@@ -36,7 +37,7 @@ export function scaleBonus(actor, clsId, identifier) {
 export function classCantripsNeeded(actor, cls, id, level) {
   const bonus = scaleBonus(actor, id, "cantrips-known");
   const max = (scaleAt(cls, "cantrips-known", level) ?? 0) + bonus;
-  const own = (actor.items || []).filter(i => i.type === "spell" && Number(i.system?.level) === 0 && i.system?.sourceClass === id);
+  const own = (actor.items || []).filter(i => i.type === "spell" && Number(i.system?.level) === 0 && spellClassIdentifier(i, actor.items) === id);
   // Granted = created by an advancement (feature/subclass grant). The saved
   // preparation state is not reliable for cantrips: compendium sources often
   // store prepared = 2 on ordinary cantrips.
@@ -70,13 +71,13 @@ export async function classSpellList(fs, cls) {
   const best = new Map();
   for (const pk of packs) {
     let idx = [];
-    try { idx = await fs.doc("get", "Item", { pack: pk.id, query: {}, index: true, indexFields: ["_id", "name", "type", "system.level", "system.identifier", "system.source.rules", "flags.plutonium.spellClassNames", "system.sourceClass"] }); } catch { continue; }
+    try { idx = await fs.doc("get", "Item", { pack: pk.id, query: {}, index: true, indexFields: ["_id", "name", "type", "system.level", "system.identifier", "system.source.rules", "flags.plutonium.spellClassNames", "system.sourceClass", "system.sourceItem"] }); } catch { continue; }
     const tr = await translations(pk.id);
     for (const e of idx) {
       if (e.type !== "spell") continue;
       const uuid = `Compendium.${pk.id}.Item.${e._id}`;
       const declared = e.flags?.plutonium?.spellClassNames || [];
-      if (!(official.has(uuid) || declared.includes(className) || e.system?.sourceClass === id)) continue;
+      if (!(official.has(uuid) || declared.includes(className) || spellClassIdentifier(e) === id)) continue;
       // clé = nom anglais sans possessif : « Tasha's Hideous Laughter » (2014) et « Hideous Laughter » (2024),
       // « Leomund's Tiny Hut » / « Tiny Hut »… sont le même sort (la version 2024 officielle est gardée par le rang)
       const k = spellKey(e.name) || e.system?.identifier;
@@ -136,7 +137,7 @@ export async function planClassSpells(fs, actor, cls, level, choices) {
   const leveled = list.filter(s => s.level >= 1 && s.level <= maxLvl && !have.has(s.key));
   // préparés
   const prepMax = scaleAt(cls, "max-prepared", level);
-  const alreadyPrep = (actor.items || []).filter(i => i.type === "spell" && Number(i.system?.prepared) === 1 && i.system?.sourceClass === id).length;
+  const alreadyPrep = (actor.items || []).filter(i => i.type === "spell" && Number(i.system?.prepared) === 1 && spellClassIdentifier(i, actor.items) === id).length;
   let prepared = [];
   if (prepMax) {
     const needP = Math.max(0, prepMax - alreadyPrep);
@@ -168,7 +169,7 @@ export async function planSelectedClassSpells(fs, actor, cls, level, choices = {
   // An unprepared spell of this class already on the sheet (e.g. the whole
   // list of a class that prepares after a Long Rest) can still be selected as
   // a prepared spell: applyClassSpells prepares it instead of duplicating it.
-  const counted = (actor.items || []).filter(i => i.type === "spell" && !(i.system?.sourceClass === id &&
+  const counted = (actor.items || []).filter(i => i.type === "spell" && !(spellClassIdentifier(i, actor.items) === id &&
     Number(i.system?.level) >= 1 && Number(i.system?.prepared) === 0));
   const have = new Set(counted.map(i => i._stats?.compendiumSource || i.flags?.dnd5e?.sourceId).filter(Boolean));
   const haveKeys = new Set(counted.map(i => norm(i.system?.identifier || i.name)));
@@ -182,7 +183,7 @@ export async function planSelectedClassSpells(fs, actor, cls, level, choices = {
   if (preparedMax == null && cantripMax === 0)
     throw new Error(`${cls.name}: no supported 2024 prepared-spell progression; use spells=none.`);
   const alreadyPrepared = (actor.items || []).filter(i => i.type === "spell" &&
-    Number(i.system?.prepared) === 1 && i.system?.sourceClass === id).length;
+    Number(i.system?.prepared) === 1 && spellClassIdentifier(i, actor.items) === id).length;
   const needCantrips = cantripPlan.need;
   const needPrepared = Math.max(0, (preparedMax || 0) - alreadyPrepared);
   const pending = [];
@@ -226,7 +227,7 @@ export async function planSelectedClassSpells(fs, actor, cls, level, choices = {
   let spellbook = [];
   if (id === "wizard") {
     const ownBook = (actor.items || []).filter(i => i.type === "spell" && Number(i.system?.level) >= 1 &&
-      i.system?.sourceClass === id);
+      spellClassIdentifier(i, actor.items) === id);
     const bookSize = 6 + 2 * (Math.max(1, level) - 1);
     const needBook = Math.max(0, bookSize - ownBook.length - needPrepared);
     const chosenPrepared = new Set(prepared.map(s => s.uuid));
@@ -256,7 +257,7 @@ export async function applyClassSpells(fs, actor, step, classItemId) {
   const replacements = step.replacements || [];
   // l'acteur est relu après l'avancement : on saute ce qui a été accordé entre-temps (ex. sorts de domaine)
   const id = step.cls.system?.identifier;
-  const own = i => i.type === "spell" && (!step.perClass || i.system?.sourceClass === id);
+  const own = i => i.type === "spell" && (!step.perClass || spellClassIdentifier(i, actor.items) === id);
   const itemKey = i => step.perClass ? spellKey(i.system?.identifier || i.name) : i.system?.identifier || norm(i.name);
   const selectionKey = s => step.perClass ? spellKey(s.key) : s.key;
   const have = new Set((actor.items || []).filter(own).map(itemKey));
@@ -282,7 +283,7 @@ export async function applyClassSpells(fs, actor, step, classItemId) {
     }
     delete d._id; delete d.folder; delete d.sort; delete d.ownership; delete d.__pack;
     d._stats = { ...(d._stats || {}), compendiumSource: s.uuid };
-    d.system.sourceClass = step.cls.system?.identifier;
+    setSpellClass(d.system, step.cls.system?.identifier);
     if (s.level >= 1) d.system.prepared = replacementKinds.get(s.uuid) === "prepared" ||
       step.prepared.has(selectionKey(s)) ? 1 : 0;
     if (d.system.method === undefined || d.system.method === "") d.system.method = "spell";

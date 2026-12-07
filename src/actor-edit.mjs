@@ -1,6 +1,7 @@
 /** Plan bounded D&D 2024 equipment and prepared-spell edits on an existing actor. */
 import { classMaxSpellLevel, LONG_REST_FULL_LIST } from "./class-spell-access.mjs";
 import { scaleBonus } from "./spells.mjs";
+import { spellClassIdentifier } from "./spell-class.mjs";
 
 const plain = x => x !== null && typeof x === "object" && !Array.isArray(x);
 const advList = cls => Array.isArray(cls.system?.advancement)
@@ -95,7 +96,7 @@ export function planActorEdits(actor, { equipment = {}, prepared_spells = {}, qu
   for (const [id, flag] of Object.entries(prepared_spells)) {
     if (typeof flag !== "boolean") throw new Error(`prepared_spells.${id} must be a boolean.`);
     const item = byId.get(id);
-    const classId = item?.system?.sourceClass;
+    const classId = item ? spellClassIdentifier(item, actor.items) : undefined;
     const matches = classes.filter(c=>c.system?.identifier === classId);
     if (!item || item.type !== "spell" || Number(item.system?.level) < 1 ||
         typeof classId !== "string" || !classId || matches.length !== 1 ||
@@ -123,7 +124,7 @@ export function planActorEdits(actor, { equipment = {}, prepared_spells = {}, qu
   }
   const preparation=[];
   for(const [classId,{cls,max,rule,added,removed}] of touched){
-    const count=(actor.items||[]).filter(i=>i.type==="spell"&&i.system?.sourceClass===classId&&
+    const count=(actor.items||[]).filter(i=>i.type==="spell"&&spellClassIdentifier(i,actor.items)===classId&&
       (afterSpells.get(i._id)??Number(i.system?.prepared))===1).length;
     if(count>max)throw new Error(`Too many prepared class spells for ${cls.name}: ${count} > ${max}. Unprepare others in the same request.`);
     if(rule==="one"&&(added!==removed||added>1))
