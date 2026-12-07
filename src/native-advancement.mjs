@@ -1,4 +1,5 @@
 import { fork } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { FOUNDRY } from "./foundry.mjs";
 
 // A booted headless client costs ~15 s and ~0.7–0.8 GB: keep at most one, for one Foundry user, while it is
@@ -7,6 +8,13 @@ import { FOUNDRY } from "./foundry.mjs";
 const IDLE_MS = Number(process.env.FOUNDRY_NATIVE_IDLE_MS) || 120_000;
 const MAX_AGE_MS = Number(process.env.FOUNDRY_NATIVE_MAX_AGE_MS) || 600_000;
 const REQUEST_MS = 120_000;
+const CLIENT_DIR = fileURLToPath(new URL("../native-client/", import.meta.url));
+// Node >= 25 also gates the network under --permission; older versions do not know the flag.
+const NET = process.allowedNodeEnvironmentFlags.has("--allow-net") ? ["--allow-net"] : [];
+// Modules whose code the headless client runs: translations only by default. Automation, socket and UI modules
+// would otherwise act as one more client of the user (e.g. GM-side automation running twice).
+const MODULES = (process.env.FOUNDRY_NATIVE_MODULES ?? "lib-wrapper,babele,dnd5e_fr-FR,foundryvtt-dnd5e-fr")
+  .split(",").map(s => s.trim()).filter(Boolean);
 let running = false;
 let current = null;
 let sequence = 0;
@@ -20,8 +28,12 @@ function stop(worker) {
 
 function spawn(userId) {
   const child = fork(new URL("../native-client/worker.mjs", import.meta.url), {
-    // Bounded heap: the headless client measured ~0.7–0.8 GB RSS with these V8 limits.
-    execArgv: ["--max-old-space-size=640", "--max-semi-space-size=4", "--optimize-for-size"],
+    // Node permission model: module code runs here with Node APIs, so the worker may only read its own
+    // directory (no MCP configuration or secrets), write nothing and start no process. Network stays open
+    // (it must reach Foundry). Bounded heap: ~0.7–0.8 GB RSS measured with these V8 limits.
+    // --allow-worker: the ESM loader hooks (module.register) run on an internal thread, under the same limits.
+    execArgv: ["--permission", `--allow-fs-read=${CLIENT_DIR}`, "--allow-worker", ...NET,
+      "--max-old-space-size=640", "--max-semi-space-size=4", "--optimize-for-size"],
     env: { PATH: process.env.PATH, LANG: "C.UTF-8" },
     stdio: ["ignore", "ignore", "ignore", "ipc"]
   });
@@ -75,7 +87,7 @@ export async function nativeAdvancement(session, args, actor, itemId) {
   if (running) throw new Error("Another native advancement client is running. Retry after it completes.");
   running = true;
   const payload = {
-    connection: { url: FOUNDRY, session: session.session, userId: session.userId },
+    connection: { url: FOUNDRY, session: session.session, userId: session.userId, modules: MODULES },
     request: { actorId: actor._id, sourceUuid: uuid, itemId, choices: args.choices, apply: args.apply === true, level: args.level }
   };
   try {

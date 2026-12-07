@@ -243,6 +243,13 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
   `FOUNDRY_NATIVE_IDLE_MS` without use (default 2 min) and after `FOUNDRY_NATIVE_MAX_AGE_MS` (default 10 min).
   Operations run one at a time, with a 120 s timeout and a bounded heap (about 0.7–0.8 GB RSS). The worker gets
   no MCP secrets. A worker that dies is never retried automatically: it may have been in the middle of a commit.
+- **Least privilege:**
+  - Only the modules an operation needs run their code in the worker: the translation modules by default
+    (`FOUNDRY_NATIVE_MODULES`, default `lib-wrapper,babele,dnd5e_fr-FR,foundryvtt-dnd5e-fr`). Other active
+    modules keep their packs, languages and settings, but their scripts do not run, so automation, socket and
+    UI modules never act as an extra client of the user.
+  - The worker runs under the Node permission model: it can read its own directory only, writes nothing and
+    starts no process.
 - **Enabling:** run `npm ci --prefix native-client` and set `FOUNDRY_NATIVE_ADVANCEMENT=1` on the service. It is
   disabled by default. The engine is experimental, and the default `legacy` engine is unchanged.
 
