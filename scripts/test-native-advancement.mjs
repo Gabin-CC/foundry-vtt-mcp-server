@@ -1,0 +1,30 @@
+// Native advancement entry point: disabled by default, strict arguments, no worker started on bad input.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { nativeAdvancement } from "../src/native-advancement.mjs";
+
+const session = { session: "s", userId: "u" };
+const actor = { _id: "a" };
+const CLASS = "Compendium.dnd5e.classes24.Item.phbclcCleric0000";
+
+test("refused unless the service enables it", async () => {
+  delete process.env.FOUNDRY_NATIVE_ADVANCEMENT;
+  await assert.rejects(nativeAdvancement(session, { actor: "a", engine: "native", source: { uuid: CLASS } }, actor), /disabled/);
+});
+
+test("arguments are validated before any worker starts", async () => {
+  process.env.FOUNDRY_NATIVE_ADVANCEMENT = "1";
+  try {
+    const bad = [
+      [{ actor: "a", engine: "native", source: { uuid: CLASS }, replay_from: "b" }, /Unsupported option/],
+      [{ actor: "a", engine: "native" }, /Select one owned class or a compendium item UUID/],
+      [{ actor: "a", engine: "native", source: { uuid: "Item.abc" } }, /Select one owned class or a compendium item UUID/],
+      [{ actor: "a", engine: "native", source: { uuid: CLASS }, item: "c" }, /Select one owned class or a compendium item UUID/],
+      [{ actor: "a", engine: "native", item: "c", level: 1 }, /Explicit target class level/],
+      [{ actor: "a", engine: "native", item: "c", level: 21 }, /Explicit target class level/],
+      [{ actor: "a", engine: "native", source: { uuid: CLASS }, apply: "yes" }, /apply must be a boolean/]
+    ];
+    for (const [args, error] of bad) await assert.rejects(nativeAdvancement(session, args, actor, "c"), error);
+    await assert.rejects(nativeAdvancement({}, { actor: "a", engine: "native", source: { uuid: CLASS } }, actor), /Authenticated Foundry session/);
+  } finally { delete process.env.FOUNDRY_NATIVE_ADVANCEMENT; }
+});
