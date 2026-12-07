@@ -245,6 +245,13 @@ export async function describeStep(step) {
             d.excluded = found.filter(e => !d.compendium.includes(e)).map(e => ({ ...e, reason: "not on a dnd5e spell list (dnd5e checks the exact document)" }));
           } else d.compendium = found;
         }
+        // Options the actor already has (same source document or identifier): dnd5e refuses most of them again.
+        const ownedSources = new Set(adv.actor.items.map(i => i._stats?.compendiumSource).filter(Boolean));
+        const ownedIds = new Set(adv.actor.items.map(i => i.system?.identifier).filter(Boolean));
+        for (const o of [...d.pool, ...(d.compendium ?? [])]) {
+          const id = fromUuidSync(o.uuid)?.system?.identifier;
+          if (ownedSources.has(o.uuid) || (id && ownedIds.has(id))) o.owned = true;
+        }
         d.restriction = { type: config.type, ...config.restriction };
         d.decision = { selected: `array of ${d.count} UUID(s) from pool or compendium`, ability: "spellcasting ability if several" };
         break;
