@@ -251,6 +251,11 @@ export async function describeStep(step) {
         for (const o of [...d.pool, ...(d.compendium ?? [])]) {
           const id = fromUuidSync(o.uuid)?.system?.identifier;
           if (ownedSources.has(o.uuid) || (id && ownedIds.has(id))) o.owned = true;
+          // dnd5e's own prerequisite check, as at validation time: say upfront which options it would refuse.
+          try {
+            const doc = await fromUuid(o.uuid);
+            doc?.system?.assertPrerequisites?.(adv.actor, { level: flow.featureLevel, throwError: true });
+          } catch (e) { o.unavailable = e.message; }
         }
         d.restriction = { type: config.type, ...config.restriction };
         d.decision = { selected: `array of ${d.count} UUID(s) from pool or compendium`, ability: "spellcasting ability if several" };
