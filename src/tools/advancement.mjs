@@ -15,7 +15,8 @@ export async function runAdvancement({ fs, session, params, a, rulesAudience, ru
       let actor = await findActor(fs, a.actor);
       if (a.engine === "native") {
         const item = a.item ? findItem(actor, a.item) : undefined;
-        return out(await withActorSnapshot(fs, actor, "advance", a.apply === true, () => nativeAdvancement(session, a, actor, item?._id)));
+        const args = a.choices_from ? { ...a, choices_from: (await findActor(fs, a.choices_from))._id } : a;
+        return out(await withActorSnapshot(fs, actor, "advance", a.apply === true, () => nativeAdvancement(session, args, actor, item?._id)));
       }
       if (a.engine !== undefined && a.engine !== "legacy") throw new Error("Unknown advancement engine");
       const blueprint = a.replay_from ? advancementBlueprint(await findActor(fs, a.replay_from)) : null;

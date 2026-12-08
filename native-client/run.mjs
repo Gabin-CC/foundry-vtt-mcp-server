@@ -1,6 +1,7 @@
 import { AdvancementSession, installAdvancementDriver } from "./advancement-driver.mjs";
+import { recoverDecision, recoverySource } from "./recovery.mjs";
 
-export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level, choices, apply }) {
+export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level, choices, apply, recover, hp }) {
   const { user } = game;
   const actor = game.actors.get(actorId);
   if (!actor || !actor.canUserModify(user, "update")) throw new Error("Actor ownership required");
@@ -33,7 +34,14 @@ export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level,
     manager = Manager.forNewItem(actor, data, options);
   }
   if (!manager.steps.length) throw new Error("dnd5e produced no advancement steps");
-  const session = new AdvancementSession({actor, decisions: choices, commit: apply});
+  // Steps the caller did not decide may be answered from another character's recorded choices (recover) or the
+  // hit point mode (hp), after the same checks as a decision (native-client/recovery.mjs).
+  if (recover === actorId) throw new Error("choices_from must be another character");
+  const record = recoverySource(recover);
+  const answer = record || hp ? step => recoverDecision(step, record, { hp }) : null;
+  const session = new AdvancementSession({actor, decisions: choices, commit: apply, recover: answer});
   // Start the manager on its native actor clone. A sheet drop without any steps could write directly.
-  return session.run(() => manager.render(true));
+  const result = await session.run(() => manager.render(true));
+  const recovered = (result.applied ?? []).filter(a => a.source === "recovered");
+  return recovered.length ? { ...result, recovered, ...(record ? { recovered_from: { id: record.id, name: record.name } } : {}) } : result;
 }

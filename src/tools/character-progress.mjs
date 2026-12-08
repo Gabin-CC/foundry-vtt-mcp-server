@@ -59,14 +59,18 @@ export async function runCharacterProgress({ fs, session, params, a, rulesAudien
       if (a.engine === "native") {
         // One native class level (existing class via item, or a new class via class_source), then the class
         // spellbook decisions that this level opens (answered with complete_actor engine "native").
-        const { engine, actor: _actor, item, class_source, level, choices, apply, ...rest } = a;
+        const { engine, actor: _actor, item, class_source, level, choices, apply, choices_from, hp, ...rest } = a;
         if (Object.keys(rest).length) throw new Error(`Unsupported option for the native progression: ${Object.keys(rest).join(", ")}`);
+        // choices_from: another character's recorded choices answer the steps they designate (resolved with the
+        // user's own session: an actor this user may read).
+        const recover = choices_from ? (await findActor(fs, choices_from))._id : undefined;
         const owned = item ? (actor.items || []).find(i => i.type === "class" && (i._id === item || i.name === item)) : undefined;
         if (item && !owned) throw new Error(`Class not found on this actor: ${item}`);
         const args = { actor: actor._id, engine, ...(item ? { item } : {}), ...(class_source ? { source: { uuid: class_source } } : {}),
-          ...(item ? { level } : {}), choices, apply };
+          ...(item ? { level } : {}), choices, apply, ...(recover ? { choices_from: recover } : {}), ...(hp ? { hp } : {}) };
         const result = await withActorSnapshot(fs, actor, "progress_actor", apply === true, () => nativeAdvancement(session, args, actor, owned?._id));
-        if (result.status === "committed") result.spellbook = await nativeSpellbook(session, { actor: actor._id, engine: "native" }, actor);
+        if (result.status === "committed") result.spellbook = await nativeSpellbook(session,
+          { actor: actor._id, engine: "native", ...(recover ? { choices_from: recover } : {}) }, actor);
         return out(result);
       }
       if (a.engine !== undefined && a.engine !== "legacy") throw new Error("Unknown progression engine");

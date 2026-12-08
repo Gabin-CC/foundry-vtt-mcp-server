@@ -72,6 +72,16 @@ function send(worker, payload) {
   });
 }
 
+// Recovery options: choices_from is an actor ID that the tool handler resolved with the user's own session (only
+// actors the user may read); the worker checks the permission again. hp answers hit point steps the record lacks.
+function recoveryOptions(args) {
+  if (args.choices_from !== undefined && (typeof args.choices_from !== "string" || !/^[A-Za-z0-9]{16}$/.test(args.choices_from))) {
+    throw new Error("choices_from must be an actor ID");
+  }
+  if (args.hp !== undefined && !["avg", "max"].includes(args.hp)) throw new Error('hp must be "avg" or "max"');
+  return { recover: args.choices_from, hp: args.hp };
+}
+
 function assertEnabled(session) {
   if (process.env.FOUNDRY_NATIVE_ADVANCEMENT !== "1") {
     throw new Error("The native advancement client is disabled on this MCP service.");
@@ -82,20 +92,23 @@ function assertEnabled(session) {
 /** Class spellbook completion (native-client/spellbook.mjs): lists, slots and preparation counts from dnd5e. */
 export async function nativeSpellbook(session, args, actor) {
   assertEnabled(session);
-  const allowed = new Set(["actor", "engine", "choices", "apply"]);
+  const allowed = new Set(["actor", "engine", "choices", "apply", "choices_from"]);
   if (Object.keys(args).some(key => !allowed.has(key))) throw new Error("Unsupported option for the native spellbook");
+  const { recover } = recoveryOptions(args);
   if (args.apply !== undefined && typeof args.apply !== "boolean") throw new Error("apply must be a boolean");
   if (args.choices !== undefined && (typeof args.choices !== "object" || args.choices === null || Array.isArray(args.choices))) {
     throw new Error("choices must be an object");
   }
-  return runNative(session, { kind: "spellbook", actorId: actor._id, choices: args.choices ?? {}, apply: args.apply === true });
+  return runNative(session, { kind: "spellbook", actorId: actor._id, choices: args.choices ?? {}, apply: args.apply === true, recover });
 }
 
 /** New character built natively (native-client/build.mjs): species, background, class levels, spellbook. */
 export async function nativeBuild(session, args) {
   assertEnabled(session);
-  const allowed = new Set(["name", "engine", "class_source", "species_source", "background_source", "level", "abilities", "choices", "apply", "folder"]);
+  const allowed = new Set(["name", "engine", "class_source", "species_source", "background_source", "level", "abilities", "choices", "apply", "folder",
+    "choices_from", "hp"]);
   if (Object.keys(args).some(key => !allowed.has(key))) throw new Error("Unsupported option for the native build");
+  const recovery = recoveryOptions(args);
   const uuid = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9_-]+$/;
   for (const key of ["class_source", "species_source", "background_source"]) {
     if ((key === "class_source" || args[key] !== undefined) && (typeof args[key] !== "string" || !uuid.test(args[key]))) {
@@ -109,14 +122,16 @@ export async function nativeBuild(session, args) {
   }
   if (args.folder !== undefined && (typeof args.folder !== "string" || !/^[A-Za-z0-9]{16}$/.test(args.folder))) throw new Error("folder must be a folder ID");
   return runNative(session, { kind: "build", name: args.name, level: args.level ?? 1, abilities: args.abilities, choices: args.choices ?? {},
-    apply: args.apply === true, folder: args.folder,
+    apply: args.apply === true, folder: args.folder, ...recovery,
     sources: { class: args.class_source, species: args.species_source, background: args.background_source } });
 }
 
 export async function nativeAdvancement(session, args, actor, itemId) {
   assertEnabled(session);
-  const allowed = new Set(["actor", "engine", "source", "item", "choices", "level", "apply"]);
+  const allowed = new Set(["actor", "engine", "source", "item", "choices", "level", "apply", "choices_from", "hp"]);
   if (Object.keys(args).some(key => !allowed.has(key))) throw new Error("Unsupported option for native advancement");
+  const recovery = recoveryOptions(args);
+  if (recovery.recover === actor._id) throw new Error("choices_from must be another character");
   const uuid = args.source?.uuid;
   if (Boolean(args.source) === Boolean(args.item) ||
       (args.source && (typeof uuid !== "string" || !/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9_-]+$/.test(uuid)))) {
@@ -126,7 +141,8 @@ export async function nativeAdvancement(session, args, actor, itemId) {
     throw new Error("Explicit target class level (2–20) required");
   }
   if (args.apply !== undefined && typeof args.apply !== "boolean") throw new Error("apply must be a boolean");
-  return runNative(session, { actorId: actor._id, sourceUuid: uuid, itemId, choices: args.choices, apply: args.apply === true, level: args.level });
+  return runNative(session, { actorId: actor._id, sourceUuid: uuid, itemId, choices: args.choices, apply: args.apply === true, level: args.level,
+    ...recovery });
 }
 
 async function runNative(session, request) {

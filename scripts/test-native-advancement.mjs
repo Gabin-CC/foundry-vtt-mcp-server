@@ -22,7 +22,9 @@ test("arguments are validated before any worker starts", async () => {
       [{ actor: "a", engine: "native", source: { uuid: CLASS }, item: "c" }, /Select one owned class or a compendium item UUID/],
       [{ actor: "a", engine: "native", item: "c", level: 1 }, /Explicit target class level/],
       [{ actor: "a", engine: "native", item: "c", level: 21 }, /Explicit target class level/],
-      [{ actor: "a", engine: "native", source: { uuid: CLASS }, apply: "yes" }, /apply must be a boolean/]
+      [{ actor: "a", engine: "native", source: { uuid: CLASS }, apply: "yes" }, /apply must be a boolean/],
+      [{ actor: "a", engine: "native", source: { uuid: CLASS }, choices_from: "Aurel" }, /choices_from must be an actor ID/],
+      [{ actor: "a", engine: "native", source: { uuid: CLASS }, hp: "roll" }, /hp must be "avg" or "max"/]
     ];
     for (const [args, error] of bad) await assert.rejects(nativeAdvancement(session, args, actor, "c"), error);
     await assert.rejects(nativeAdvancement({}, { actor: "a", engine: "native", source: { uuid: CLASS } }, actor), /Authenticated Foundry session/);

@@ -7,6 +7,7 @@
 // list unprepared (FULL_LIST). Spells are identified by their dnd5e identifier; when a list holds the same spell
 // from several compendiums, the world's (Plutonium) copy is preferred over the system's SRD copy.
 import { installAdvancementDriver } from "./advancement-driver.mjs";
+import { recoverSpellbook, recoverySource } from "./recovery.mjs";
 
 const FULL_LIST = new Set(["cleric", "druid", "paladin", "ranger"]);
 const rank = uuid => uuid.startsWith("Compendium.world.") ? 0 : uuid.startsWith("Compendium.dnd5e.") ? 2 : 1;
@@ -113,30 +114,47 @@ async function planClass(actor, identifier, cls, choices) {
   return plan;
 }
 
-export async function runSpellbook({ actorId, choices = {}, apply = false }) {
+export async function runSpellbook({ actorId, choices = {}, apply = false, recover }) {
   const actor = game.actors.get(actorId);
   if (!actor || !actor.canUserModify(game.user, "update")) throw new Error("Actor ownership required");
-  return spellbookFor(actor, choices, apply);
+  if (recover === actorId) throw new Error("choices_from must be another character");
+  return spellbookFor(actor, choices, apply, recoverySource(recover));
 }
 
-/** Spellbook for an actor document: a persisted actor, or an in-memory clone for a preview (never applied). */
-export async function spellbookFor(actor, choices = {}, apply = false) {
+/**
+ * Spellbook for an actor document: a persisted actor, or an in-memory clone for a preview (never applied).
+ * record: another character's recorded spells (native-client/recovery.mjs) answering the decisions it designates.
+ */
+export async function spellbookFor(actor, choices = {}, apply = false, record = null) {
   if (actor.type !== "character") throw new Error("The native spellbook applies to characters");
   await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
   const known = new Set(Object.entries(actor.spellcastingClasses).map(([id]) => `spellbook:${id}:`));
   const stray = Object.keys(choices).filter(k => ![...known].some(prefix => k.startsWith(prefix)) || !/:(cantrips|prepared|spellbook)$/.test(k));
   if (stray.length) return { status: "invalid_decision", errors: [`Unknown decision key(s): ${stray.join(", ")}`] };
 
-  const plans = [];
-  for (const [id, cls] of Object.entries(actor.spellcastingClasses)) plans.push(await planClass(actor, id, cls, choices));
+  const planAll = async current => {
+    const list = [];
+    for (const [id, cls] of Object.entries(actor.spellcastingClasses)) list.push(await planClass(actor, id, cls, current));
+    return list;
+  };
+  const current = { ...choices }, recovered = [];
+  let plans = await planAll(current);
+  // A decision opens the next one (Wizard: spellbook, then prepared spells): a few rounds at most.
+  for (let round = 0; record && round < 4; round++) {
+    const found = plans.flatMap(p => p.required).map(d => [d, recoverSpellbook(d, record)]).filter(([, picks]) => picks);
+    if (!found.length) break;
+    for (const [d, picks] of found) { current[d.key] = picks; recovered.push({ key: d.key, value: picks }); }
+    plans = await planAll(current);
+  }
+  const extra = recovered.length ? { recovered } : {};
   const summary = plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level, add: p.add.length,
     prepare: p.prepare.map(s => s.name), notes: p.notes }));
   const errors = plans.flatMap(p => p.errors);
-  if (errors.length) return { status: "invalid_decision", errors, plan: summary };
+  if (errors.length) return { status: "invalid_decision", errors, plan: summary, ...extra };
   const required = plans.flatMap(p => p.required);
-  if (required.length) return { status: "decision_required", decisions: required, plan: summary };
+  if (required.length) return { status: "decision_required", decisions: required, plan: summary, ...extra };
   if (!apply) return { status: "preview", plan: plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level,
-    add: p.add.map(s => `${s.name} (${s.level})`), prepare: p.prepare.map(s => s.name), notes: p.notes })) };
+    add: p.add.map(s => `${s.name} (${s.level})`), prepare: p.prepare.map(s => s.name), notes: p.notes })), ...extra };
 
   // Commit with dnd5e's own document workflow.
   const created = [], prepared = [];
@@ -160,5 +178,5 @@ export async function spellbookFor(actor, choices = {}, apply = false) {
   const check = Object.entries(actor.spellcastingClasses).map(([id, cls]) => ({ class: id,
     prepared: cls.system.spellcasting.preparation.value, max: cls.system.spellcasting.preparation.max }));
   return { status: "committed", created: created.length, prepared_now: prepared, preparation: check,
-    notes: plans.flatMap(p => p.notes) };
+    notes: plans.flatMap(p => p.notes), ...extra };
 }
