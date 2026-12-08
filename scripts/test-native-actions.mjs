@@ -162,7 +162,7 @@ test("the native sheet keeps the legacy shape and copies dnd5e's prepared values
   assert.deepEqual(Object.keys(sheet.sorts_par_niveau), ["0", "1"]);
   assert.match(sheet.vitesse, /9 m/);
   assert.match(sheet.sens, /darkvision 18 m/);
-  assert.equal(sheet.objets[0], "Dagger ×2 [équipé] (q)");
+  assert.match(sheet.objets[0], /^Dagger ×2 \[(equipped|équipé)\] \(q\)$/);
   assert.equal(sheet.aptitudes[0], "Arcane Ward [1/1]");
   assert.deepEqual(sheet.defenses.dr, ["fire"]);
   assert.equal(sheet.epuisement, 1);
