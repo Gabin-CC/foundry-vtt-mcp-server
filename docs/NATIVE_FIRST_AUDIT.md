@@ -419,7 +419,7 @@ Summary: 12 engine-owned (I1–I8, I11–I14), 4 GAP policies (I9, I10, I15, I17
 | U5 | Babele / dnd5e_fr-FR API for translating already-embedded items and units (Babele is not in the vendored sources). | Decides whether `localize_actor` is replaced or deleted. | localize_actor, translateDoc | Open. |
 | U6 | Imported content: can the importer module be driven headlessly, or are persisted data corrections enough (decided direction)? | Fate of `synth.mjs`, `preferOfficialClass`, `retrofitClass`. | complete_actor, advance on imported classes | Decided: persisted data corrections (correctifs module), Plutonium importer not driven. |
 | U7 | Native cleaning of legacy shapes: do native creates/updates normalise `sourceClass`, `preparation.mode`, invalid IDs, and do existing world documents need a one-time migration? | Parity and the need for `repair.mjs` pre-write sanitisation. | spells, validate, repair | Open. |
-| U8 | Headless dialogs: every native action used (rolls, rest, use, damage, combat) must run with dialogs disabled and never wait on UI. Proven only for the AdvancementManager. | A hidden dialog would hang the worker until the 120 s kill. | every migrated action | Open: proven for the AdvancementManager only. |
+| U8 | Headless dialogs: every native action used (rolls, rest, use, damage, combat) must run with dialogs disabled and never wait on UI. Proven only for the AdvancementManager. | A hidden dialog would hang the worker until the 120 s kill. | every migrated action | Resolved for rolls, checks, rests, item use and damage (2026-12-09): dnd5e's no-dialog options, plus a guard that stops any action opening a window and bounds it to 45 s. Combat management not migrated. |
 
 ---
 

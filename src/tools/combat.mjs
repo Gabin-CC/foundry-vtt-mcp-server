@@ -7,16 +7,27 @@ import { isGM } from "../access.mjs";
 import { actorRollData, spentAfterRest } from "../uses.mjs";
 import { rollFormula, checkBonus, sheet, slotMax, useItem, withEffects } from "../dnd5e.mjs";
 import { num0, out, findActor, findItem, postChat, esc } from "../tool-context.mjs";
+import { nativeRoll, nativeCheck, nativeUse, nativeRest, prepareNativeRest } from "../native-actions.mjs";
+import { withActorSnapshot } from "../native-advancement.mjs";
+
+// engine "native": the action runs in the headless Foundry client (dnd5e); "legacy" (default): the MCP's own code.
+function engineOf(a) {
+  if (a.engine === undefined || a.engine === "legacy") return "legacy";
+  if (a.engine === "native") return "native";
+  throw new Error("Unknown engine (legacy or native)");
+}
 
 export async function runCombat({ fs, session, params, a, rulesAudience, runTool }) {
   switch (params.name) {
     case "roll": {
+      if (engineOf(a) === "native") return out(await nativeRoll(session, a, a.actor ? await findActor(fs, a.actor) : null));
       const actor = a.actor ? await findActor(fs, a.actor) : null;
       const r = rollFormula(a.formula, { flavor: a.flavor });
       await postChat(fs, { actor, flavor: a.flavor || a.formula, rolls: [r], mode: a.mode });
       return out({ total: r.total, formule: r.formula, des: r.dice });
     }
     case "check": {
+      if (engineOf(a) === "native") return out(await nativeCheck(session, a, await findActor(fs, a.actor)));
       const actor = await findActor(fs, a.actor);
       const { bonus, label } = checkBonus(actor, a.kind, a.key);
       const d20 = a.advantage && !a.disadvantage ? "2d20kh1" : a.disadvantage && !a.advantage ? "2d20kl1" : "1d20";
@@ -37,6 +48,8 @@ export async function runCombat({ fs, session, params, a, rulesAudience, runTool
       const item = findItem(actor, a.item);
       const tgts = [];
       const viewer = { _id: session.userId, role: session.user?.role };
+      // Native: dnd5e uses the activity; targets follow the same player targeting rules (#156).
+      if (engineOf(a) === "native") return out(await nativeUse(session, a, actor, item, ref => resolveTarget(session, ref, { viewer })));
       for (const ref of (typeof a.targets === "string" ? [a.targets] : a.targets || [])) tgts.push(await resolveTarget(session, ref, { viewer }));   // erreurs avant toute consommation
       const res = useItem(actor, item, { activityId: a.activity, slotLevel: a.slot_level, advantage: a.advantage, disadvantage: a.disadvantage, consume: a.consume !== false, versatile: a.versatile });
       // activité sur soi (portée/cible « soi ») avec effets : proposée à l'acteur lui-même, sans exiger targets
@@ -71,6 +84,11 @@ export async function runCombat({ fs, session, params, a, rulesAudience, runTool
     }
     case "rest": {
       const actor = await findActor(fs, a.actor);
+      if (engineOf(a) === "native") {
+        // dnd5e's rest; the actor state is saved first (recoverable snapshot), except for a preview.
+        const { apply } = prepareNativeRest(session, a);
+        return out(await withActorSnapshot(fs, actor, "rest", apply, () => nativeRest(session, a, actor)));
+      }
       if (!["long", "court"].includes(a.type)) throw new Error(message("Invalid rest type.", "Type de repos invalide."));
       const s = actor.system, upd = {}, lines = [];
       const hp = s?.attributes?.hp?.value;

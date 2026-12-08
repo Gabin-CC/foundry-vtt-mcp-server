@@ -72,16 +72,16 @@ function send(worker, payload) {
   });
 }
 
-function assertEnabled(session) {
+export function assertNativeEnabled(session) {
   if (process.env.FOUNDRY_NATIVE_ADVANCEMENT !== "1") {
-    throw new Error("The native advancement client is disabled on this MCP service.");
+    throw new Error("The native client is disabled on this MCP service (FOUNDRY_NATIVE_ADVANCEMENT).");
   }
   if (!session.session || !session.userId) throw new Error("Authenticated Foundry session required");
 }
 
 /** Class spellbook completion (native-client/spellbook.mjs): lists, slots and preparation counts from dnd5e. */
 export async function nativeSpellbook(session, args, actor) {
-  assertEnabled(session);
+  assertNativeEnabled(session);
   const allowed = new Set(["actor", "engine", "choices", "apply"]);
   if (Object.keys(args).some(key => !allowed.has(key))) throw new Error("Unsupported option for the native spellbook");
   if (args.apply !== undefined && typeof args.apply !== "boolean") throw new Error("apply must be a boolean");
@@ -93,7 +93,7 @@ export async function nativeSpellbook(session, args, actor) {
 
 /** New character built natively (native-client/build.mjs): species, background, class levels, spellbook. */
 export async function nativeBuild(session, args) {
-  assertEnabled(session);
+  assertNativeEnabled(session);
   const allowed = new Set(["name", "engine", "class_source", "species_source", "background_source", "level", "abilities", "choices", "apply", "folder"]);
   if (Object.keys(args).some(key => !allowed.has(key))) throw new Error("Unsupported option for the native build");
   const uuid = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9_-]+$/;
@@ -114,7 +114,7 @@ export async function nativeBuild(session, args) {
 }
 
 export async function nativeAdvancement(session, args, actor, itemId) {
-  assertEnabled(session);
+  assertNativeEnabled(session);
   const allowed = new Set(["actor", "engine", "source", "item", "choices", "level", "apply"]);
   if (Object.keys(args).some(key => !allowed.has(key))) throw new Error("Unsupported option for native advancement");
   const uuid = args.source?.uuid;
@@ -130,7 +130,7 @@ export async function nativeAdvancement(session, args, actor, itemId) {
 }
 
 async function runNative(session, request) {
-  if (running) throw new Error("Another native advancement client is running. Retry after it completes.");
+  if (running) throw new Error("Another native operation is running. Retry after it completes.");
   running = true;
   const payload = { connection: { url: FOUNDRY, session: session.session, userId: session.userId, modules: MODULES }, request };
   try {
@@ -144,6 +144,8 @@ async function runNative(session, request) {
       if (!message.restart || message.timeout) break;
       stop(current);
     }
+    // An action stopped by the worker's headless guard is answered, then its client is replaced (never retried).
+    if (message.recycle) stop(current);
     if (message.error) throw new Error(message.error);
     return message.result;
   } finally {
@@ -154,6 +156,12 @@ async function runNative(session, request) {
       worker.idle.unref?.();
     }
   }
+}
+
+/** Native game action (native-client/actions.mjs); its arguments are validated first by src/native-actions.mjs. */
+export async function nativeOperation(session, request) {
+  assertNativeEnabled(session);
+  return runNative(session, { ...request, kind: "action" });
 }
 
 /**
