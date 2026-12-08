@@ -26,7 +26,11 @@ export async function runCharacterBuild({ fs, session, params, a, rulesAudience,
     case "complete_actor": {
       const actor = await findActor(fs, a.actor);
       if (actor.type !== "character") throw new Error("complete_actor requires a character.");
-      if (a.engine === "native") return out(await withActorSnapshot(fs, actor, "complete_actor", a.apply === true, () => nativeSpellbook(session, a, actor)));
+      if (a.engine === "native") {
+        // choices_from: resolved with the user's own session (an actor this user may read).
+        const args = a.choices_from ? { ...a, choices_from: (await findActor(fs, a.choices_from))._id } : a;
+        return out(await withActorSnapshot(fs, actor, "complete_actor", a.apply === true, () => nativeSpellbook(session, args, actor)));
+      }
       if (a.engine !== undefined && a.engine !== "legacy") throw new Error("Unknown completion engine");
       const completion = await planCompletion(fs, actor);
       const planned = await stepsOf(fs, actor, completion, a.choices || {});
@@ -57,7 +61,10 @@ export async function runCharacterBuild({ fs, session, params, a, rulesAudience,
         ...compareAdvancementSheets(sheet(source), sheet(target)) });
     }
     case "build_actor": {
-      if (a.engine === "native") return out(await nativeBuild(session, a));
+      if (a.engine === "native") {
+        const args = a.choices_from ? { ...a, choices_from: (await findActor(fs, a.choices_from))._id } : a;
+        return out(await nativeBuild(session, args));
+      }
       if (a.engine !== undefined && a.engine !== "legacy") throw new Error("Unknown build engine");
       const newName = String(a.name || "").trim();
       if (!newName || newName.length > 100) throw new Error(message(

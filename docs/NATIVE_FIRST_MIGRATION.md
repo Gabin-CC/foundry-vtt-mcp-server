@@ -13,7 +13,8 @@
 | `build_actor` | `engine: "native"`: species → background → class levels → spellbook; preview on in-memory clones | Merged | Starting equipment; then default to native |
 | `complete_actor` | `engine: "native"`: class spellbook (lists, slot levels, preparation formula and count; Pact Magic; Wizard spellbook) | Merged | Owed features/choices beyond spells |
 | `multiclass_actor` | Covered by `progress_actor` native (`class_source`) | Native path available | Retire after parity |
-| `rebuild_actor`, `advancement_blueprint`, `compare_actors` | — | Legacy | Rebuild = native build with recovered choices; comparison on prepared data |
+| `rebuild_actor` | `build_actor` / `progress_actor` engine `native` with `choices_from`: the source's recorded choices answer dnd5e's steps, then dnd5e's checks | Native path available | Retire after the reference-character acceptance |
+| `advancement_blueprint`, `compare_actors` | — | Legacy | Comparison on prepared data (native read model) |
 | `validate_actor`, `actor_sheet`, `edit_actor` | — | Legacy | Native read model (prepared actor data from the worker) |
 
 ## 2. Content (data, not code)

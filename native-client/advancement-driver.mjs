@@ -51,8 +51,11 @@ export const stepKey = step => `${step.flow.advancement.id}@${step.flow.level}`;
 
 export class AdvancementSession {
   // allowUnused: decisions may target other steps of a chained build (checked once for the whole build).
-  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false }) {
-    Object.assign(this, { actor, commit, timeoutMs, allowUnused });
+  // recover: optional answer for a step that dnd5e asks and the caller did not decide (recorded choices of another
+  // character, native-client/recovery.mjs). Checked by the same validators as a decision; refused answers leave the
+  // step to the player.
+  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false, recover = null }) {
+    Object.assign(this, { actor, commit, timeoutMs, allowUnused, recover });
     this.decisions = new Map(Object.entries(decisions));
     this.manager = null;
     this.allowed = new WeakSet();
@@ -76,7 +79,7 @@ export class AdvancementSession {
     const flow = step.flow;
     const key = stepKey(step);
     const hasDecision = this.decisions.has(key);
-    let value;
+    let value, source = hasDecision ? "decision" : "dnd5e-automatic";
     if (hasDecision) {
       value = this.decisions.get(key);
       const description = await describeStep(step);
@@ -88,13 +91,22 @@ export class AdvancementSession {
     } else {
       value = step.error ? false : await flow.getAutomaticApplicationValue();
       if (value === false || value === undefined) {
-        this.resolve({ status: "decision_required", step: await describeStep(step), applied: this.applied });
-        return;
+        const description = await describeStep(step);
+        const recovered = this.recover && !step.error ? await this.recover(description) : undefined;
+        if (recovered !== undefined) {
+          const errors = await validateDecision(step, recovered, description);
+          if (errors.length) description.recovery_refused = { decision: recovered, errors };
+          else { value = recovered; source = "recovered"; }
+        }
+        if (value === false || value === undefined) {
+          this.resolve({ status: "decision_required", step: description, applied: this.applied });
+          return;
+        }
       }
     }
     flow.getAutomaticApplicationValue = async () => value;   // this flow instance only
     this.applied.push({ key, type: flow.advancement.constructor.typeName, level: flow.level,
-      item: flow.item?.name, source: hasDecision ? "decision" : "dnd5e-automatic", value });
+      item: flow.item?.name, source, value });
     this.allowed.add(step);
     manager.render(true);
   }
@@ -202,6 +214,14 @@ export async function preferredEntries(found, grants = grantsNatively) {
 const entry = e => ({ uuid: e.uuid, name: e.name, source: e.system?.source?.book || null,
   rules: e.system?.source?.rules || null, pack: e.uuid?.startsWith("Compendium.") ? e.uuid.split(".").slice(1, 3).join(".") : null });
 
+// The item whose advancement granted this one (dnd5e's advancementOrigin flag), e.g. the species of a feat it grants.
+function originOf(item) {
+  const [id] = String(item?.getFlag?.("dnd5e", "advancementOrigin") ?? "").split(".");
+  const origin = id ? item.actor?.items.get(id) : null;
+  return origin ? { name: origin.name, type: origin.type, identifier: origin.identifier,
+    classIdentifier: origin.system?.classIdentifier ?? undefined } : undefined;
+}
+
 /** Structured description of a pending choice, using dnd5e's own option sources. */
 export async function describeStep(step) {
   const { flow } = step;
@@ -211,7 +231,9 @@ export async function describeStep(step) {
   const d = {
     key: stepKey(step), type, level: flow.level, character_level: step.level ?? null, class_level: step.class?.level ?? null,
     item: { name: flow.item?.name, type: flow.item?.type, identifier: flow.item?.identifier,
+      classIdentifier: flow.item?.system?.classIdentifier ?? undefined,
       source: flow.item?._stats?.compendiumSource ?? flow.item?.flags?.dnd5e?.sourceId ?? null },
+    origin: originOf(flow.item),
     title: adv.titleForLevel?.(flow.level) ?? adv.title, hint: adv.hint || undefined,
     error: step.error?.message
   };
@@ -304,6 +326,13 @@ export async function describeStep(step) {
           const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
           d.feats = resolved.kept.map(entry);
           if (resolved.superseded.length) d.superseded = resolved.superseded;
+          // Feats the actor already has (same source document or identifier).
+          const ownedSources = new Set(adv.actor.items.map(i => i._stats?.compendiumSource).filter(Boolean));
+          const ownedIds = new Set(adv.actor.items.filter(i => i.type === "feat").map(i => i.system?.identifier).filter(Boolean));
+          for (const f of d.feats) {
+            const id = fromUuidSync(f.uuid)?.system?.identifier;
+            if (ownedSources.has(f.uuid) || (id && ownedIds.has(id))) f.owned = true;
+          }
         }
         d.decision = { type: '"asi" with assignments {ability: +n}, or "feat" with uuid' };
         break;

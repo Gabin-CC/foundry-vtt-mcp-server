@@ -268,6 +268,19 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
   - `progress_actor` with `engine: "native"` adds one class level, or a new class through `class_source`, and
     returns the spellbook decisions that the level opens.
   - Sources without native advancements (importer-only content) are refused, never approximated.
+- **Rebuilding from another character:** `build_actor`, `progress_actor`, `advance` and `complete_actor` accept
+  `choices_from` (an actor the user may read) with the native engine. A step that dnd5e asks and the call does not
+  decide is answered from that character when it designates offered options, then checked like any decision:
+  - the values dnd5e recorded on its items (traits chosen, items added per level, hit points per level, ability score
+    improvements, size), the records of the granting item for a granted item without its own record (e.g. a species'
+    feat), and its spells of the same class for the spellbook (exactly the requested count);
+  - its sheet for a trait choice without a record (skills, expertise, tools, languages, masteries), only when exactly
+    as many offered options are on it; a group with a single possible answer is filled;
+  - for an ability score improvement without a record, a feat it has that the new character does not; ability
+    increases are never deduced from scores.
+  
+  `hp` (`avg` or `max`) answers hit point steps without a record. Whatever the source cannot answer stays a decision,
+  and every answer taken from it is listed in `recovered`.
 - **Recovery:** a native commit (`apply: true`) is wrapped in the MCP's recoverable actor snapshot.
 - **Enabling:** set `FOUNDRY_NATIVE_ADVANCEMENT=1` on the service. Its dependency (jsdom) is a regular dependency, installed by `npm ci`. It is
   disabled by default. The engine is experimental, and the default `legacy` engine is unchanged.
