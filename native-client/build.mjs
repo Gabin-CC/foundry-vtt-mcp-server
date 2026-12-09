@@ -5,8 +5,14 @@
 // Preview (apply=false) chains the managers on in-memory actor clones: each step starts from the previous
 // manager's clone, nothing is persisted. Commit (apply=true) creates the actor and replays the same decisions
 // (step keys are advancement IDs, stable between the preview and the commit).
+//
+// Rebuild from another character (recover = its actor ID): a step that dnd5e asks and the caller did not decide is
+// answered from that character's recorded choices when they designate offered options (native-client/recovery.mjs),
+// after the same checks as a decision; hp ("avg" or "max") answers hit point steps that the record does not cover.
+// What the record cannot answer stays a decision. The commit replays the preview's decisions, recovered ones included.
 import { AdvancementSession, installAdvancementDriver } from "./advancement-driver.mjs";
 import { spellbookFor } from "./spellbook.mjs";
+import { recoverDecision, recoverySource } from "./recovery.mjs";
 
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
 const options = { automaticApplication: true };
@@ -21,6 +27,17 @@ async function source(uuid, type) {
   return doc;
 }
 
+// dnd5e links a new species to its actor in RaceData#_onCreate (system.details.race), which runs for documents
+// created in the world only. A preview's in-memory clone never gets the link, and a level-up without it skips the
+// species' advancements at character levels (e.g. a trait gained at level 3). Same link: on the clone's source
+// for a preview, through a normal update for a committed actor (where dnd5e's own update may still be in flight).
+async function linkSpecies(actor, { persisted }) {
+  const race = actor.itemTypes.race[0];
+  if (!race || actor.system.details?.race instanceof Item) return;
+  if (persisted) await actor.update({ "system.details.race": race.id });
+  else { actor.updateSource({ "system.details.race": race.id }); actor.reset(); }
+}
+
 function steps({ species, background, cls, level }) {
   const fresh = doc => game.items.fromCompendium(doc);
   const list = [];
@@ -32,7 +49,7 @@ function steps({ species, background, cls, level }) {
   return list;
 }
 
-export async function runBuild({ name, sources = {}, level = 1, abilities = {}, choices = {}, apply = false, folder }) {
+export async function runBuild({ name, sources = {}, level = 1, abilities = {}, choices = {}, apply = false, folder, recover, hp }) {
   if (typeof name !== "string" || !name.trim()) throw new Error("A character name is required");
   if (!Number.isInteger(level) || level < 1 || level > 20) throw new Error("level must be an integer from 1 to 20");
   if (Object.keys(abilities).some(k => !ABILITIES.includes(k)) || ABILITIES.some(k => !Number.isInteger(abilities[k]) || abilities[k] < 3 || abilities[k] > 20)) {
@@ -49,8 +66,13 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
       warnings.push(`${doc.name} grants no traits, proficiencies or feats natively (only its size): importer-only content. Prefer a document with native advancements (e.g. dnd5e's own).`);
     }
   }
-  const advancementChoices = Object.fromEntries(Object.entries(choices).filter(([k]) => !k.startsWith("spellbook:")));
+  const explicit = Object.fromEntries(Object.entries(choices).filter(([k]) => !k.startsWith("spellbook:")));
+  const advancementChoices = { ...explicit };
   const spellChoices = Object.fromEntries(Object.entries(choices).filter(([k]) => k.startsWith("spellbook:")));
+  const record = recoverySource(recover);
+  const answer = record || hp ? step => recoverDecision(step, record, { hp }) : null;
+  const recovered = [];
+  const withRecovered = r => (recovered.length ? { ...r, recovered, ...(record ? { recovered_from: { id: record.id, name: record.name } } : {}) } : r);
   const data = { name: name.trim(), type: "character", system: { abilities: Object.fromEntries(ABILITIES.map(k => [k, { value: abilities[k] }])) },
     ...(folder ? { folder } : {}) };
   const plan = steps(docs);
@@ -59,18 +81,24 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   let actor = new Actor.implementation(data);
   const used = new Set(), stages = [];
   for (const step of plan) {
-    const session = new AdvancementSession({ actor, decisions: advancementChoices, allowUnused: true });
+    const session = new AdvancementSession({ actor, decisions: advancementChoices, allowUnused: true, recover: answer });
     const r = await session.run(() => step.start(actor).render(true));
-    if (r.status === "decision_required" || r.status === "invalid_decision") return { ...r, stage: step.stage, notifications: undefined };
+    for (const a of r.applied ?? []) if (a.source === "recovered") {
+      advancementChoices[a.key] = a.value;
+      recovered.push({ stage: step.stage, key: a.key, type: a.type, item: a.item, level: a.level, value: a.value });
+    }
+    if (r.status === "decision_required" || r.status === "invalid_decision") return withRecovered({ ...r, stage: step.stage, notifications: undefined });
     if (r.status !== "preview" || !session.finalClone) return { status: r.status, stage: step.stage, error: r.error ?? null };
     for (const a of r.applied) if (a.source === "decision") used.add(a.key);
     stages.push({ stage: step.stage, steps: r.applied.length, decided: r.applied.filter(a => a.source === "decision").length });
     actor = session.finalClone;
+    await linkSpecies(actor, { persisted: false });
   }
-  const unused = Object.keys(advancementChoices).filter(k => !used.has(k));
+  const unused = Object.keys(explicit).filter(k => !used.has(k));
   if (unused.length) return { status: "invalid_decision", errors: [`Decision key(s) matching no step of this build: ${unused.join(", ")}`] };
-  const book = await spellbookFor(actor, spellChoices, false);
-  if (book.status !== "preview") return { ...book, stage: "spellbook" };
+  const book = await spellbookFor(actor, spellChoices, false, record);
+  for (const r of book.recovered ?? []) { spellChoices[r.key] = r.value; recovered.push({ stage: "spellbook", ...r }); }
+  if (book.status !== "preview") return withRecovered({ ...book, stage: "spellbook" });
   const summary = {
     classes: actor.itemTypes.class.map(c => `${c.name} ${c.system.levels}`), subclass: actor.itemTypes.subclass.map(s => s.name),
     hp: actor.system.attributes.hp.max, ac: actor.system.attributes.ac.value, prof: actor.system.attributes.prof,
@@ -78,7 +106,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     skills: Object.entries(actor.system.skills).filter(([, s]) => s.value > 0).map(([k]) => k),
     features: actor.itemTypes.feat.map(i => i.name)
   };
-  if (!apply) return { status: "preview", stages, sheet: summary, spellbook: book.plan, ...(warnings.length ? { warnings } : {}) };
+  if (!apply) return withRecovered({ status: "preview", stages, sheet: summary, spellbook: book.plan, ...(warnings.length ? { warnings } : {}) });
 
   // Commit: the real actor, the same decisions, through dnd5e.
   const created = await Actor.implementation.create(data);
@@ -89,8 +117,9 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
       return { status: "error", stage: step.stage, error: `${r.status} ${r.error ?? r.errors?.join("; ") ?? ""}`.trim(),
         actor: { id: created.id, name: created.name, partial: true } };
     }
+    await linkSpecies(created, { persisted: true });
   }
   const committedBook = await spellbookFor(created, spellChoices, true);
-  return { status: "committed", actor: { id: created.id, name: created.name }, stages, sheet: summary, ...(warnings.length ? { warnings } : {}),
-    spellbook: { created: committedBook.created, preparation: committedBook.preparation, notes: committedBook.notes } };
+  return withRecovered({ status: "committed", actor: { id: created.id, name: created.name }, stages, sheet: summary, ...(warnings.length ? { warnings } : {}),
+    spellbook: { created: committedBook.created, preparation: committedBook.preparation, notes: committedBook.notes } });
 }

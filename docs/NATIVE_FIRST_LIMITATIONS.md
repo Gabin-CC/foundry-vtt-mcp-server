@@ -23,6 +23,8 @@
 | `validate_actor` and `compare_actors` still compute derived data | Not migrated yet | Feed them the native read model (`actor_sheet` engine `native`) |
 | ItemChoice replacements (swap a previous choice at level up) are refused | Decision schema not extended yet | Extend the decision schema with dnd5e's replacement flow |
 | Starting equipment is not applied by the native build | Not mapped yet | dnd5e's starting-equipment data on classes and backgrounds |
+| A rebuild (`choices_from`) cannot answer what the source never recorded: ability increases without values, feats' own increases, choices modelled differently in 2014 content, spell counts that differ between editions | Ability increases are never deduced from final scores; a choice among more (or fewer) recorded options than asked belongs to the player | The player decides; the acceptance records explicit scenarios |
+| dnd5e's SRD Human offers only SRD origin feats for Versatile (no Lucky, Tough…) | dnd5e's species data | A correctif Human whose choice lists every 2024 origin feat |
 
 ## 3. Justified MCP rules (not engine logic)
 

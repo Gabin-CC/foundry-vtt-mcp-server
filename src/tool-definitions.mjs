@@ -164,6 +164,7 @@ export const TOOL_DEFINITIONS = [
       item: { type: "string", description: "Classe déjà présente sur l'acteur (nom ou _id) à faire monter" },
       level: { type: "number", description: "Niveau de classe visé (défaut : niveau actuel + 1, ou 1 pour un import)" },
       replay_from: { type: "string", description: "Acteur source (ID de préférence) : rejoue ses choix d'avancement enregistrés sur la même classe officielle ; pour un acteur vierge, restaure aussi les caractéristiques avant la montée de niveau. Les choix absents restent demandés." },
+      choices_from: { type: "string", description: "native : acteur source lisible et distinct ; ses choix enregistrés (valeurs d'avancement dnd5e) répondent aux étapes qu'ils désignent, après les mêmes contrôles qu'une décision ; le reste est demandé." },
       skip_starting_equipment: { type: "boolean", description: "Ne pas ajouter l'équipement de départ de l'avancement ; réservé à une reconstruction qui réimporte ensuite l'inventaire source." },
       choices: { type: "object" }, hp: { type: "string", enum: ["avg", "max"], default: "avg" },
       apply: { type: "boolean", default: true, description: "false : simulation strictement sans écriture, y compris pour les réparations d'anciens marqueurs ; le comportement historique applique par défaut" },
@@ -178,7 +179,7 @@ export const TOOL_DEFINITIONS = [
       spells: { type: "string", enum: ["none", "selected"], default: "none", description: "selected : choix de sorts vérifiés pour cette classe uniquement." },
       level: { type: "integer", minimum: 1, maximum: 20, description: "Niveau cible de la classe ; exactement le niveau suivant en mode explicite, sinon niveau supérieur pour une classe unique." },
       choices: { type: "object", description: "Choix exacts de la simulation, y compris spells:cantrips, spells:prepared, spells:spellbook et spells:replace lorsque pris en charge." },
-      choices_from: { type: "string", description: "Acteur source distinct et lisible ; récupère les choix prouvés pour le niveau de la classe sélectionnée. Ne déduit pas la chronologie multiclasse." },
+      choices_from: { type: "string", description: "Acteur source distinct et lisible. legacy : récupère les choix prouvés pour le niveau de la classe sélectionnée, sans déduire la chronologie multiclasse. native : ses choix enregistrés (valeurs d'avancement dnd5e, sorts) répondent aux étapes qu'ils désignent, après les mêmes contrôles qu'une décision." },
       hp: { type: "string", enum: ["avg", "max"], default: "avg" },
       apply: { type: "boolean", default: false, description: "Appliquer à la fiche existante uniquement une fois tous les choix vérifiés" }
     } } },
@@ -210,6 +211,7 @@ export const TOOL_DEFINITIONS = [
       actor: { type: "string", description: "Nom ou identifiant de la fiche" },
       engine: { type: "string", enum: ["legacy", "native"], description: "Moteur : legacy (par défaut) ou native (grimoire de classe calculé par dnd5e : listes de sorts enregistrées, niveaux accessibles, formule et décompte des sorts préparés ; désactivé sauf FOUNDRY_NATIVE_ADVANCEMENT=1). native : choix spellbook:<classe>:cantrips / :prepared (listes d'identifiants de sorts)." },
       choices: { type: "object", description: "Choix demandés pendant la simulation (identifiant → valeur)" },
+      choices_from: { type: "string", description: "native : acteur source lisible et distinct ; ses sorts de la même classe répondent aux décisions de grimoire lorsqu'ils en désignent exactement le nombre demandé." },
       apply: { type: "boolean", default: false, description: "false : simulation ; true : appliquer avec instantané" }
     } } },
   { name: "migration_blueprint_2024", description: "Prépare sans écriture la conversion d'une fiche 2014, 2024 ou mixte vers D&D 2024, y compris multiclassée. Propose les UUID des classes, sous-classes, espèces et historiques officiels 2024 par identité ; distingue les imports du monde non certifiés, les changements d'édition attendus et les décisions d'avancement, sorts et équipement à reprendre. Ne crée aucune fiche.",
@@ -249,7 +251,7 @@ export const TOOL_DEFINITIONS = [
         int: { type: "integer" }, wis: { type: "integer" }, cha: { type: "integer" }
       } },
       choices: { type: "object", description: "Choix des avancements et de l'équipement (identifiant vers valeur)" },
-      choices_from: { type: "string", description: "Acteur source lisible : récupérer uniquement les choix enregistrés compatibles avec les avancements 2024 ; choix explicites prioritaires. Aucun clonage." },
+      choices_from: { type: "string", description: "Acteur source lisible. legacy : récupérer uniquement les choix enregistrés compatibles avec les avancements 2024. native : ses choix enregistrés (valeurs d'avancement dnd5e, sorts) répondent aux étapes qu'ils désignent, après les mêmes contrôles qu'une décision. Choix explicites prioritaires ; aucun clonage." },
       hp: { type: "string", enum: ["avg", "max"], default: "avg" },
       spells: { type: "string", enum: ["none", "selected", "all"], default: "none", description: "none = aucun sort de classe sélectionné ; selected = sélectionner exactement les UUID officiels 2024 dans choices['spells:prepared'] et choices['spells:cantrips'] (Magicien : aussi choices['spells:spellbook'], sorts appris non préparés du grimoire) ; all = importer toute la liste historique" },
       auto_equip: { type: "boolean", default: true, description: "Équiper automatiquement une armure, un bouclier compatible et une arme principale parmi les objets de départ" },
