@@ -184,3 +184,18 @@ test("private recipient selection is exact and fails closed before public chat",
   assert.deepEqual(await whisperFor(fs,"aveugle"),{whisper:[fs.userId],blind:true});
   await assert.rejects(whisperFor(fs,"typo"),/Unknown chat delivery mode/);
 });
+
+test("retired character tools fail as protocol errors without Foundry access in every profile", async () => {
+  const retired = ["multiclass_actor", "rebuild_actor", "advancement_blueprint", "migration_blueprint_2024", "diagnose_2024_sources"];
+  for (const profile of ["legacy", "focused", "maintenance"]) {
+    for (const role of [1, 4]) {
+      const session = { ...fixture(role), doc() { throw Error("unexpected Foundry call"); } };
+      for (const name of retired) {
+        assert.ok(!names(role, profile).includes(name), name);
+        const result = await handleTool(session, { name, arguments: {} }, { profile });
+        assert.equal(result.isError, true, name);
+        assert.match(result.content[0].text, /Tool retired/);
+      }
+    }
+  }
+});

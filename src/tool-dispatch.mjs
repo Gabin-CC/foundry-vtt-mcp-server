@@ -67,6 +67,7 @@ const handlers = new Map([
 // it they fail explicitly, before any snapshot or Foundry write.
 export const NATIVE_TOOLS = Object.freeze(new Set(["advance", "progress_actor", "build_actor", "complete_actor", "actor_sheet",
   "validate_actor", "compare_actors", "edit_actor", "roll", "check", "rest", "use_item", "apply_damage"]));
+const RETIRED_TOOLS = new Set(["multiclass_actor", "rebuild_actor", "advancement_blueprint", "migration_blueprint_2024", "diagnose_2024_sources"]);
 export const HANDLED_TOOL_NAMES = Object.freeze([...handlers.keys()]);
 const metricsInterval = parseMetricsInterval(process.env.MCP_TOOL_METRICS_INTERVAL_SECONDS);
 const metrics = process.env.NO_LISTEN === "1" ? null : startToolUsageMetrics(TOOLS.map(t=>t.name), metricsInterval);
@@ -86,6 +87,9 @@ export async function handleTool(fs, params, context = {}) {
   const replyOnly=bridgeReplyOnly(fs,context.bridgeReplies);
   try { assertBridgeReplyBoundary(replyOnly,params.name,params.arguments||{}); }
   catch(e){ return {isError:true,content:[{type:"text",text:e.message}]}; }
+  // A stale client must never interpret a retired tool as a successful operation.
+  if (!sharedRulesOnly(fs, context.rulesAudience) && RETIRED_TOOLS.has(params.name))
+    return { isError: true, content: [{ type: "text", text: "Tool retired: " + params.name + ". Rediscover tools and use the native workflows." }] };
   // Public entry point only: internal domain calls keep the established role and
   // audience checks in runTool, but need not expose the underlying primitives.
   if (profile !== "legacy" && !sharedRulesOnly(fs, context.rulesAudience)) {
