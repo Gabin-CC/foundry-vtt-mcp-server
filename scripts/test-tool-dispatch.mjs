@@ -199,3 +199,25 @@ test("retired character tools fail as protocol errors without Foundry access in 
     }
   }
 });
+
+test("a queued HTTP session whose role changes is rejected before dispatch", async () => {
+  const {withWorldTransaction} = await import("../src/world-transaction.mjs");
+  let release, enter;
+  const waiting = new Promise(resolve=>{release=resolve;});
+  const entered = new Promise(resolve=>{enter=resolve;});
+  const holder = withWorldTransaction(async()=>{enter(); await waiting;});
+  await entered;
+  let role=4, writes=0;
+  const session={...fixture(4),session:"synthetic",alive:true,async doc(action,type){
+    if (action==="get"&&type==="User") return [{_id:"fixture",role}];
+    writes++; throw new Error("unexpected document access");
+  }};
+  const queued=handleTool(session,{name:"create_documents",arguments:{type:"Actor",data:[{type:"npc"}]}});
+  role=1;
+  release();
+  const response=await queued;
+  await holder;
+  assert.equal(response.isError,true);
+  assert.match(response.content[0].text,/role changed/);
+  assert.equal(writes,0);
+});

@@ -28,3 +28,36 @@ test("too many waiting, or waiting too long: refused without running", async () 
   assert.equal(await slow, "slow");
   assert.equal(await run(later(1, "after")), "after");
 });
+
+const { withWorldTransaction } = await import("../src/world-transaction.mjs");
+test("a cancelled queued MCP call never starts and does not let a later call overtake the current operation", async () => {
+  let open, entered;
+  const release = new Promise(resolve => { open = resolve; });
+  const began = new Promise(resolve => { entered = resolve; });
+  const log = [];
+  const first = withWorldTransaction(async () => { log.push("start"); entered(); await release; log.push("finish"); });
+  await began;
+  const controller = new AbortController();
+  const second = withWorldTransaction(async () => log.push("cancelled"), {signal:controller.signal});
+  const third = withWorldTransaction(async () => log.push("third"));
+  controller.abort();
+  await assert.rejects(second,/not started|cancelled/);
+  assert.deepEqual(log,["start"]);
+  open();
+  await Promise.all([first,third]);
+  assert.deepEqual(log,["start","finish","third"]);
+});
+test("an abort after operation entry does not release the lock while the operation drains", async () => {
+  let open, entered;
+  const release = new Promise(resolve => { open=resolve; });
+  const began = new Promise(resolve => { entered=resolve; });
+  const controller = new AbortController(), log=[];
+  const first=withWorldTransaction(async()=>{entered();await release;log.push("drained");},{signal:controller.signal});
+  await began;
+  controller.abort();
+  const second=withWorldTransaction(async()=>log.push("next"));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(log,[]);
+  open();await Promise.all([first,second]);
+  assert.deepEqual(log,["drained","next"]);
+});
