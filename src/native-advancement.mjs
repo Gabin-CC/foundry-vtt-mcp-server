@@ -19,7 +19,10 @@ const NET = process.allowedNodeEnvironmentFlags.has("--allow-net") ? ["--allow-n
 // would otherwise act as one more client of the user (e.g. GM-side automation running twice).
 const MODULES = (process.env.FOUNDRY_NATIVE_MODULES ?? "lib-wrapper,babele,dnd5e_fr-FR,foundryvtt-dnd5e-fr")
   .split(",").map(s => s.trim()).filter(Boolean);
-let running = false;
+// One native operation at a time per service (one worker); the others wait their turn in arrival order, within limits.
+const QUEUE_MAX = Number(process.env.FOUNDRY_NATIVE_QUEUE_MAX) || 8;
+const QUEUE_WAIT_MS = Number(process.env.FOUNDRY_NATIVE_QUEUE_WAIT_MS) || 180_000;
+const queue = createQueue({ max: QUEUE_MAX, waitMs: QUEUE_WAIT_MS });
 let current = null;
 let sequence = 0;
 
@@ -145,9 +148,36 @@ export async function nativeAdvancement(session, args, actor, itemId) {
     ...recovery });
 }
 
-async function runNative(session, request) {
-  if (running) throw new Error("Another native operation is running. Retry after it completes.");
-  running = true;
+/**
+ * Serialize async operations: each runs after the previous one, in arrival order. At most `max` may wait; one that
+ * waits longer than `waitMs` is refused without running (the order of the others is kept).
+ */
+export function createQueue({ max, waitMs }) {
+  let tail = Promise.resolve(), pending = 0;   // operations enqueued and not finished (the running one included)
+  return async function enqueue(operation) {
+    if (pending > max) throw new Error(`${pending - 1} native operations are already waiting. Retry later.`);
+    pending++;
+    const previous = tail;
+    let release;
+    tail = new Promise(resolve => { release = resolve; });
+    let timer;
+    const turn = await Promise.race([previous.then(() => true),
+      new Promise(resolve => { timer = setTimeout(() => resolve(false), waitMs); timer.unref?.(); })]);
+    clearTimeout(timer);
+    if (!turn) {
+      pending--;
+      previous.then(release);
+      throw new Error(`Native operation not started: waited more than ${Math.round(waitMs / 1000)} s for the previous ones.`);
+    }
+    try { return await operation(); } finally { pending--; release(); }
+  };
+}
+
+function runNative(session, request) {
+  return queue(() => runNativeNow(session, request));
+}
+
+async function runNativeNow(session, request) {
   const payload = { connection: { url: FOUNDRY, session: session.session, userId: session.userId, modules: MODULES }, request };
   try {
     if (current && (current.userId !== session.userId || Date.now() - current.started > MAX_AGE_MS)) stop(current);
@@ -165,7 +195,6 @@ async function runNative(session, request) {
     if (message.error) throw new Error(message.error);
     return message.result;
   } finally {
-    running = false;
     if (current) {
       const worker = current;
       worker.idle = setTimeout(() => stop(worker), IDLE_MS);
