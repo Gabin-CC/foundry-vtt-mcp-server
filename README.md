@@ -284,8 +284,10 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
   `hp` (`avg` or `max`) answers hit point steps without a record. Whatever the source cannot answer stays a decision,
   and every answer taken from it is listed in `recovered`.
 - **Recovery:** a native commit (`apply: true`) is wrapped in the MCP's recoverable actor snapshot.
-- **Enabling:** set `FOUNDRY_NATIVE_ADVANCEMENT=1` on the service. Its dependency (jsdom) is a regular dependency, installed by `npm ci`. It is
-  disabled by default. The engine is experimental, and the default `legacy` engine is unchanged.
+- **Enabling:** set `FOUNDRY_NATIVE_ADVANCEMENT=1` on the service. Its dependency (jsdom) is a regular dependency, installed by `npm ci`.
+  Once enabled, `native` is the default engine of every tool that has one; `engine: "legacy"` remains available
+  explicitly until the legacy engine is retired. A legacy-only option sent without `engine` is refused with that hint
+  (no silent fallback). Without the variable, the tools keep the legacy engine.
 
 ## Native game actions (experimental)
 

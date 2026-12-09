@@ -6,6 +6,7 @@ import { auditTranslation, searchText, findReferences } from "../corpus.mjs";
 import { handleTable, handleCards } from "../tables.mjs";
 import { applyDamage, resolveTarget } from "../targets.mjs";
 import { nativeApplyDamage } from "../native-actions.mjs";
+import { engineOf } from "../native-advancement.mjs";
 import { listSnapshots, showSnapshot, restoreSnapshot } from "../snapshots.mjs";
 import { packsOf, packIndex } from "../pack-catalog.mjs";
 import { out, postChat } from "../tool-context.mjs";
@@ -13,11 +14,10 @@ import { out, postChat } from "../tool-context.mjs";
 export async function runWorldActions({ fs, session, params, a, rulesAudience, runTool, profile = "legacy", bridgeReplies = false }) {
   switch (params.name) {
     case "apply_damage": {
-      if (a.engine === "native") {
+      if (engineOf(a) === "native") {
         const viewer = { _id: session.userId, role: session.user?.role };
         return out(await nativeApplyDamage(session, a, ref => resolveTarget(session, ref, { viewer })));
       }
-      if (a.engine !== undefined && a.engine !== "legacy") throw new Error("Unknown engine (legacy or native)");
       if (typeof a.proposal === "string" && /^n[0-9a-f]{10}$/.test(a.proposal)) {
         throw new Error(message("This proposal comes from use_item engine native: apply it with engine \"native\".",
           "Cette proposition vient de use_item engine native : l'appliquer avec engine \"native\"."));

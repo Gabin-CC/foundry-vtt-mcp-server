@@ -1,5 +1,5 @@
 import { GM_ROLE } from "../gm.mjs";
-import { nativeAdvancement, nativeSpellbook, withActorSnapshot } from "../native-advancement.mjs";
+import { engineOf, nativeAdvancement, nativeSpellbook, withActorSnapshot } from "../native-advancement.mjs";
 import { fetchUuid, requireBuildableClass2024 } from "../advancement.mjs";
 import { loadRoot2024 } from "../root-sources-2024.mjs";
 import { applyClassSpells, spellKey } from "../spells.mjs";
@@ -56,11 +56,11 @@ export async function runCharacterProgress({ fs, session, params, a, rulesAudien
     }
     case "progress_actor": {
       const actor = await findActor(fs, a.actor);
-      if (a.engine === "native") {
+      if (engineOf(a) === "native") {
         // One native class level (existing class via item, or a new class via class_source), then the class
         // spellbook decisions that this level opens (answered with complete_actor engine "native").
         const { engine, actor: _actor, item, class_source, level, choices, apply, choices_from, hp, ...rest } = a;
-        if (Object.keys(rest).length) throw new Error(`Unsupported option for the native progression: ${Object.keys(rest).join(", ")}`);
+        if (Object.keys(rest).length) throw new Error(`Unsupported option for the native progression: ${Object.keys(rest).join(", ")} (legacy option: pass engine "legacy")`);
         // choices_from: another character's recorded choices answer the steps they designate (resolved with the
         // user's own session: an actor this user may read).
         const recover = choices_from ? (await findActor(fs, choices_from))._id : undefined;
@@ -73,7 +73,6 @@ export async function runCharacterProgress({ fs, session, params, a, rulesAudien
           { actor: actor._id, engine: "native", ...(recover ? { choices_from: recover } : {}) }, actor);
         return out(result);
       }
-      if (a.engine !== undefined && a.engine !== "legacy") throw new Error("Unknown progression engine");
       const classes = (actor.items || []).filter(i => i.type === "class");
       if(a.choices_from){
         const original=await findActor(fs,a.choices_from);

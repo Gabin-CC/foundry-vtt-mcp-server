@@ -12,15 +12,14 @@ import { validateActor2024 } from "../actor-validate.mjs";
 import { planActorMigration2024 } from "../actor-migration-2024.mjs";
 import { sheet } from "../dnd5e.mjs";
 import { OUT, out, pick, findActor, scopedBuildValidation } from "../tool-context.mjs";
-import { nativeSpellbook, nativeBuild, withActorSnapshot } from "../native-advancement.mjs";
+import { engineOf, nativeSpellbook, nativeBuild, withActorSnapshot } from "../native-advancement.mjs";
 import { nativeSheet } from "../native-actions.mjs";
 
 export async function runCharacterBuild({ fs, session, params, a, rulesAudience, runTool }) {
   switch (params.name) {
     case "actor_sheet": {
       // Native read model: dnd5e's prepared data, serialised by the headless client (no MCP calculators).
-      if (a.engine === "native") return out(await nativeSheet(session, a, await findActor(fs, a.actor)));
-      if (a.engine !== undefined && a.engine !== "legacy") throw new Error("Unknown engine (legacy or native)");
+      if (engineOf(a) === "native") return out(await nativeSheet(session, a, await findActor(fs, a.actor)));
       // unités par défaut d'un acteur sans unités de mouvement : réglage « unités métriques » de dnd5e
       const metric = await fs.doc("get", "Setting", { query: { key: "dnd5e.metricLengthUnits" } })
         .then(r => { const v = r?.find(x => x.key === "dnd5e.metricLengthUnits")?.value; try { return JSON.parse(v); } catch { return v; } }).catch(() => null);
@@ -30,12 +29,11 @@ export async function runCharacterBuild({ fs, session, params, a, rulesAudience,
     case "complete_actor": {
       const actor = await findActor(fs, a.actor);
       if (actor.type !== "character") throw new Error("complete_actor requires a character.");
-      if (a.engine === "native") {
+      if (engineOf(a) === "native") {
         // choices_from: resolved with the user's own session (an actor this user may read).
         const args = a.choices_from ? { ...a, choices_from: (await findActor(fs, a.choices_from))._id } : a;
         return out(await withActorSnapshot(fs, actor, "complete_actor", a.apply === true, () => nativeSpellbook(session, args, actor)));
       }
-      if (a.engine !== undefined && a.engine !== "legacy") throw new Error("Unknown completion engine");
       const completion = await planCompletion(fs, actor);
       const planned = await stepsOf(fs, actor, completion, a.choices || {});
       const preview = { simulation: true, acteur: { id: actor._id, name: actor.name }, ...describeCompletion(completion),
@@ -65,11 +63,10 @@ export async function runCharacterBuild({ fs, session, params, a, rulesAudience,
         ...compareAdvancementSheets(sheet(source), sheet(target)) });
     }
     case "build_actor": {
-      if (a.engine === "native") {
+      if (engineOf(a) === "native") {
         const args = a.choices_from ? { ...a, choices_from: (await findActor(fs, a.choices_from))._id } : a;
         return out(await nativeBuild(session, args));
       }
-      if (a.engine !== undefined && a.engine !== "legacy") throw new Error("Unknown build engine");
       const newName = String(a.name || "").trim();
       if (!newName || newName.length > 100) throw new Error(message(
         "A new actor name (1–100 characters) is required.", "Un nom de fiche (1 à 100 caractères) est nécessaire."));

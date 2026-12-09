@@ -1,7 +1,7 @@
 // Native advancement entry point: disabled by default, strict arguments, no worker started on bad input.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nativeAdvancement, nativeSpellbook, nativeBuild } from "../src/native-advancement.mjs";
+import { nativeAdvancement, nativeSpellbook, nativeBuild, engineOf } from "../src/native-advancement.mjs";
 
 const session = { session: "s", userId: "u" };
 const actor = { _id: "a" };
@@ -51,5 +51,17 @@ test("native build: strict sources and arguments", async () => {
     await assert.rejects(nativeBuild(session, { ...ok, abilities: null }), /abilities must be an object/);
     await assert.rejects(nativeBuild(session, { ...ok, spells: "all" }), /Unsupported option/);
     await assert.rejects(nativeBuild(session, { ...ok, folder: "../x" }), /folder must be a folder ID/);
+  } finally { delete process.env.FOUNDRY_NATIVE_ADVANCEMENT; }
+});
+
+test("engine: native by default when the service enables it, legacy otherwise; explicit values kept", () => {
+  delete process.env.FOUNDRY_NATIVE_ADVANCEMENT;
+  assert.equal(engineOf({}), "legacy");
+  assert.equal(engineOf({ engine: "native" }), "native");
+  process.env.FOUNDRY_NATIVE_ADVANCEMENT = "1";
+  try {
+    assert.equal(engineOf({}), "native");
+    assert.equal(engineOf({ engine: "legacy" }), "legacy");
+    assert.throws(() => engineOf({ engine: "auto" }), /Unknown engine/);
   } finally { delete process.env.FOUNDRY_NATIVE_ADVANCEMENT; }
 });

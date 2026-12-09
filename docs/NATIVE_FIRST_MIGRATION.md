@@ -8,14 +8,14 @@
 
 | Tool | Native path | Status | Next step |
 | --- | --- | --- | --- |
-| `advance` | `engine: "native"`: one advancement (new item or next class level), dnd5e's steps and validators | Merged | Default to native after the reference-character parity runs |
+| `advance` | `engine: "native"`: one advancement (new item or next class level), dnd5e's steps and validators | Merged | Native by default (2026-12-09); legacy retirement (P7) |
 | `progress_actor` | `engine: "native"`: one class level or a new class, snapshot, then the spellbook decisions | Merged | Same |
 | `build_actor` | `engine: "native"`: species → background → class levels → spellbook; preview on in-memory clones | Merged | Starting equipment; then default to native |
 | `complete_actor` | `engine: "native"`: class spellbook (lists, slot levels, preparation formula and count; Pact Magic; Wizard spellbook) | Merged | Owed features/choices beyond spells |
 | `multiclass_actor` | Covered by `progress_actor` native (`class_source`) | Native path available | Retire after parity |
 | `rebuild_actor` | `build_actor` / `progress_actor` engine `native` with `choices_from`: the source's recorded choices answer dnd5e's steps, then dnd5e's checks | Native path available | Retire after the reference-character acceptance |
 | `advancement_blueprint`, `compare_actors` | — | Legacy | Comparison on prepared data (native read model) |
-| `actor_sheet` | `engine: "native"`: dnd5e's prepared actor data serialised by the worker, legacy keys | Native path available | Default to native; feed `compare_actors` |
+| `actor_sheet` | `engine: "native"`: dnd5e's prepared actor data serialised by the worker, legacy keys | Native path available | Native by default (2026-12-09); legacy retirement (P7) |
 | `validate_actor`, `edit_actor` | — | Legacy | Native read model (prepared actor data from the worker) |
 
 ## 2. Content (data, not code)
@@ -31,9 +31,9 @@
 
 | Area | Status | Native target |
 | --- | --- | --- |
-| `use_item`, `apply_damage` | Native path available (`engine: "native"`): `Activity#use` without dialogs, the activity's own attack/damage/healing/save rolls, proposals from dnd5e's attack card and damage tray, application by `Actor5e#applyDamage` and the effect tray; #156 targeting kept. Enchant, summon, transform, teleport and order activities are refused (not headless-safe) | Default to native after parity runs; then retire the MCP calculators |
-| `rest` | Native path available (`engine: "native"`): `Actor5e#shortRest` / `longRest` without dialogs, Hit Point Dice by `Actor5e#rollHitDie`, preview through `dnd5e.preRestCompleted`, snapshot | Default to native |
-| `roll`, `check` | Native path available (`engine: "native"`): `BasicRoll`; `Actor5e#rollAbilityCheck` / `rollSavingThrow` / `rollSkill` / `rollToolCheck`; initiative for existing combatants | Default to native |
+| `use_item`, `apply_damage` | Native path available (`engine: "native"`): `Activity#use` without dialogs, the activity's own attack/damage/healing/save rolls, proposals from dnd5e's attack card and damage tray, application by `Actor5e#applyDamage` and the effect tray; #156 targeting kept. Enchant, summon, transform, teleport and order activities are refused (not headless-safe) | Native by default (2026-12-09); legacy retirement (P7) |
+| `rest` | Native path available (`engine: "native"`): `Actor5e#shortRest` / `longRest` without dialogs, Hit Point Dice by `Actor5e#rollHitDie`, preview through `dnd5e.preRestCompleted`, snapshot | Native by default (2026-12-09); legacy retirement (P7) |
+| `roll`, `check` | Native path available (`engine: "native"`): `BasicRoll`; `Actor5e#rollAbilityCheck` / `rollSavingThrow` / `rollSkill` / `rollToolCheck`; initiative for existing combatants | Native by default (2026-12-09); legacy retirement (P7) |
 | `roll_table`, `cards`, `gm_combat`, `gm_music` | Legacy | `RollTable`, `Cards`, `Combat`, `Playlist` |
 | Generic CRUD, snapshots, rules corpus, paging | MCP specific | Keep |
 
@@ -45,4 +45,4 @@ are removed:
 - `synth.mjs` (runtime reconstruction of imported content), `cast.mjs` and `choice-recovery-2024` replays;
 - the MCP's slot, HP and AC calculators, once the native read model serves the read tools.
 
-The legacy engine stays the default until then: coexistence is explicit (`engine` parameter) and temporary.
+Since 2026-12-09 the native engine is the default wherever the service enables it (`FOUNDRY_NATIVE_ADVANCEMENT=1`, as in production); `engine: "legacy"` is explicit and temporary until the retirement above.

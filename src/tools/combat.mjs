@@ -8,14 +8,7 @@ import { actorRollData, spentAfterRest } from "../uses.mjs";
 import { rollFormula, checkBonus, sheet, slotMax, useItem, withEffects } from "../dnd5e.mjs";
 import { num0, out, findActor, findItem, postChat, esc } from "../tool-context.mjs";
 import { nativeRoll, nativeCheck, nativeUse, nativeRest, prepareNativeRest } from "../native-actions.mjs";
-import { withActorSnapshot } from "../native-advancement.mjs";
-
-// engine "native": the action runs in the headless Foundry client (dnd5e); "legacy" (default): the MCP's own code.
-function engineOf(a) {
-  if (a.engine === undefined || a.engine === "legacy") return "legacy";
-  if (a.engine === "native") return "native";
-  throw new Error("Unknown engine (legacy or native)");
-}
+import { withActorSnapshot, engineOf } from "../native-advancement.mjs";
 
 export async function runCombat({ fs, session, params, a, rulesAudience, runTool }) {
   switch (params.name) {

@@ -85,6 +85,16 @@ function recoveryOptions(args) {
   return { recover: args.choices_from, hp: args.hp };
 }
 
+/**
+ * Engine of a tool call: native by default when the service enables it (FOUNDRY_NATIVE_ADVANCEMENT=1), legacy
+ * otherwise; "legacy" stays available explicitly until the legacy engine is retired.
+ */
+export function engineOf(a) {
+  if (a.engine === undefined) return process.env.FOUNDRY_NATIVE_ADVANCEMENT === "1" ? "native" : "legacy";
+  if (a.engine === "native" || a.engine === "legacy") return a.engine;
+  throw new Error('Unknown engine: "native" or "legacy"');
+}
+
 export function assertNativeEnabled(session) {
   if (process.env.FOUNDRY_NATIVE_ADVANCEMENT !== "1") {
     throw new Error("The native client is disabled on this MCP service (FOUNDRY_NATIVE_ADVANCEMENT).");
@@ -96,7 +106,7 @@ export function assertNativeEnabled(session) {
 export async function nativeSpellbook(session, args, actor) {
   assertNativeEnabled(session);
   const allowed = new Set(["actor", "engine", "choices", "apply", "choices_from"]);
-  if (Object.keys(args).some(key => !allowed.has(key))) throw new Error("Unsupported option for the native spellbook");
+  if (Object.keys(args).some(key => !allowed.has(key))) throw new Error(`Unsupported option for the native spellbook: ${Object.keys(args).filter(key => !allowed.has(key)).join(", ")} (legacy option: pass engine "legacy")`);
   const { recover } = recoveryOptions(args);
   if (args.apply !== undefined && typeof args.apply !== "boolean") throw new Error("apply must be a boolean");
   if (args.choices !== undefined && (typeof args.choices !== "object" || args.choices === null || Array.isArray(args.choices))) {
@@ -110,7 +120,7 @@ export async function nativeBuild(session, args) {
   assertNativeEnabled(session);
   const allowed = new Set(["name", "engine", "class_source", "species_source", "background_source", "level", "abilities", "choices", "apply", "folder",
     "choices_from", "hp"]);
-  if (Object.keys(args).some(key => !allowed.has(key))) throw new Error("Unsupported option for the native build");
+  if (Object.keys(args).some(key => !allowed.has(key))) throw new Error(`Unsupported option for the native build: ${Object.keys(args).filter(key => !allowed.has(key)).join(", ")} (legacy option: pass engine "legacy")`);
   const recovery = recoveryOptions(args);
   const uuid = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9_-]+$/;
   for (const key of ["class_source", "species_source", "background_source"]) {
@@ -132,7 +142,7 @@ export async function nativeBuild(session, args) {
 export async function nativeAdvancement(session, args, actor, itemId) {
   assertNativeEnabled(session);
   const allowed = new Set(["actor", "engine", "source", "item", "choices", "level", "apply", "choices_from", "hp"]);
-  if (Object.keys(args).some(key => !allowed.has(key))) throw new Error("Unsupported option for native advancement");
+  if (Object.keys(args).some(key => !allowed.has(key))) throw new Error(`Unsupported option for native advancement: ${Object.keys(args).filter(key => !allowed.has(key)).join(", ")} (legacy option: pass engine "legacy")`);
   const recovery = recoveryOptions(args);
   if (recovery.recover === actor._id) throw new Error("choices_from must be another character");
   const uuid = args.source?.uuid;

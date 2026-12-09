@@ -18,7 +18,7 @@ const proposals = new Map();
 const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
 function only(args, allowed, label) {
   const extra = Object.keys(args).filter(k => !allowed.includes(k));
-  if (extra.length) throw new Error(`Unsupported option for the native ${label}: ${extra.join(", ")}`);
+  if (extra.length) throw new Error(`Unsupported option for the native ${label}: ${extra.join(", ")} (legacy option: pass engine "legacy")`);
 }
 function boolean(args, ...keys) {
   for (const key of keys) if (args[key] !== undefined && typeof args[key] !== "boolean") throw new Error(`${key} must be a boolean`);
