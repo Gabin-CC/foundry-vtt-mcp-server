@@ -23,7 +23,7 @@ test("arguments are validated before any worker starts", async () => {
       [{ actor: "a", item: "c", level: 1 }, /Explicit target class level/],
       [{ actor: "a", item: "c", level: 21 }, /Explicit target class level/],
       [{ actor: "a", source: { uuid: CLASS }, apply: "yes" }, /apply must be a boolean/],
-      [{ actor: "a", source: { uuid: CLASS }, choices_from: "Aurel" }, /choices_from must be an actor ID/],
+      [{ actor: "a", source: { uuid: CLASS }, choices_from: "Some Name" }, /choices_from must be an actor ID/],
       [{ actor: "a", source: { uuid: CLASS }, hp: "roll" }, /hp must be "avg" or "max"/]
     ];
     for (const [args, error] of bad) await assert.rejects(nativeAdvancement(session, args, actor, "c"), error);

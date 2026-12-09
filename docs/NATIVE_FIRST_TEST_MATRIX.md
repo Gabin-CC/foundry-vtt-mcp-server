@@ -8,7 +8,7 @@
 ## 1. Class coverage, levels 1 → 20 (native engine)
 
 Each run starts from a blank character. dnd5e's `AdvancementManager` adds the class (`forNewItem`) and then
-every level (`forLevelChange`). The native spellbook (`complete_actor` engine `native`) follows.
+every level (`forLevelChange`). The native spellbook (`complete_actor`) follows.
 
 | Class (dnd5e base) | Reached | Time | Subclass used | Decisions answered | Spellbook |
 | --- | --- | --- | --- | --- | --- |

@@ -15,11 +15,14 @@ ownership enforcement. Generic synthetic token mechanics and bulk scene-token re
 ## Inventory
 
 `edit_actor` accepts `quantities`, a map of exact owned item IDs to positive
-integer quantities. Preview is the default, with a pre-write snapshot and
-post-write verification on apply. Players may reduce stock; a GM may increase
-it. Class, feat and spell quantities, changing containers' quantity, and
-deleting the last item are not supported. Equipment/quantity edits work for
-multiclass characters with 2024 classes; prepared spell edits use each class’s own limits, not shared multiclass slots. Cleric, Druid and Wizard may change their owned prepared spells; Paladin and Ranger may replace at most one per call. Level-up-only classes are refused. The appropriate Long Rest is assumed; elapsed time and repeated calls are not tracked.
+integer quantities, next to `equipment` and `prepared_spells`. It runs on the
+native engine: the changes go through dnd5e's item documents in the headless
+client, previewed by default on an in-memory clone, with a pre-write snapshot on
+apply. Players may reduce stock; a GM may increase it. Spell preparation is
+bounded by dnd5e's own prepared maximum per class; always-prepared spells and
+spells whose spellcasting method does not prepare are refused. Former MCP rules
+(Paladin/Ranger one swap per call, Long Rest timing, proficiency and shield
+checks) were retired with the legacy engine.
 
 In focused mode, `give_loot` targeting a character is limited to descriptive
 loot and integer standard currency changes, rather than fabricated functional
