@@ -2,7 +2,9 @@ import { fork } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { FOUNDRY } from "./foundry.mjs";
 import { saveSnapshot, finalizeActorSnapshot } from "./snapshots.mjs";
-import { captureActorState } from "./actor-progress.mjs";
+import { captureActorState, sameActorState } from "./actor-progress.mjs";
+import { levelFor, LEVEL, isStub } from "./access.mjs";
+import { withWorldTransaction } from "./world-transaction.mjs";
 
 // A booted headless client costs ~15 s and ~0.7–0.8 GB: keep at most one, for one Foundry user, while it is
 // in use. It is reused only for the same user, stopped after an idle delay or a maximum age, and never
@@ -33,7 +35,7 @@ function stop(worker) {
   if (current === worker) current = null;
 }
 
-function spawn(userId) {
+function spawn(userId, sessionId, role, worldId) {
   const child = fork(new URL("../native-client/worker.mjs", import.meta.url), {
     // Node permission model: module code runs here with Node APIs, so the worker may only read its own
     // directory (no MCP configuration or secrets), write nothing and start no process. Network stays open
@@ -44,7 +46,7 @@ function spawn(userId) {
     env: { PATH: process.env.PATH, LANG: "C.UTF-8" },
     stdio: ["ignore", "ignore", "ignore", "ipc"]
   });
-  const worker = { child, userId, started: Date.now(), pending: new Map() };
+  const worker = { child, userId, sessionId, role, worldId, started: Date.now(), pending: new Map() };
   child.on("message", message => {
     const pending = worker.pending.get(message?.id);
     if (!pending) return;
@@ -71,7 +73,15 @@ function send(worker, payload) {
       resolve({ error: "Native operation timed out. Inspect the actor before retrying a commit.", timeout: true });
     }, REQUEST_MS);
     worker.pending.set(id, message => { clearTimeout(timer); resolve(message); });
-    worker.child.send({ id, ...payload });
+    const failed = () => {
+      const pending = worker.pending.get(id);
+      if (!pending) return;
+      worker.pending.delete(id);
+      stop(worker);
+      pending({ error: "Native IPC failed; operation outcome uncertain. Inspect Foundry before retrying." });
+    };
+    try { worker.child.send({ id, ...payload }, error => { if (error) failed(); }); }
+    catch { failed(); }
   });
 }
 
@@ -144,7 +154,7 @@ export async function nativeAdvancement(session, args, actor, itemId) {
     throw new Error("Explicit target class level (2–20) required");
   }
   if (args.apply !== undefined && typeof args.apply !== "boolean") throw new Error("apply must be a boolean");
-  return runNative(session, { actorId: actor._id, sourceUuid: uuid, itemId, choices: args.choices, apply: args.apply === true, level: args.level,
+  return runNative(session, { kind: "advancement", actorId: actor._id, sourceUuid: uuid, itemId, choices: args.choices, apply: args.apply === true, level: args.level,
     ...recovery });
 }
 
@@ -178,21 +188,21 @@ function runNative(session, request) {
 }
 
 async function runNativeNow(session, request) {
-  const payload = { connection: { url: FOUNDRY, session: session.session, userId: session.userId, modules: MODULES }, request };
+  const payload = { connection: { url: FOUNDRY, session: session.session, userId: session.userId, role: session.user?.role, worldId: session.world?.id, modules: MODULES }, request };
   try {
-    if (current && (current.userId !== session.userId || Date.now() - current.started > MAX_AGE_MS)) stop(current);
+    if (current && (current.userId !== session.userId || current.sessionId !== session.session || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
     let message;
     for (let attempt = 0; attempt < 2; attempt++) {
-      current ??= spawn(session.userId);
+      current ??= spawn(session.userId, session.session, session.user?.role, session.world?.id);
       clearTimeout(current.idle);
       message = await send(current, payload);
       // A lost connection or a client bound elsewhere is restarted once; operation errors are not retried.
-      if (!message.restart || message.timeout) break;
+      if (!message.notStarted || !message.restart || message.timeout) break;
       stop(current);
     }
     // An action stopped by the worker's headless guard is answered, then its client is replaced (never retried).
-    if (message.recycle) stop(current);
-    if (message.error) throw new Error(message.error);
+    if (message.recycle || message.restart || message.error) stop(current);
+    if (message.error) throw new Error(message.error + (message.notStarted ? " (operation not started)" : " (outcome uncertain; inspect Foundry before retrying)"));
     return message.result;
   } finally {
     if (current) {
@@ -213,14 +223,31 @@ export async function nativeOperation(session, request) {
  * Run a native operation; a commit (apply=true) is wrapped in the MCP's recoverable actor snapshot. Previews and decision rounds write nothing and take no snapshot.
  */
 export async function withActorSnapshot(fs, actor, tool, apply, operation) {
-  if (!apply) return operation();
-  const snapshot = await saveSnapshot(fs, tool, `${actor.name}: native ${tool}`,
-    [{ action: "actor_state", type: "Actor", actor_id: actor._id, before: captureActorState(actor) }]);
-  try {
-    const result = await operation();
-    return { ...result, snapshot };
-  } finally {
-    const fresh = (await fs.doc("get", "Actor", { query: { _id: actor._id } }))?.[0];
-    if (fresh) await finalizeActorSnapshot(snapshot, actor._id, captureActorState(fresh));
-  }
+  return withWorldTransaction(async () => {
+    if (!apply) return operation();
+    const read = async () => {
+      const fresh = (await fs.doc("get", "Actor", { query: { _id: actor._id } }))?.find(x => x._id === actor._id);
+      if (!fresh || isStub(fresh) || levelFor(fresh, { _id: fs.userId, role: fs.user?.role }) < LEVEL.OWNER)
+        throw new Error("Actor unavailable or ownership revoked.");
+      return fresh;
+    };
+    const before = captureActorState(await read());
+    const snapshot = await saveSnapshot(fs, tool, `${actor.name}: native ${tool}`,
+      [{ action: "actor_state", type: "Actor", actor_id: actor._id, before }]);
+    // Recheck after durable capture. This detects some external edits, not an atomic server CAS.
+    if (!sameActorState(before, captureActorState(await read())))
+      throw new Error("Actor changed during snapshot capture; operation not started. Snapshot: " + snapshot);
+    let result;
+    try {
+      result = await operation();
+      if (!result || !["committed", "applied", "preview", "decision_required"].includes(result.status) && result.status !== undefined)
+        throw new Error("Unexpected native result; inspect actor.");
+      const after = captureActorState(await read());
+      await finalizeActorSnapshot(snapshot, actor._id, after);
+      return { ...result, snapshot, snapshot_status: "observed", automatic_restore: false };
+    } catch (error) {
+      // Never promote a post-error read to an authoritative post-commit state.
+      throw new Error("Native operation outcome uncertain. Recovery snapshot: " + snapshot + ". Inspect Foundry before retrying. " + error.message);
+    }
+  });
 }
