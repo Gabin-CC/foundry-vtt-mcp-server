@@ -222,6 +222,24 @@ function originOf(item) {
     classIdentifier: origin.system?.classIdentifier ?? undefined } : undefined;
 }
 
+// Open trait slots as dnd5e's TraitAdvancement#availableChoices presents them to a player: a grant the actor already
+// has, with nothing left to give, is dropped; when the advancement allows replacements, each such grant becomes a pick
+// among the remaining traits of the same kind (e.g. any other skill).
+export async function traitSlots(adv) {
+  const { available, choices } = await adv.unfulfilledChoices();
+  const slots = available.map(a => ({ kind: a.type, choiceIdx: a.choiceIdx, set: a.choices.asSet() }));
+  const open = slots.filter(slot => slot.set.size > 0);
+  const emptied = slots.length - open.length;
+  if (emptied && adv.configuration.allowReplacements) {
+    const represented = [...adv.representedTraits()];
+    if (represented.length === 1) {
+      const any = choices.filter(new Set(represented.map(t => `${t}:*`)), { inplace: false }).asSet();
+      for (let i = 0; i < emptied && any.size; i++) open.push({ kind: "replacement", set: any });
+    }
+  }
+  return open;
+}
+
 /** Structured description of a pending choice, using dnd5e's own option sources. */
 export async function describeStep(step) {
   const { flow } = step;
@@ -240,14 +258,13 @@ export async function describeStep(step) {
   try {
     switch (type) {
       case "Trait": {
-        // Open slots exactly as dnd5e counts them: one entry per pick, smallest option sets first.
-        const { available } = await adv.unfulfilledChoices();
+        // Open slots exactly as dnd5e presents them (traitSlots): one entry per pick, smallest option sets first.
         const groups = [];
-        for (const a of available) {
-          const options = [...a.choices.asSet()];
-          const sig = `${a.type}|${a.choiceIdx ?? ""}|${options.join(",")}`;
+        for (const slot of await traitSlots(adv)) {
+          const options = [...slot.set];
+          const sig = `${slot.kind}|${slot.choiceIdx ?? ""}|${options.join(",")}`;
           const g = groups.find(g => g.sig === sig);
-          if (g) g.count += 1; else groups.push({ sig, kind: a.type, count: 1, options });
+          if (g) g.count += 1; else groups.push({ sig, kind: slot.kind, count: 1, options });
         }
         d.choices = groups.map(({ kind, count, options }) => ({ kind, count,
           options: options.map(k => ({ key: k, label: traitLabel(k, config.type) })) }));
@@ -374,12 +391,12 @@ export async function validateDecision(step, value, d) {
       if (!Array.isArray(keys)) return ["chosen must be an array of option keys"];
       if (new Set(keys).size !== keys.length) errors.push("the same option is chosen twice");
       // dnd5e's own fulfilment rule (Trait#unfulfilledChoices): each key fills the first open slot that offers it.
-      const { available } = await adv.unfulfilledChoices();
-      const open = available.map(a => a.choices.asSet());
+      const slots = await traitSlots(adv);
+      const open = slots.map(slot => slot.set);
       for (const k of keys) {
         const i = open.findIndex(s => s.has(k));
         if (i >= 0) open.splice(i, 1);
-        else errors.push(available.some(a => a.choices.asSet().has(k)) ? `too many choices (${k})` : `${k} is not an allowed option`);
+        else errors.push(slots.some(slot => slot.set.has(k)) ? `too many choices (${k})` : `${k} is not an allowed option`);
       }
       if (!errors.length && open.length) errors.push(`${open.length} choice(s) missing`);
       break;
