@@ -2,6 +2,7 @@
 import { createRequire } from "node:module";
 import { ChatHistory } from "./chat-history.mjs";
 import { message } from "./i18n.mjs";
+import { withMutationTransport, notStarted, hasWorldTransaction, markTransactionUncertain } from "./world-transaction.mjs";
 const require = createRequire(import.meta.url);
 const { io } = require("socket.io-client");
 
@@ -31,7 +32,8 @@ function connectSocket(session) {
 
 const emit = (socket, ev, ...args) => new Promise((resolve, reject) => {
   const t = setTimeout(() => reject(new Error(`Timeout ${ev}`)), 30000);
-  socket.emit(ev, ...args, r => { clearTimeout(t); resolve(r); });
+  try { socket.emit(ev, ...args, r => { clearTimeout(t); resolve(r); }); }
+  catch (error) { clearTimeout(t); reject(error); }
 });
 
 export class FoundrySession {
@@ -79,10 +81,11 @@ export class FoundrySession {
   get alive() { return this.socket?.connected; }
   /** Événement socket relayé par le serveur Foundry aux autres clients (shareImage, showEntry, pause, pullToScene…). */
   broadcast(ev, ...args) {
-    return new Promise(resolve => {
-      const t = setTimeout(() => resolve(null), 3000);
-      this.socket.emit(ev, ...args, r => { clearTimeout(t); resolve(r ?? true); });
-    });
+    return withMutationTransport(this, "broadcast:" + ev, () => new Promise((resolve, reject) => {
+      const t = setTimeout(() => hasWorldTransaction() ? reject(new Error("Foundry broadcast acknowledgement lost")) : resolve(null), 3000);
+      try { this.socket.emit(ev, ...args, r => { clearTimeout(t); resolve(r ?? true); }); }
+      catch (error) { clearTimeout(t); reject(error); }
+    }));
   }
   close() {
     if (this._chatSocket) {
@@ -134,12 +137,24 @@ export class FoundrySession {
         return this._chatHistory.since(threshold);
       }
     }
-    const r = await emit(this.socket, "modifyDocument", { type, action, operation });
-    if (r?.error) throw new Error(r.error.message || JSON.stringify(r.error));
-    if (type === "ChatMessage" && ["create", "update", "delete"].includes(action)) {
-      this._chatHistory?.observe({ type, action, result: r?.result ?? r?.results });
-    }
-    return r?.result ?? r?.results;
+    const request = async () => {
+      const r = await emit(this.socket, "modifyDocument", { type, action, operation });
+      if (r?.error) throw new Error(r.error.message || JSON.stringify(r.error));
+      const result = r?.result ?? r?.results;
+      if (hasWorldTransaction() && action !== "get") {
+        if (!Array.isArray(result)) throw new Error("Foundry document mutation acknowledgement incomplete.");
+        const requested = action === "create" ? operation.data : action === "update" ? operation.updates : action === "delete" ? operation.ids : null;
+        if (Array.isArray(requested) && requested.length !== result.length) {
+          markTransactionUncertain();
+          throw new Error("Foundry document mutation acknowledgement count differs from request; inspect possible partial write.");
+        }
+      }
+      if (type === "ChatMessage" && ["create", "update", "delete"].includes(action)) {
+        this._chatHistory?.observe({ type, action, result });
+      }
+      return result;
+    };
+    return action === "get" ? request() : withMutationTransport(this, "document:" + action + ":" + type, request);
   }
   /**
    * Données du monde (liste des compendiums…). Foundry ≥ 14.371 limite la fréquence de la requête « world » :
@@ -173,18 +188,27 @@ export class FoundrySession {
     throw new Error("Fresh Foundry pack authorization unavailable (rate limited)");
   }
   async files(data, options = {}) {
-    const r = await emit(this.socket, "manageFiles", data, options);
-    if (r?.error) throw new Error(r.error);
-    return r;
+    const request = async () => {
+      const r = await emit(this.socket, "manageFiles", data, options);
+      if (r?.error) {
+        if (data.action === "createDirectory" && /exists/i.test(String(r.error))) throw notStarted(String(r.error));
+        throw new Error(r.error);
+      }
+      if (hasWorldTransaction() && r == null) throw new Error("Foundry file operation acknowledgement incomplete.");
+      return r;
+    };
+    return data.action === "browse" ? request() : withMutationTransport(this, "files:" + data.action, request);
   }
   async upload(target, filename, buffer, mime) {
     try { await this.files({ action: "createDirectory", storage: "data", target }); } catch (e) { if (!/exists/i.test(e.message)) throw e; }
     const fd = new FormData();
     fd.append("source", "data"); fd.append("target", target);
     fd.append("upload", new Blob([buffer], { type: mime || "application/octet-stream" }), filename);
+    return withMutationTransport(this, "upload", async () => {
     const r = await fetch(`${FOUNDRY}/upload`, { method: "POST", headers: { cookie: `session=${this.session}`, "sec-fetch-site": "same-origin" }, body: fd });
     const j = await r.json().catch(() => ({}));
     if (j.error || !j.path) throw new Error(j.error || j.message || message(`Upload failed (${r.status})`, `Upload échoué (${r.status})`));
     return j.path;
+    });
   }
 }

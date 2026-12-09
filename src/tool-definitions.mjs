@@ -38,18 +38,18 @@ export const TOOL_DEFINITIONS = [
       type: typeProp, pack: packProp, parent: parentProp, data: { type: "array", items: { type: "object" } },
       warn_packs: { type: "array", items: { type: "string" }, description: "Compendiums où chercher une entrée de même nom quand un objet créé n'a ni activité ni effet (défaut : principaux compendiums du monde et de dnd5e 2024)" } } } },
   { name: "update_documents",
-    description: "Modifie des documents. Chaque update contient _id + les champs à changer en notation pointée, ex. {\"_id\":\"abc\",\"system.abilities.str.value\":10}. dry_run = aperçu avant/après ; sinon un instantané des valeurs d'origine est gardé (outil snapshots pour restaurer).",
+    description: "Modifie des documents. Chaque update contient _id + les champs à changer en notation pointée, ex. {\"_id\":\"abc\",\"system.abilities.str.value\":10}. dry_run = aperçu avant/après ; sinon un instantané des valeurs d'origine est gardé (outil snapshots pour examiner la récupération).",
     inputSchema: { type: "object", required: ["type", "updates"], properties: {
       type: typeProp, pack: packProp, parent: parentProp, updates: { type: "array", items: { type: "object" } },
       dry_run: { type: "boolean", description: "Aperçu avant/après de chaque champ, sans rien modifier" } } } },
-  { name: "delete_documents", description: "Supprime des documents. Un instantané complet est gardé côté serveur (restauration : outil snapshots).",
+  { name: "delete_documents", description: "Supprime des documents. Un instantané complet est gardé côté serveur (récupération : outil snapshots).",
     inputSchema: { type: "object", required: ["type", "ids"], properties: {
       type: typeProp, pack: packProp, parent: parentProp, ids: { type: "array", items: { type: "string" } },
       dry_run: { type: "boolean", description: "Liste ce qui serait supprimé, sans supprimer" } } } },
-  { name: "snapshots", description: "Instantanés de restauration pris automatiquement avant les mises à jour, suppressions, traductions et progressions de personnage. list (les plus récents), show (détail avant/après), restore (dry_run pour un aperçu ; restauration annulable). Une progression ne peut être restaurée si la fiche a été modifiée depuis.",
+  { name: "snapshots", description: "Instantanés de récupération : list, show, restore avec dry_run=true (aperçu consultatif, sans écriture). Toute restauration en ligne est refusée : Foundry ne fournit pas ici de protection atomique contre les modifications concurrentes externes.",
     inputSchema: { type: "object", properties: {
       action: { type: "string", enum: ["list", "show", "restore"], default: "list" }, id: { type: "string", description: "Identifiant de l'instantané (show/restore)" },
-      dry_run: { type: "boolean", description: "restore : aperçu sans rien modifier" }, tool: { type: "string", description: "list : filtrer par outil d'origine" },
+      dry_run: { type: "boolean", description: "restore : true obligatoire, aperçu sans rien modifier" }, tool: { type: "string", description: "list : filtrer par outil d'origine" },
       limit: { type: "number", default: 30 } } } },
   { name: "actor_sheet", description: "Fiche d'un personnage/PNJ telle que dnd5e la prépare (moteur natif : client Foundry sans navigateur) : niveau, maîtrise, caractéristiques et sauvegardes, compétences avec totaux et passifs, CA, PV, vitesses, sens, incantation, emplacements, sorts, objets et aptitudes avec utilisations restantes/max et leurs _id, ressources, défenses, états.",
     inputSchema: { type: "object", required: ["actor"], properties: { actor: { type: "string", description: "Nom ou _id de l'acteur" } } } },
@@ -156,7 +156,7 @@ export const TOOL_DEFINITIONS = [
       choices_from: { type: "string", description: "Acteur source lisible et distinct ; ses choix enregistrés (valeurs d'avancement dnd5e) répondent aux étapes qu'ils désignent, après les mêmes contrôles qu'une décision ; le reste est demandé." },
       hp: { type: "string", enum: ["avg", "max"], description: "Points de vie des étapes que la source (choices_from) n'a pas enregistrées" },
       apply: { type: "boolean", default: false, description: "false : aperçu sans écriture ; true : écrire avec instantané" } } } },
-  { name: "progress_actor", description: "Progression D&D 2024 par le moteur natif : un niveau de classe par appel (classe existante via item, ou nouvelle classe, y compris multiclasse, via class_source), exécuté par le gestionnaire d'avancement de dnd5e ; décisions par step.key ; après écriture, renvoie les décisions de grimoire à donner à complete_actor. Aperçu par défaut, instantané récupérable.",
+  { name: "progress_actor", description: "Progression D&D 2024 par le moteur natif : un niveau de classe par appel (classe existante via item, ou nouvelle classe, y compris multiclasse, via class_source), exécuté par le gestionnaire d'avancement de dnd5e ; décisions par step.key ; après écriture, renvoie les décisions de grimoire à donner à complete_actor. Aperçu par défaut, instantané de récupération (pas de restauration automatique).",
     inputSchema: { type: "object", required: ["actor"], properties: {
       actor: { type: "string", description: "Identifiant ou nom exact du personnage existant" },
       item: { type: "string", description: "Identifiant ou nom de la classe existante ; exclusif avec class_source." },
