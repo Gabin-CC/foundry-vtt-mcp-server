@@ -1,5 +1,6 @@
 /** Recoverable actor state for snapshots taken before character writes (native commits, give_loot). */
 
+import { isDeepStrictEqual } from "node:util";
 const copy = value => structuredClone(value);
 const FIELDS = ["name", "img", "system", "flags", "effects"];
 const unsafe = new Set(["__proto__", "constructor", "prototype"]);
@@ -19,7 +20,7 @@ export function captureActorState(actor) {
       .sort((a, b) => a._id.localeCompare(b._id)) };
 }
 
-export const sameActorState = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export const sameActorState = (a, b) => isDeepStrictEqual(a, b);
 
 function diff(current, wanted, prefix = "", patch = {}) {
   if (JSON.stringify(current) === JSON.stringify(wanted)) return patch;

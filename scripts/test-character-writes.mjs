@@ -122,7 +122,7 @@ test("edit_actor arguments: owned item IDs, typed values, something to change", 
   ]) assert.throws(() => validateNativeEdit(args), error, JSON.stringify(args));
 });
 
-test("a native commit is wrapped in a snapshot that restores the exact actor state", async () => {
+test("a native commit is wrapped in recovery evidence; online restore is refused", async () => {
   const f = fixture();
   const before = captureActorState(f.actor);
   // Stand-in for a worker commit: dnd5e writes through Foundry, seen here as document updates.
@@ -133,8 +133,12 @@ test("a native commit is wrapped in a snapshot that restores the exact actor sta
   assert.equal(result.status, "committed");
   assert.ok(result.snapshot);
   assert.equal(f.actor.items.find(i => i._id === SHIELD).system.equipped, false);
-  await call(f.fs, "snapshots", { action: "restore", id: result.snapshot });
-  assert.deepEqual(captureActorState(f.actor), before);
+  const post = captureActorState(f.actor);
+  const previewRestore = await call(f.fs, "snapshots", { action: "restore", id: result.snapshot, dry_run: true });
+  assert.equal(previewRestore.automatic_restore, false);
+  assert.equal((await handleTool(f.fs, { name: "snapshots", arguments: { action: "restore", id: result.snapshot } })).isError, true);
+  assert.deepEqual(captureActorState(f.actor), post);
+  assert.notDeepEqual(post, before);
   // A preview takes no snapshot.
   const preview = await withActorSnapshot(f.fs, f.actor, "edit_actor", false, async () => ({ status: "preview" }));
   assert.equal(preview.snapshot, undefined);
@@ -164,8 +168,11 @@ test("exact inventory acquisition is GM-only, preview-first, exact-source and re
     assert.equal(i.system.equipped,false);
     assert.equal(i.system.attuned,false);
     assert.equal(i._stats.compendiumSource,uuid);
-    await call(f.fs,"snapshots",{action:"restore",id:applied.instantane});
-    assert.deepEqual(captureActorState(f.actor),before);
+    const post = captureActorState(f.actor);
+    assert.equal((await call(f.fs,"snapshots",{action:"restore",id:applied.instantane,dry_run:true})).automatic_restore,false);
+    assert.equal((await handleTool(f.fs,{name:"snapshots",arguments:{action:"restore",id:applied.instantane}})).isError,true);
+    assert.deepEqual(captureActorState(f.actor),post);
+    assert.notDeepEqual(post,before);
     f.writes.length=0;
     for(const entries of [[{uuid,overrides:{name:"Fake"}}],[{uuid:"Compendium.world.fake.Item."+sid}],[{uuid,quantity:0}]]){
       const r=await handleTool(f.fs,{name:"give_loot",arguments:{actor:AID,compendium_items:entries,apply:true}});

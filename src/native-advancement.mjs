@@ -184,7 +184,7 @@ export function createQueue({ max, waitMs }) {
 }
 
 function runNative(session, request) {
-  return queue(() => runNativeNow(session, request));
+  return withWorldTransaction(() => queue(() => runNativeNow(session, request)));
 }
 
 async function runNativeNow(session, request) {
@@ -240,9 +240,14 @@ export async function withActorSnapshot(fs, actor, tool, apply, operation) {
     let result;
     try {
       result = await operation();
-      if (!result || !["committed", "applied", "preview", "decision_required"].includes(result.status) && result.status !== undefined)
-        throw new Error("Unexpected native result; inspect actor.");
       const after = captureActorState(await read());
+      if (["preview", "decision_required", "invalid_decision", "no_change"].includes(result?.status)) {
+        if (!sameActorState(before, after)) throw new Error("Non-commit result but actor changed; inspect actor.");
+        await finalizeActorSnapshot(snapshot, actor._id, after);
+        return { ...result, snapshot, snapshot_status: "observed_no_change", automatic_restore: false };
+      }
+      if (!["committed", "rested"].includes(result?.status))
+        throw new Error("Unexpected native result: " + (result?.status ?? "missing") + "; inspect actor.");
       await finalizeActorSnapshot(snapshot, actor._id, after);
       return { ...result, snapshot, snapshot_status: "observed", automatic_restore: false };
     } catch (error) {

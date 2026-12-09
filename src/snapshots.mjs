@@ -11,7 +11,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { levelFor, LEVEL, isStub } from "./access.mjs";
 import { message } from "./i18n.mjs";
-import { captureActorState, restoreActorState } from "./actor-progress.mjs";
+import { restoreActorState } from "./actor-progress.mjs";
 import { noteSnapshot, withWorldTransaction } from "./world-transaction.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -91,14 +91,22 @@ async function atomicSnapshotWrite(id, value) {
 async function ensureDir() { await fsp.mkdir(snapshotDir(), { recursive: true, mode: 0o700 }); }
 const file = id => path.join(snapshotDir(), `${id}.json`);
 
-async function prune() {
+async function prune(protectedId) {
   try {
     const dir = snapshotDir();
     const names = (await fsp.readdir(dir)).filter(n => n.endsWith(".json")).sort();   // id = horodatage en tête
     const old = Date.now() - KEEP_DAYS * 86400000;
     const drop = names.slice(0, Math.max(0, names.length - KEEP));
     for (const n of names) if (Number(n.slice(0, 13)) < old && !drop.includes(n)) drop.push(n);
-    for (const n of drop) await fsp.unlink(path.join(dir, n)).catch(() => {});
+    for (const n of drop) {
+      if (n === protectedId + ".json") continue;
+      // Preserve unfinished actor snapshots (including uncertain outcomes) for manual investigation.
+      try {
+        const saved = JSON.parse(await fsp.readFile(path.join(dir, n), "utf8"));
+        if (saved.ops?.some(o => o.action === "actor_state" && !o.after)) continue;
+        await fsp.unlink(path.join(dir, n));
+      } catch { /* unreadable evidence is not discarded automatically */ }
+    }
   } catch { /* dossier absent */ }
 }
 
@@ -118,7 +126,7 @@ export async function saveSnapshot(fs, tool, label, ops) {
   finally { await handle.close(); }
   await syncDirectory();
   noteSnapshot(id);
-  prune();
+  await prune(id);
   return id;
 }
 
@@ -157,7 +165,7 @@ function inverseUpdates(o) {
     return u;
   });
 }
-const summary = s => ({ id: s.id, date: s.date, utilisateur: s.user_name, outil: s.tool, libelle: s.label,
+const summary = s => ({ automatic_restore: false, id: s.id, date: s.date, utilisateur: s.user_name, outil: s.tool, libelle: s.label,
   operations: s.ops.map(o => o.action === "actor_state"
     ? message(`Character state: ${o.actor_id} (${o.after ? "observed; automatic restore unavailable" : "not finalized"})`, `État du personnage : ${o.actor_id} (${o.after ? "observé ; restauration automatique indisponible" : "non finalisé"})`)
     : message(`${o.action} ${o.type}${o.parent ? ` (in ${o.parent})` : ""}${o.pack ? ` [${o.pack}]` : ""}: ${(o.entries || o.docs).length} document(s)`, `${o.action} ${o.type}${o.parent ? ` (dans ${o.parent})` : ""}${o.pack ? ` [${o.pack}]` : ""} : ${(o.entries || o.docs).length} document(s)`)),
