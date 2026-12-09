@@ -1,8 +1,9 @@
 # Native First — runtime architecture
 
 > **Principle:** give the AI the ability to **use** Foundry, not to **reproduce** Foundry.
-> **Status:** 2026-12-07. The decision is based on measurements on a private copy of the production world:
-> Foundry v14.371, dnd5e 6.1.0, 22 active modules.
+> **Status:** 2026-12-07; updated 2026-12-09 (P7: the legacy engine is retired, the native engine is the only one).
+> The decision is based on measurements on a private copy of the production world: Foundry v14.371, dnd5e 6.1.0,
+> 22 active modules.
 
 ## 1. Problem
 
@@ -15,7 +16,8 @@ server only **persists** documents. Everything dnd5e does happens in a Foundry *
 - the `AdvancementManager`, activities, rests and damage.
 
 The MCP therefore grew its own copies of these mechanics. [NATIVE_FIRST_AUDIT.md](NATIVE_FIRST_AUDIT.md) lists them:
-22 of the 53 tools are DUPLICATED.
+22 of the 53 tools were DUPLICATED. Since P7 the character and game-action tools run only in the native client and
+the MCP's copies are deleted ([NATIVE_FIRST_MIGRATION.md](NATIVE_FIRST_MIGRATION.md) §4).
 
 ## 2. Options studied
 
@@ -55,8 +57,9 @@ AI client ──MCP──▶ MCP server (Node)                      Foundry serv
 
   The caller answers. The worker validates each answer with dnd5e's validators, previews it (the manager's
   actor clone, nothing persisted), then commits through dnd5e.
-- **No silent fallback.** An unknown decision field, a decision key that matches no step, an engine error,
-  a timeout or a lost connection is returned as an explicit error. Nothing falls back to the legacy engine.
+- **No fallback.** An unknown decision field, a decision key that matches no step, an engine error,
+  a timeout or a lost connection is returned as an explicit error. There is no other engine to fall back to: without
+  `FOUNDRY_NATIVE_ADVANCEMENT=1` the character and game-action tools refuse every call before any snapshot or write.
 - **Least privilege.**
   - Only allowlisted modules run their code in the worker: translations by default (`FOUNDRY_NATIVE_MODULES`).
   - The worker runs under the Node permission model: it reads its own directory only, writes nothing and
@@ -94,11 +97,17 @@ AI client ──MCP──▶ MCP server (Node)                      Foundry serv
 
 ## 6. Roadmap
 
-1. Native read model: serialise prepared actor data and replace the MCP calculators in the read tools.
-2. Port `progress_actor`, `build_actor`, `multiclass_actor` and `complete_actor` onto the native engine, then
-   make it the default and delete the legacy advancement code.
-3. Native actions: `Item5e#use`, `Actor5e#applyDamage`, rests, rolls. This needs headless dialog handling (audit U8).
-4. Generated native subclasses and backgrounds for the remaining Plutonium content.
-5. Agent instructions: remove the rules the engine now owns.
+1. ~~Native read model: serialise prepared actor data and replace the MCP calculators in the read tools.~~ Done
+   (`actor_sheet`, `validate_actor`, `compare_actors`).
+2. ~~Port `progress_actor`, `build_actor`, `multiclass_actor` and `complete_actor` onto the native engine, then
+   make it the default and delete the legacy advancement code.~~ Done (P7, 2026-12-09); `multiclass_actor` and
+   `rebuild_actor` are superseded by `progress_actor` (`class_source`) and `choices_from`.
+3. ~~Native actions: `Item5e#use`, `Actor5e#applyDamage`, rests, rolls.~~ Done, with headless dialog handling
+   (audit U8); `edit_actor` writes through dnd5e's item documents.
+4. Generated native subclasses and backgrounds for the remaining Plutonium content; starting equipment in the
+   native build.
+5. Agent instructions: remove the rules the engine now owns, the removed tools and the `engine` argument.
+6. Remaining MCP implementations outside character mechanics: imports (`add_from_compendium`, `give_loot`), roll
+   tables, cards, combat and playlists (audit §7 items 7–11).
 
-See [NATIVE_FIRST_AUDIT.md](NATIVE_FIRST_AUDIT.md) §6–§7 for the open questions and the prioritized migration list.
+See [NATIVE_FIRST_AUDIT.md](NATIVE_FIRST_AUDIT.md) §6–§8 for the open questions, the prioritized list and its status.

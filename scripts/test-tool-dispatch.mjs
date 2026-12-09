@@ -18,11 +18,11 @@ const names = (role, profile, audience) => TOOLS.filter(t => toolVisible(t, fixt
 test("every registered tool has one explicit purpose; focused profiles cannot escalate roles", () => {
   const counts = {player:0,gm:0,maintenance:0};
   for (const t of TOOLS) counts[toolCategory(t.name)]++;
-  assert.deepEqual(counts, {player:22,gm:21,maintenance:10});
+  assert.deepEqual(counts, {player:22,gm:19,maintenance:7});
   assert.equal(names(1,"focused").length,22);
   assert.equal(names(2,"focused").length,22);
-  assert.equal(names(3,"focused").length,43);
-  assert.equal(names(4,"focused").length,43);
+  assert.equal(names(3,"focused").length,41);
+  assert.equal(names(4,"focused").length,41);
   assert.deepEqual(names(3,"maintenance"),names(3,"focused"));
   assert.deepEqual(names(1,"maintenance"),names(1,"focused"));
   assert.equal(names(4,"maintenance").length,TOOLS.length);
@@ -38,10 +38,10 @@ test("every registered tool has one explicit purpose; focused profiles cannot es
 
 test("MCP discovery and direct dispatch deny hidden tools before touching Foundry", async () => {
   for (const [role,profile,audience,blocked] of [
-    [1,"focused",undefined,["advance","multiclass_actor","get_compendium_entry","update_documents","add_from_compendium","gm_combat","audit_translation"]],
+    [1,"focused",undefined,["advance","gm_sync_items","get_compendium_entry","update_documents","add_from_compendium","gm_combat","audit_translation"]],
     [3,"focused",undefined,["advance","gm_permissions","gm_patch_items"]],
     [3,"maintenance",undefined,["gm_permissions","advance"]],
-    [4,"focused",undefined,["advance","multiclass_actor","get_compendium_entry","diagnose_2024_sources"]],
+    [4,"focused",undefined,["advance","gm_sync_items","get_compendium_entry","audit_translation"]],
     [4,"maintenance","player",["advance","world_info","gm_permissions"]]
   ]) {
     const fs = {...fixture(role), doc(){throw Error("unexpected Foundry call");}};
@@ -183,4 +183,19 @@ test("private recipient selection is exact and fails closed before public chat",
   assert.deepEqual(await whisperFor(fs,"mj"),{whisper:[fs.userId]});
   assert.deepEqual(await whisperFor(fs,"aveugle"),{whisper:[fs.userId],blind:true});
   await assert.rejects(whisperFor(fs,"typo"),/Unknown chat delivery mode/);
+});
+
+test("retired character tools fail as protocol errors without Foundry access in every profile", async () => {
+  const retired = ["multiclass_actor", "rebuild_actor", "advancement_blueprint", "migration_blueprint_2024", "diagnose_2024_sources"];
+  for (const profile of ["legacy", "focused", "maintenance"]) {
+    for (const role of [1, 4]) {
+      const session = { ...fixture(role), doc() { throw Error("unexpected Foundry call"); } };
+      for (const name of retired) {
+        assert.ok(!names(role, profile).includes(name), name);
+        const result = await handleTool(session, { name, arguments: {} }, { profile });
+        assert.equal(result.isError, true, name);
+        assert.match(result.content[0].text, /Tool retired/);
+      }
+    }
+  }
 });

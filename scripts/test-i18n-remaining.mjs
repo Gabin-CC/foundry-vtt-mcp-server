@@ -4,7 +4,6 @@ import { searchText, findReferences } from "../src/corpus.mjs";
 import { resolveImportEntry } from "../src/edition.mjs";
 import { FoundrySession } from "../src/foundry.mjs";
 import { message } from "../src/i18n.mjs";
-import { applyDamage } from "../src/targets.mjs";
 
 process.env.NO_LISTEN = "1";
 const { handleTool } = await import("../src/server.mjs");
@@ -63,34 +62,3 @@ test("loot chat is bilingual and escapes actor names without changing response k
   assert.ok(!chat.content.includes("<test>"));
 });
 
-test("rest feedback and chat are localized, but the rest enum stays stable", async () => {
-  let chat;
-  const fs = { userId: "tester", user: { name: "GM", role: 4 }, doc: async (action, type, options) => {
-    if (action === "get" && type === "Actor") return [actor()];
-    if (action === "create" && type === "ChatMessage") { chat = options.data[0]; return [{ _id: actorId }]; }
-    return [];
-  } };
-  const result = await handleTool(fs, { name: "rest", arguments: { actor: actorId, type: "long" } });
-  assert.ok(result.content[0].text.includes('"repos": "long"'));
-  assert.ok(result.content[0].text.includes(message("HP restored to 20", "PV restaurés à 20")));
-  assert.equal(chat.flavor, message("Long rest", "Repos long"));
-  assert.ok(chat.content.includes(message("takes a long rest", "prend un repos long")));
-  assert.ok(chat.content.includes("Hero &lt;test&gt;"));
-});
-
-test("manual damage chat is bilingual and does not rename HP report fields", async () => {
-  let chat;
-  // A GM session: players may only reference actors they can observe (see test-target-visibility.mjs).
-  const fs = { userId: "tester", user: { role: 4 }, doc: async (action, type) => {
-    if (action === "get" && type === "Actor") return [actor()];
-    return [];
-  } };
-  const result = await applyDamage(fs, { manual: [{ target: `Actor.${actorId}`, damage: 3 }] }, {
-    postChat: async (_fs, data) => { chat = data; }
-  });
-  assert.deepEqual(result.applique[0].degats, 3);
-  assert.equal(result.applique[0].pv, "10 → 7/20");
-  assert.equal(chat.flavor, message("Damage / healing", "Dégâts / soins"));
-  assert.ok(chat.content.includes(message("3 damage", "3 dégâts")));
-  assert.ok(chat.content.includes("Hero &lt;test&gt;"));
-});

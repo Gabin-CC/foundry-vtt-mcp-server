@@ -34,8 +34,12 @@ The script requires an exact world ID/title, Foundry v14 and dnd5e; rejects
 all CLI flags (including `--write`); installs the socket-level read-only guard
 *before* any tool invocation; and puts any incidental snapshot state into an
 isolated temporary directory. It checks `world_info`, actor/pack listing and,
-when an actor is selected, `get_document`, `actor_sheet`, `validate_actor`, a
-no-op `edit_actor` preview and optionally a one-level `progress_actor` preview.
+when an actor is selected, `get_document`, `actor_sheet`, `validate_actor`, an
+`edit_actor` equipment preview and optionally a one-level `progress_actor` preview.
+These character tools run only on the native engine: set
+`FOUNDRY_NATIVE_ADVANCEMENT=1` for both harnesses. Native previews run in the
+headless client on in-memory clones; the read-only socket guard covers the MCP
+session, and the final exact-state comparison covers the worker.
 It fetches the complete character again and asserts the exact state is
 unchanged. A failed operation returns nonzero and **never retries with write
 permissions**. This command is intentionally excluded from CI and `npm check`

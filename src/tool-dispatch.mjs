@@ -23,6 +23,7 @@ import { runCompendium } from "./tools/compendium.mjs";
 import { runWorldMisc } from "./tools/world-misc.mjs";
 import { runCharacterProgress } from "./tools/character-progress.mjs";
 import { runAdvancement } from "./tools/advancement.mjs";
+import { assertNativeEnabled } from "./native-advancement.mjs";
 const handlers = new Map([
   ["rules_list_sources", runRules],
   ["rules_search", runRules],
@@ -44,17 +45,13 @@ const handlers = new Map([
   ["actor_sheet", runCharacterBuild],
   ["validate_actor", runCharacterBuild],
   ["complete_actor", runCharacterBuild],
-  ["migration_blueprint_2024", runCharacterBuild],
-  ["advancement_blueprint", runCharacterBuild],
   ["compare_actors", runCharacterBuild],
   ["build_actor", runCharacterBuild],
-  ["rebuild_actor", runCharacterBuild],
   ["roll", runCombat],
   ["check", runCombat],
   ["use_item", runCombat],
   ["rest", runCombat],
   ["list_packs", runCompendium],
-  ["diagnose_2024_sources", runCompendium],
   ["search_compendium", runCompendium],
   ["get_compendium_entry", runCompendium],
   ["localize_actor", runCompendium],
@@ -64,9 +61,13 @@ const handlers = new Map([
   ["send_chat", runWorldMisc],
   ["edit_actor", runCharacterProgress],
   ["progress_actor", runCharacterProgress],
-  ["multiclass_actor", runCharacterProgress],
   ["advance", runAdvancement],
 ]);
+// Character and game-action tools run only on the native engine (headless Foundry client running dnd5e): without
+// it they fail explicitly, before any snapshot or Foundry write.
+export const NATIVE_TOOLS = Object.freeze(new Set(["advance", "progress_actor", "build_actor", "complete_actor", "actor_sheet",
+  "validate_actor", "compare_actors", "edit_actor", "roll", "check", "rest", "use_item", "apply_damage"]));
+const RETIRED_TOOLS = new Set(["multiclass_actor", "rebuild_actor", "advancement_blueprint", "migration_blueprint_2024", "diagnose_2024_sources"]);
 export const HANDLED_TOOL_NAMES = Object.freeze([...handlers.keys()]);
 const metricsInterval = parseMetricsInterval(process.env.MCP_TOOL_METRICS_INTERVAL_SECONDS);
 const metrics = process.env.NO_LISTEN === "1" ? null : startToolUsageMetrics(TOOLS.map(t=>t.name), metricsInterval);
@@ -86,6 +87,9 @@ export async function handleTool(fs, params, context = {}) {
   const replyOnly=bridgeReplyOnly(fs,context.bridgeReplies);
   try { assertBridgeReplyBoundary(replyOnly,params.name,params.arguments||{}); }
   catch(e){ return {isError:true,content:[{type:"text",text:e.message}]}; }
+  // A stale client must never interpret a retired tool as a successful operation.
+  if (!sharedRulesOnly(fs, context.rulesAudience) && RETIRED_TOOLS.has(params.name))
+    return { isError: true, content: [{ type: "text", text: "Tool retired: " + params.name + ". Rediscover tools and use the native workflows." }] };
   // Public entry point only: internal domain calls keep the established role and
   // audience checks in runTool, but need not expose the underlying primitives.
   if (profile !== "legacy" && !sharedRulesOnly(fs, context.rulesAudience)) {
@@ -113,6 +117,7 @@ async function runTool(session, params, { rulesAudience, profile = DEFAULT_TOOL_
     const a = params.arguments || {};
     try {
       const handler = handlers.get(params.name);
+      if (NATIVE_TOOLS.has(params.name)) assertNativeEnabled(session);
       if (handler) return await handler({fs,session,params,a,rulesAudience,runTool,profile,bridgeReplies});
           if (params.name.startsWith("gm_")) {
             if ((Number(fs.user?.role) || 0) < GM_ROLE) return out(message("This tool is restricted to Gamemaster or Assistant Gamemaster accounts.", "Outil réservé aux comptes MJ ou assistant MJ."));

@@ -5,7 +5,7 @@
  * published 2024-rules book, consistently in its source fields. Anything
  * without an identified 2024 book stays unverified, with the precise reason.
  */
-import { fetchUuid } from "./advancement.mjs";
+import { fetchUuid } from "./compendium-fetch.mjs";
 
 const ITEM_UUID = /^Compendium\.([^.]+\.[^.]+)\.Item\.([A-Za-z0-9]{16})$/;
 // Published 2024-rules books: system.source.book label <-> import source code.

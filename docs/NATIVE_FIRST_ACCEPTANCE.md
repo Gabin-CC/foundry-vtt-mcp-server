@@ -1,6 +1,6 @@
 # Native First — acceptance on the reference characters
 
-> **Status:** 2026-12-08, in progress (generated backgrounds now available: content module 1.4.0). The eight reference characters of the campaign are identified here as
+> **Status:** 2026-12-08, in progress (generated backgrounds now available: content module 1.4.0); method updated 2026-12-09 for the retirement of the legacy engine (P7). The eight reference characters of the campaign are identified here as
 > PC1–PC8 (this repository is public). Originals are never modified; every native rebuild runs on a private
 > copy of the world.
 
@@ -21,12 +21,11 @@
 
 For each character:
 1. List the exact sources.
-2. List the recorded choices (`advancement_blueprint`).
-3. Flag the 2014 elements (`migration_blueprint_2024`).
-4. Build the native reference with `build_actor` engine `native` and the recorded choices mapped to dnd5e's
-   steps; then `progress_actor` for multiclass orders.
-5. Compare with `compare_actors`.
-6. Explain every difference.
+2. Flag the 2014 elements (sources without a 2024 version): their replacement is the player's decision.
+3. Build the native reference with `build_actor` and `choices_from` (the original's recorded choices answer dnd5e's
+   steps); then `progress_actor` with `choices_from` for each further class, in the multiclass order wanted.
+4. Compare with `compare_actors` (both actors' prepared data).
+5. Explain every difference.
 
 Missing historical choices are not invented: the player decides, or an explicit, reproducible scenario is
 recorded.

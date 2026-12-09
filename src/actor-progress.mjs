@@ -1,4 +1,4 @@
-/** Preview-first, reversible level progression for an existing single-class 2024 actor. */
+/** Recoverable actor state for snapshots taken before character writes (native commits, give_loot). */
 
 const copy = value => structuredClone(value);
 const FIELDS = ["name", "img", "system", "flags", "effects"];
@@ -35,24 +35,6 @@ function diff(current, wanted, prefix = "", patch = {}) {
     }
   } else if (wanted !== undefined) patch[prefix] = copy(wanted);
   return patch;
-}
-
-/** The preview is non-mutating, including when advancement choices are unresolved. */
-export function summarizeLevelPlan(actor, level, preview) {
-  const classes = (actor.items || []).filter(i => i.type === "class");
-  if (actor.type !== "character" || classes.length !== 1)
-    throw new Error("progress_actor currently requires a character with exactly one existing class.");
-  const cls = classes[0];
-  const current = Number(cls.system?.levels) || 0;
-  if (!Number.isInteger(level) || level <= current || level > 20)
-    throw new Error(`Target class level must be an integer from ${current + 1} to 20.`);
-  if (cls.system?.source?.rules !== "2024")
-    throw new Error("progress_actor requires an existing D&D 2024 class.");
-  return { simulation: true, pret: !!preview.pret, acteur: { id: actor._id, name: actor.name },
-    classe: { id: cls._id, name: cls.name }, niveau_actuel: current, niveau_cible: level,
-    choix_requis: preview.choix_requis || [], etapes: preview.etapes || [],
-    avertissements: preview.avertissements || [],
-    rappel: "Provide all requested choices, then call progress_actor with apply=true. No changes were made." };
 }
 
 export function actorStateRestorePlan(current, previous) {

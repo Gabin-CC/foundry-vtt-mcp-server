@@ -446,19 +446,11 @@ function restWorld() {
     system: { abilities, attributes: { hp: { value: 3, max: 10 } }, currency: { gp: 0 }, spells: {} }, items: [], effects: [] };
   return fakeWorld({ role: 1, docs: { Actor: [actor], User: [{ _id: GM, name: "GM", role: 4 }, { _id: PLAYER, name: "Player", role: 1 }] } });
 }
-test("rest et give_loot : mode du message (privé, MJ), public par défaut", async () => {
-  let { session, writes } = restWorld();
-  await call(session, "rest", { actor: "My Hero", type: "court", mode: "prive" });
-  let chat = writes.find(w => w.type === "ChatMessage").op.data[0];
-  assert.deepEqual(chat.whisper, [PLAYER]);
-  ({ session, writes } = restWorld());
+test("give_loot : mode du message (MJ)", async () => {
+  const { session, writes } = restWorld();
   await call(session, "give_loot", { actor: "My Hero", currency: { gp: 5 }, mode: "mj" });
-  chat = writes.find(w => w.type === "ChatMessage").op.data[0];
+  const chat = writes.find(w => w.type === "ChatMessage").op.data[0];
   assert.deepEqual(chat.whisper.sort(), [GM, PLAYER].sort());
-  ({ session, writes } = restWorld());
-  await call(session, "rest", { actor: "My Hero", type: "court" });
-  chat = writes.find(w => w.type === "ChatMessage").op.data[0];
-  assert.equal(chat.whisper, undefined);
 });
 
 test("give_loot : poids en kg si l'option métrique est active (lb converties ÷ 2)", async () => {

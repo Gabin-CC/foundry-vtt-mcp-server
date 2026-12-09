@@ -16,7 +16,9 @@ Each player connects with **their own Foundry account**. Foundry permissions sti
 | Safe changes and large results | `snapshots`, `next_page` |
 | Search and diagnostics | `search_text`, `find_references`, `audit_translation` |
 | Indexed D&D books | `rules_list_sources`, `rules_search`, `rules_read_page` (SRD + locally indexed private PDFs, role-filtered) |
-| D&D 5e characters | `actor_sheet`, `validate_actor`, `advance`, `progress_actor`, `multiclass_actor`, `edit_actor`, `build_actor`, `advancement_blueprint`, `rebuild_actor`, `compare_actors`, `roll`, `check`, `use_item`, `apply_damage`, `rest`, `give_loot` |
+| D&D 5e characters (native engine) | `actor_sheet`, `validate_actor`, `compare_actors`, `advance`, `progress_actor`, `build_actor`, `complete_actor`, `edit_actor` |
+| Game actions (native engine) | `roll`, `check`, `use_item`, `apply_damage`, `rest` |
+| Inventory | `give_loot` |
 | Compendiums | `list_packs`, `search_compendium`, `get_compendium_entry`, `add_from_compendium`, `localize_actor` |
 | Other world features | `roll_table`, `cards`, `upload_file`, `send_chat` |
 | GM and assistant-GM actions | `gm_scene`, `gm_music`, `gm_show`, `gm_permissions`, `gm_tile`, `gm_token`, `gm_combat`, `gm_pause`, `gm_check_ids`, `gm_sync_items`, `gm_patch_items` |
@@ -27,224 +29,40 @@ Highlights:
 - For incremental chat, use `list_documents` with `type: "ChatMessage"` and `since_timestamp: <Unix milliseconds>` (inclusive). Results are sorted by `timestamp` (falling back to `_stats.createdTime`), then `_id`; `latest_timestamp` reports the highest observed time. Pass `next_cursor` to fetch subsequent pages. Without the filter, existing full-history and ID-order behavior is unchanged.
 - `FoundrySession.doc("get", "ChatMessage", { query: { timestamp: { $gte: T } } })` supports the same filter without repeating a full Foundry socket read on every call: it caches an initial full read, consumes `modifyDocument` change broadcasts, and refreshes from Foundry periodically (15 seconds by default) in case broadcasts were missed. A new login starts with an empty cache. This optimization is in the MCP session client, not a change to Foundry's database query engine.
 - Write tools support non-mutating previews where indicated; updates and deletions create recoverable snapshots before writing. `snapshots` can inspect and restore earlier values.
-- `use_item` rolls attacks, damage and healing, consumes resources where applicable, and can generate per-target proposals (AC, saves, resistance, vulnerability, immunity). `apply_damage` applies an approved proposal or explicit values.
+- **Character and game-action tools run only on the [native engine](#native-engine)**: dnd5e itself, in a headless Foundry client, advances characters, prepares their data, rolls, consumes resources, rests and applies damage. The MCP computes no game mechanics.
 - Compendium lookups can use French or English names when compatible Babele translations are installed. `localize_actor` can apply translations and metric units to an existing actor.
 - `rules_search` queries the already-built BM25 index in short passages (up to eight results, 1,300-character passages); `rules_read_page` reads an exact indexed PDF page in 6,000-character windows. The PDFs are never uploaded to the MCP server or returned in bulk.
-- `advance` replays the dnd5e advancement workflow server-side (class, subclass, species, background, feat). Classes, subclasses, backgrounds and feats imported by Plutonium into world compendiums often lack dnd5e advancements; they are rebuilt on the fly from the Plutonium flags and the 5etools text (see [Plutonium content](#plutonium-content-in-world-compendiums)).
-- `advancement_blueprint` reads the exact advancement decisions recorded on an existing single-class actor. `advance` can reuse those decisions with `replay_from`, including the official class source and pre-class ability scores for an empty target actor; `compare_actors` reports what still differs.
-- `rebuild_actor` is the preview-first full-character workflow: replay the original class, species and background advancements; recover a missing choice only from the exact origin of a granted item; restore the source's remaining spells, inventory and campaign rewards; compare both sheets.
 - `gm_show` supports recipient selection and a preview. `gm_permissions` reports what players can view or modify.
 - `gm_sync_items` and `gm_patch_items` preview changes by default and require explicit application.
 
 Tool **names and discovery descriptions are in English**. Some response keys, legacy argument values, enum values, and Foundry-specific status labels remain in French for backward compatibility. Renaming those fields requires an explicitly versioned protocol migration. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The character automation milestones (rebuild, new build, progression and D&D 2024 rules certification) are tracked in [docs/ROADMAP.md](docs/ROADMAP.md).
+The Native First migration and its residual limits are tracked in [docs/NATIVE_FIRST_MIGRATION.md](docs/NATIVE_FIRST_MIGRATION.md) and [docs/NATIVE_FIRST_LIMITATIONS.md](docs/NATIVE_FIRST_LIMITATIONS.md).
 
 Full-text compendium searches (`search_text`), translation audits and reverse-reference lookups cache compendium text for up to 10 minutes within the authenticated session, role and effective pack access level. Player tools refresh the pack authorization view per request, and keep catalog indexes request-local. A revoked or downgraded pack cannot return a previously cached full-text view. Requests already in flight cannot be recalled.
 
-### Build a new D&D 2024 character
-
-Use `build_actor` for a **new character with no source actor**, and `rebuild_actor` below to reproduce an existing character. An AI agent can find the required compendium UUIDs with `search_compendium` / `get_compendium_entry`, but should **not guess** an ambiguous class, species, background, subclass or feat.
-
-1. Call `build_actor` with a unique `name`, `class_source`, `species_source`, `background_source`, a `level` (1–20), and six base `abilities` **before** background increases. These three sources must declare `system.source.rules: "2024"`. The tool also accepts partial inputs: it returns `parametres_requis` without writing.
-2. Review the read-only preview: `choix_requis` includes missing advancement, subclass, feat and starting-equipment selections, with their exact option IDs/UUIDs. Supply them in `choices` and rerun until `pret: true`.
-3. Set `apply: true` to create **one separate actor**, then replay class → species → background via the normal `advance` engine. Starting armor, a compatible shield and one primary weapon are equipped by default (`auto_equip: false` opts out). No existing actor is changed. If a later Foundry write fails, the response identifies the partial actor for GM inspection; it never silently deletes it.
-
-**Trait choices (D&D 2024):** weapon mastery (`weapon:*`) and gaming-set proficiency (`tool:game:*`) are expanded using installed `dnd5e.equipment24` base items. The preview shows concrete selections such as `weapon:mar:longsword` or `tool:game:dice`; supply **those keys**, never the wildcard. Weapon mastery is limited to weapon categories the character is proficient with, and is recorded separately from weapon proficiency. Invalid or repeated selections leave `pret: false` and cannot create an actor. If the official equipment compendium is missing, the tool cannot resolve these wildcards and stays in preview mode.
-
-Equipment and feat compendium indexes used to validate these choices are cached **per Foundry session**. Switching worlds cannot reuse an earlier world's weapon, tool, feat or starting-equipment choices; reconnect after updating installed compendiums.
-
-For 2024 class spell lists, the server reads the exact `phbSpells0000000` journal entry from `dnd5e.content24` instead of fetching the entire 53-entry rules journal pack. Large bulk responses can otherwise omit or fail to load the class lists, causing misleading empty spell choices. Incomplete evidence is not cached as a successful class-list lookup.
-
-Example preview (the first call will ask for all outstanding selections):
-
-```json
-{
-  "name": "New Cleric", "level": 3,
-  "class_source": "Compendium.dnd5e.classes24.Item.phbclcCleric0000",
-  "species_source": "Compendium.dnd5e.origins24.Item.phbspHuman000000",
-  "background_source": "Compendium.dnd5e.origins24.Item.phbbgSage0000000",
-  "abilities": { "str": 8, "dex": 14, "con": 12, "int": 10, "wis": 15, "cha": 10 }
-}
-```
-
-**Spells:** the default `spells: "none"` postpones class spell selection. For 2024 classes with a supported prepared-spell progression, choose `spells: "selected"`: the preview requests `choices["spells:prepared"]` (and `choices["spells:cantrips"]` when applicable), arrays of **exact 2024 compendium UUIDs**. It enforces the number of choices, class spell list, spell level, edition and uniqueness, then imports **only those selections**, marking the leveled spells prepared. Automatically granted subclass/class spells are excluded from selection where verifiable. A missing official class spell list blocks creation. The legacy `spells: "all"` still imports **all accessible class spells**, which may produce an illegal spellbook. Full rules legality, ability-generation method, Wizard spellbook constraints and magic effects still require separate verification.
-
-### Progress an existing D&D 2024 character safely
-
-Use `progress_actor` to level up **an existing single-class D&D 2024 character** without cloning or replacing it:
-
-1. Call `progress_actor({ "actor": "ACTOR_ID", "level": 9 })`. It returns a **read-only preview** with the planned level changes and `choix_requis` (subclass, feat, mastery, ability score improvements, etc.). No Foundry update occurs, including background advancement-marker repairs.
-2. Provide the explicit choices from the preview, such as `progress_actor({ "actor": "ACTOR_ID", "level": 9, "choices": { "ADVANCEMENT_ID@8": { "str": 2 } } })`. Repeat until `pret: true`.
-3. Only then set `"apply": true`. The tool saves a **pre-change character snapshot before writing**, advances the selected class through `advance`, verifies the final class level, and returns `instantane`.
-4. If something goes wrong, inspect `snapshots({ "action": "show", "id": "SNAPSHOT_ID" })`, preview rollback with `"action": "restore", "dry_run": true`, then restore explicitly. Restoring itself creates an undo snapshot.
-
-Rollback refuses to run if the character has changed **after** the recorded level-up, to avoid overwriting subsequent player/GM edits. A failed partial progression is likewise identified and backed up when its final state can be recorded. `advance` also supports `apply: false` for strictly read-only planning; its pre-existing default remains `apply: true` for compatibility.
-
-**Scope:** this tool handles single-class level progression rather than free-form item edits (see `edit_actor` below). Use `multiclass_actor` for 2024 multiclass progression. De-leveling and full D&D 2024 rules-legality certification remain separate work.
-
-### D&D 2024 multiclassing
-
-Use `multiclass_actor` to **add a secondary 2024 class** to an existing character, or advance **one class** on an already multiclass character. It is preview-first, changes an existing actor only with `apply: true`, and advances **exactly one character level per call**.
-
-1. Find the exact 2024 class UUID using `search_compendium(item_type="class", rules="2024")`. Preview a new class with `multiclass_actor({ "actor": "ACTOR_ID", "class_source": "Compendium.dnd5e.classes24.Item.FIGHTER_ID" })`. The target is class level 1 by default.
-2. Review `prerequis` and `choix_requis`. On entry to a new class, each **existing** class and the **new** class must meet its D&D 2024 primary-ability prerequisites (13 or higher; Fighter: STR **or** DEX; Monk, Paladin and Ranger: both listed scores). Mixed 2014/2024 classes, missing verification data, duplicate classes, exceeding character level 20 or skipping levels are rejected.
-3. Supply exact advancement `choices` and repeat the preview until `pret: true`, then explicitly set `apply: true`. The tool saves the complete pre-change actor state, invokes `advance` with secondary-class proficiencies and **without new-class starting equipment**, verifies each class level and returns `instantane` for `snapshots` restore.
-4. For a later level-up of any **existing** class on the multiclass actor, pass its embedded class item ID: `multiclass_actor({ "actor": "ACTOR_ID", "item": "CLASS_ITEM_ID", "level": 2 })`. The total character level and proficiency bonus follow the sum of class levels.
-
-Spell slots follow the D&D 2024 multiclass rule: full casters contribute all class levels, Paladin and Ranger contribute **half rounded up**, third casters contribute one third rounded down when combined with another spellcasting class (single-class third casters use their own rounded-up progression), and Warlock Pact Magic remains separate. **Combined slots do not increase the level of spells eligible for any individual class.**
-
-To select verified spells for the class being added/advanced, use `spells: "selected"` and preview first. The tool lists `choix_requis` containing exact 2024 compendium UUIDs; supply `choices["spells:cantrips"]` and `choices["spells:prepared"]` as arrays of those UUIDs. For a Wizard entering at class level 1, also provide `choices["spells:spellbook"]` with **six** eligible spell UUIDs (two newly added spellbook spells per later Wizard level); the prepared choices must be among the Wizard's eligible spellbook spells. For example:
-
-```json
-{
-  "actor": "ACTOR_ID",
-  "class_source": "Compendium.dnd5e.classes24.Item.CLASS_ID",
-  "spells": "selected",
-  "choices": {
-    "spells:cantrips": ["Compendium.dnd5e.spells24.Item.CANTRIP_ID"],
-    "spells:prepared": ["Compendium.dnd5e.spells24.Item.SPELL_ID"]
-  },
-  "apply": false
-}
-```
-
-The arrays must match the exact counts shown in the preview; placeholder IDs above are illustrative, **not usable UUIDs**. `spells: "none"` (default) leaves spell selection to the GM. Selection requires installed official D&D 2024 class spell lists. A spell absent from the bundled SRD but present in the world's `world.sors` pack may additionally be selected when its exact compendium item declares PHB 2024 rules, a numeric PHB page, an XPHB Plutonium hash and the relevant class in `spellClassNames`. The exact fetched pack and metadata must match its index: an identically named spell or same-ID entry elsewhere is **not** accepted. Such selections emit a provenance warning: imported metadata is evidence of a 2024 candidate, **not** publisher certification or a clean `validate_actor` result. For example, `Aura de vitalité` (`aura-of-vitality`) is a level-3 Cleric/Druid/Paladin 2024 spell whose Plutonium import can have UUID `Compendium.world.sors.Item.ks2EIy3ngVLAObid` in the campaign world; this UUID is world-specific and must be checked afresh. The same 2024 check now covers **nested spell choices granted by a feat** (e.g. the Guide background's Magic Initiate): their listed cantrips and level-1 spell must match the actual 2024 class list and exact source, never the older `dnd5e.spells` journal entries. **Existing Eldritch Knight (Fighter) and Arcane Trickster (Rogue) subclasses** are supported only if their exact official 2024 subclass source, Wizard spell list and preparation/cantrip scales are installed; unsupported or world-imported subclass data is refused, not guessed. This does not yet select spells on the level-up that *first grants* a subclass: apply the subclass choice separately before using selected spell progression.
-
-For 2024 Warlock Eldritch Invocations and Fighting Style `ItemChoice` selections, the advancement engine now filters suggested legacy 2014 entries out and accepts only exact installed 2024 system feats of the right subtype and attainable level. Same-name 2014 items and duplicate non-repeatable picks are rejected before writes; source-less custom subtypes retain their separate, explicitly unverified behavior. Warlock **Mystic Arcanum** choices at class levels 11/13/15/17 likewise use exact 2024 Warlock spells of levels 6/7/8/9 instead of a legacy 2014 suggested pool.
-
-For these two verified third-casters, the optional `choices["spells:replace"]` can replace at most one ordinary owned cantrip and one ordinary prepared spell on a class level-up, each with `{ "kind": "cantrip" | "prepared", "from": "OWNED_ITEM_ID", "to": "Compendium.OFFICIAL.SPELL_UUID" }`. Selection and replacement are both **preview-first**; the replacement must be on the verified Wizard list and within the class's own spell-level ceiling. Neither permanently granted spells nor spells from another class may be replaced. Imports, deletions, and partial failures are covered by the existing restorable actor snapshot. Other classes' spell-replacement rules remain out of scope. `edit_actor`, `rebuild_actor` and `progress_actor` retain their documented **single-class** restrictions. No de-leveling or cross-edition mixing is included.
-
-### Audit a D&D 2024 character (read-only)
-
-Call `validate_actor({ "actor": "ACTOR_ID" })` to inspect **an existing actor without any Foundry writes**. It reports class levels (including multiclass total), official 2024 class/subclass source provenance, documented spell slots, class-specific cantrip and prepared-spell limits, class-specific spell-level ceilings, exact installed official class-list membership, mandatory always-prepared subclass spell grants traced through official feature advancements, and obvious equipment conflicts. It also checks verified Eldritch Knight/Arcane Trickster third-caster progression against the Wizard list. Missing or world-imported subclass source evidence is explicitly `unverified`.
-
-For ordinary class spells on an installed official 2024 class list, the audit additionally compares each owned `system.level` with the spell level exposed by its **exact official compendium index**. A spell whose recorded level differs from the source is an `error` even if the forged lower level would evade a class ceiling or cantrip limit. Indices are loaded once per pack, never via same-ID fallbacks; a missing pack, entry, edition marker or level remains `unverified`, not an invented contradiction. Permanently granted spells keep their separate class/subclass provenance checks.
-
-The official index must also expose an actual document **type** before a mismatch can be proven. A missing or empty `type` is `unverified`, not evidence that a class spell or permanent grant points to a non-spell item; an explicit different type remains an `error`.
-
-Permanently granted **class and subclass** spells whose exact 2024 grant is already proven also have their recorded spell level checked against that same official compendium index. A mismatched level is an `error` even with `prepared: 2`; unavailable or incomplete index data remains `unverified`. Grants lacking exact provenance are not independently certified by this additional check.
-
-When every embedded 2024 class and subclass has exact official progression evidence, `validate_actor` also returns `official_base_spell_slots`: the class-table maxima **without** any sheet-specific slot `override`. The existing `expected_spell_slots` remains compatible and still reflects recorded overrides. An override that changes the official maximum is `unverified` (it may be explained by a feature or campaign rule), as are unexplained remaining-slot counts above the base table; negative or noninteger remaining counts are errors. Without complete source evidence, the official baseline is `null` and no slot override is certified or rejected against an invented table.
-
-An explicit maximum override **equal** to the official table (including its numeric-string form) does not excuse more remaining slots than that maximum: the extra slots remain `unverified` and require explanation. A different maximum override already raises its own uncertainty diagnostic without duplicating the same warning.
-
-A blank Foundry slot `override: ""` is treated as **unset**, not zero: both the shared spell-slot calculation and Pact Magic keep their automatic class progression. Explicit numeric overrides (including zero) retain their existing behavior.
-
-Warlock **Pact Magic does not count as a second Spellcasting class** when deciding whether an Eldritch Knight, Arcane Trickster or half-caster follows its single-class slot progression. Only two or more classes actually granting Spellcasting activate multiclass rounding; Pact Magic slots remain separate and can be used across those classes as permitted by the rules.
-
-The shared slot calculator also respects the edition-specific **Spellcasting unlock**: a 2014 Paladin or Ranger at class level 1 has not gained Spellcasting, contributes no slots and is not counted as a second Spellcasting class. Its 2024 counterpart gains Spellcasting at level 1. From level 2 onward, the existing edition-specific half-caster rounding remains unchanged.
-
-Source verification requires the **exact recorded official compendium pack**, not just a matching 16-character item ID: a class, subclass or nested subclass feature/spell resolved through a different pack is `unverified`. Generic compendium lookups may still fall back for other workflows, but the read-only audit never treats those fallbacks as authoritative rules evidence.
-
-Official class spell lists and spell-selection pools are cached **per Foundry session/world**, never shared between independent connections. A class list installed in one world must not certify a spell or enable a selection in another world where that list is absent or differs. Reconnect after changing installed rule compendiums to refresh the cached lists.
-
-For a class or subclass with an exact verified 2024 source, the audit also compares its embedded spellcasting progression to the official one. A contradiction is an `error`, and prepared/cantrip checks plus the reported expected slot table use the verified progression even if the embedded item says `none` or another caster type. Sources that cannot be verified never become authoritative by inference. Configured slot overrides are still not a general rules-legality certification.
-
-A spell's class is read from `system.sourceItem` (`"class:<identifier>"`, the dnd5e 5.3+ shape that dnd5e 6.1 clients write; a `subclass:` or class-feature grant resolves to the class that owns it) or from the legacy `system.sourceClass`, which dnd5e still migrates on load and which wins when both are set, as in dnd5e. Spells created by the server are recorded as `sourceItem`. Owned spells with a recorded class are matched **case-insensitively** to the embedded class for the same spell-limit checks. Spells attributed to a class with no established spellcasting progression are not automatically considered illegal: except for independently proven always-prepared subclass grants, their feat/feature origin is reported as `unverified` rather than silently passing the scoped audit.
-
-An owned spell with **no recorded class** (`sourceItem` and `sourceClass` missing or blank, or a species, background, general-feat or item grant) also remains `unverified`, because no class-specific spell limit can inspect it. This is not a claim of an illegal spell: a feat, species, subclass or magic item may explain its source. The audit traces mandatory always-prepared spells through exact official **class** feature grants (only class ItemGrants explicitly configured for permanent preparation) as well as subclass grants. Independently verified class/subclass spells are exempt from the missing-class uncertainty. When the final spell pack is unavailable, the declared official grant is **not certified**: a dedicated `class_grant_unverified` or `subclass_grant_unverified` already describes the missing evidence, avoiding a second attribution diagnostic for that same spell.
-
-A class-attributed spell with `prepared: 2` is excluded from the ordinary prepared-spell count, but **that flag alone cannot certify an always-prepared grant**. When the exact official class/subclass grant chains are fully traceable, an unexplained permanent preparation is `always_prepared_origin_unverified`; grant evidence is scoped to the class that granted it, so one class cannot certify another class's prepared state. Missing source chains retain their existing uncertainty without duplicate diagnostics.
-
-The advancement audit now compares **saved level-up decisions** with the exact installed official class/subclass advancements: ability-score allocation limits (points, ability cap, locked scores), recorded feat source and verifiable numeric level prerequisites, subclass selection, mandatory feature grants, saved source mismatches and choices recorded beyond the actor's current class level. Item-ID drift or unavailable feat sources produce review/unverified diagnostics rather than guessed legality. Only historical/conditional requirements actually provable from recorded data are checked; a character's *current* scores do not establish their scores when a feat was taken. Fixed-plus-selected ability increases also stay unverified rather than causing a false points error.
-
-Recorded `ItemGrant.value.added` item IDs are also checked against the **same owned item and exact compendium UUID**. Deleted IDs, reused IDs and items whose provenance is missing produce `unverified`, even if another copy of the granted feature exists. This applies to mandatory and optional saved grants; an actually absent mandatory feature remains a separate warning. Neither missing historical provenance nor an unrelated duplicate implies an invented rules violation.
-
-Official **2024 species and background** advancements are now checked too, provided their exact installed source can be verified: species size, origin ability-score allocations, single-pool trait choices (including official wildcard option lists), and mandatory origin features/feats. Foundry's keyed, value-only saved origin choices are reconciled with the official advancement IDs before comparison. Missing sources, custom/multi-pool choices and legacy records remain explicitly unverifiable; no origin choices are invented or applied.
-
-Recorded **feat choices inside official 2024 features** (`ItemChoice`, e.g. Fighting Style or Human Versatile) are now checked against their source's choice count, required level, feat type/subtype and exact feat UUID. A feature with `allowDrops: true` offers suggested pool entries rather than an exhaustive whitelist; allowed Origin or Fighting Style feats outside those suggestions are valid. The selected feat's official edition, current-level minimum and owned-item provenance are checked; historical or conditional prerequisites remain `unverified` unless exact recorded official evidence proves them. Non-feat/unsupported choice formats are not guessed.
-
-An explicit feat **level prerequisite at acquisition** is also tested when its timing is provable. For one-class characters, official class/subclass ASI milestones give the acquisition level; for feats chosen inside granted features, exact saved ItemGrant provenance can establish the grant at character creation (species/background) or a single-class milestone. In multiclass cases the class milestone provides a *minimum* character level, not a reliable exact historical total: a feat whose prerequisite falls between that minimum and the current level is `unverified`, never declared illegal. Historical ability scores, other conditional prerequisites and missing grant provenance are still outside certification.
-
-Two narrowly proven exceptions avoid spurious diagnostics: the official 2024 Paladin has no baseline class cantrip scale (feature-granted cantrips are independent), and a Fighting Style feat's `fighting-style` prerequisite is satisfied when its exact official Fighting Style source and recorded parent `ItemGrant` both prove the owned feature. An unknown cantrip scale for other casters or an unproven/additional feat prerequisite remains `unverified`.
-
-Official `cantrips-known` and `max-prepared` scales must contain a nonnegative integer at the applicable class level before the audit can enforce spell limits. Empty, whitespace-only, negative, fractional or otherwise malformed values remain `unverified` (`cantrip_scale_unavailable` / `prepared_scale_unavailable`); they are never treated as an authoritative zero. An explicit numeric zero remains a valid limit.
-
-Each diagnostic has a stable `code`, `severity` (`error`, `warning`, or `unverified`), a human-readable explanation, and source UUIDs where they were actually verified. The `status` is one of `issues`, `review`, `incomplete`, or `passed_scoped_checks`. In particular, **`passed_scoped_checks` is NOT a declaration of full D&D 2024 legality**. A character with missing compendium provenance or unverifiable third-party material is reported as `incomplete`, not incorrectly rejected. Scores currently below multiclass entry prerequisites are warnings because the *historical* score at entry may differ.
-
-```json
-{ "actor": "ACTOR_ID" }
-```
-
-The report includes `expected_spell_slots` (shared multiclass table, Pact Magic separately), `verified_sources` (including verified feat, species and background UUIDs) and explicit `limits`. Wizard spellbooks may legitimately contain additional copied spells: the audit **does not impose a false six-plus-two maximum**. Always-prepared feature spells are not counted as ordinary prepared-class selections; unverified grants and exceptional subclass spells remain outside certification. Historical ability values, feat eligibility at the time of acquisition, copied spells, HP rolls and derived magic-item effects still require separate review; this tool neither rewrites the sheet nor invents PDF page citations.
-
-### Change equipment and prepared spells on an existing character
-
-Use `edit_actor` on a single-class 2024 character. Both maps use the **embedded Item IDs** from `list_documents(type="Item", parent="Actor.ACTOR_ID")`:
-
-```json
-{
-  "actor": "ACTOR_ID",
-  "equipment": { "OLD_WEAPON_ITEM_ID": false, "NEW_WEAPON_ITEM_ID": true },
-  "prepared_spells": { "OLD_SPELL_ITEM_ID": false, "NEW_SPELL_ITEM_ID": true }
-}
-```
-
-1. Without `apply: true`, the tool is read-only and previews each before/after state, as well as the resulting number of prepared class spells.
-2. It accepts only owned equipment and already-known 2024 class spells, refuses preparing always-granted feature spells or exceeding the class's verified `max-prepared` scale, and checks the unlocked spell level. It also refuses equipping a two-handed weapon together with a shield.
-3. It **warns**, without rejecting, if armor is worn without training (2024: Disadvantage on Strength/Dexterity D20 Tests and inability to cast spells), a shield is used without training (no shield AC bonus), or a weapon is used without proficiency (no Proficiency Bonus to its attacks). Multiple equipped one-handed weapons are allowed; the actual hands used during an attack remain the player's/GM's decision.
-4. With `apply: true`, the MCP snapshots the actor and inventory **before** changing only the requested item flags; the response returns `instantane`. Review and restore it via the existing `snapshots` tool, including a read-only rollback preview and conflict check.
-
-This changes **existing** item states; it does not learn new spells, resolve long-rest timing or certify every class restriction. New spells must be acquired through the normal advancement/compendium workflow, with legal choices verified independently.
-
-### Rebuild a character using recorded advancement choices
-
-For the complete workflow, use `rebuild_actor`:
-
-1. `rebuild_actor({ "source": "SOURCE_ACTOR_ID", "name": "New test character" })` returns a **read-only preview** with the exact compendium sources and recovered/missing choices. It does not create an actor.
-2. If `choix_requis` is non-empty, provide those decisions explicitly with `choices`; **nothing is applied while choices remain unresolved**. `choix_recuperes_via_provenance` shows decisions recovered from granted items and flags those whose original parent item ID was replaced (`identifiant_historique: true`).
-3. `rebuild_actor({ "source": "SOURCE_ACTOR_ID", "name": "New test character", "apply": true })` creates a separate character, starts from `pre_origin_abilities`, replays class/species/background through `advance`, omits starting equipment grants (the **source's actual inventory** is reconciled instead), copies remaining spells/equipment/campaign rewards and actor-level effects, and restores item use/preparation/equipment state.
-4. Review `rapport.conforme`, `rapport.differences_de_valeurs`, `rapport.differences_de_contenu` and `rapport.integrite_objets` (item-level state, quantities, uses and effects). The source actor is never modified.
-
-This supports **one class** with verifiable compendium provenance. A failed write may leave a clearly identified partially reconstructed target rather than silently deleting it. The comparison is structural and does not prove rules legality or the correctness of every active effect or manually edited field. Recovered `ItemChoice` values are marked in the preview. When a saved `ItemGrant` refers to an old embedded item ID, it is resolved only if the saved compendium UUID **and** the exact advancement lineage identify one current item. If the old ID has been **reused by a different granted item**, recovery additionally requires an orphaned saved choice value on that item, pointing to the exact selected descendant and its compendium source; otherwise the choice remains pending. Names/descriptions are never used to guess missing feats. Starting-equipment *selections* are not inferred, because the full original inventory is restored instead.
-
-For lower-level, **class-only** testing, the existing tools remain available:
-
-This tests the advancement engine, **not** a byte-for-byte duplication of a finished actor.
-Use actor IDs to avoid matching an unintended character with a similar name.
-
-1. Call `advancement_blueprint({ "actor": "SOURCE_ACTOR_ID" })`. It returns the original class compendium UUID, target level, recorded choices (including nested choices inside class-granted feats), `base_abilities` (*before class advancements*, including previously applied background/species bonuses) and `pre_origin_abilities` (*before all recorded ability increases*).
-2. Call `create_documents({ "type": "Actor", "data": [{ "name": "MCP advancement test", "type": "character" }] })` to create an empty target actor. Do **not** copy the source's final level-12 ability scores onto the empty actor.
-3. Call `advance({ "actor": "TARGET_ACTOR_ID", "replay_from": "SOURCE_ACTOR_ID" })`. With no explicit `source`, it uses the exact class compendium source from the original (rather than a similarly named world-compendium class); with no explicit `level`, it targets the original level. If required choices were not saved, the tool returns `choix_requis` and **does not change the target**. Call it again with `choices` to resolve only those missing selections. When all are resolved, it restores the pre-class ability scores on an **empty** actor and applies advancements.
-4. Call `compare_actors({ "source": "SOURCE_ACTOR_ID", "target": "TARGET_ACTOR_ID" })`. Inspect the missing species, background, prepared spells, equipment and campaign rewards. Complete them through a *separate* origin-aware workflow; avoid double-applying origin ability increases. Compare again.
-
-Safety and limitations:
-
-- Replay is supported for **one class** and only when its original compendium UUID is verifiable. Multiclass or missing provenance is reported explicitly; the tool never guesses a replacement class.
-- Replay uses **persisted selections only** (ASI vs feat, subclass, skills, nested class features). Unrecorded starting-equipment choices, prepared spells and rewards remain unresolved; the tool will not invent them.
-- `advance.skip_starting_equipment` is an explicit opt-in for full rebuilds that restore the source inventory. Normal level-up behavior is unchanged.
-- The target's ability scores are reset to their pre-class values **only when importing the class into an actor with no items**, after all pending choices have been resolved. Existing/partly built actors are not silently reset; a different class source is rejected.
-- **Do not advance a background or species after the class-only replay without rebuilding from `pre_origin_abilities` first**: `base_abilities` already includes those origin increases. This workflow verifies the class; it is not yet a one-call reconstruction of the full character.
-- The comparison is structural (including counts of duplicate items), not proof that every spell, enchantment or game rule has been interpreted correctly. Neither the blueprint nor the comparison modifies Foundry.
-
-### Plutonium content in world compendiums
-
-Plutonium imports classes, subclasses, backgrounds and feats into world compendiums without the dnd5e advancements its own importer applies. When `advance` reads such an entry (`flags.plutonium`), it rebuilds the missing advancements in memory (nothing is written to compendiums), with deterministic 16-character IDs (same entry, same IDs):
-
-- **Class** (only HitPoints / Trait / ScaleValue present): one `ItemGrant` per level with the class features found in any world `Item` compendium (`flags.plutonium.page = "classFeature"`, hash `<feature>_<class>_<source>_<level>_<source>` matched against the class hash `<class>_<source>`; subclass features are ignored; one entry per name and level); `AbilityScoreImprovement` at every 5etools section "Level N: Ability Score Improvement" or "… feat or another feat of your choice" (e.g. Epic Boon, which then is not granted as an item); `Subclass` at the "Level N: <Class> Subclass" section (or the first subclass-feature level); an `ItemChoice` for "gain a *X* feat of your choice" when dnd5e has that feat category (e.g. Fighting Style). Armor/weapon/tool `Trait`s and starting equipment are not in the Plutonium text: they are copied from the official class with the same `system.identifier` and rules version, if installed.
-- **Fallback**: if no class feature can be rebuilt, `advance` uses the official class with the same `system.identifier` from a dnd5e compendium (e.g. `fighter` → `dnd5e.classes24`) and says so in `avertissements`.
-- A Plutonium class already on a sheet, imported before this reconstruction, is completed on the next `advance`: missing advancements are stored on the item and missing features/proficiencies for levels already gained are added.
-
-
-## Native advancement engine (experimental)
-
-`advance` accepts `engine: "native"`. Instead of replaying advancements in the MCP, it runs the **installed
-dnd5e `AdvancementManager`** in a headless Foundry client: the unmodified Foundry core, system and active modules,
-loaded from the Foundry server into Node.js/jsdom, with no browser and no connected GM tab.
-
+## Native engine
+
+The character tools and game actions run the **installed dnd5e system** in a headless Foundry client: the unmodified
+Foundry core, system and allowlisted modules, loaded from the Foundry server into Node.js/jsdom, with no browser and
+no connected GM tab. The MCP validates arguments, resolves names, applies access and targeting rules, takes snapshots
+and shapes the output; dnd5e does the rest. There is no other engine: since the retirement of the MCP's own
+calculators (Native First, phase P7), these tools have no `engine` parameter and **fail with an explicit error when
+the native client is disabled**.
+
+- **Enabling:** set `FOUNDRY_NATIVE_ADVANCEMENT=1` on the service (its dependency, jsdom, is a regular dependency
+  installed by `npm ci`). Without it, `advance`, `progress_actor`, `build_actor`, `complete_actor`, `actor_sheet`,
+  `validate_actor`, `compare_actors`, `edit_actor`, `roll`, `check`, `rest`, `use_item` and `apply_damage` answer
+  "The native client is disabled on this MCP service", before any snapshot or Foundry write.
 - **Identity:** the client reuses the requesting user's Foundry session. Foundry permissions apply unchanged, and a
-  player can only advance actors they own.
-- **One advancement per call:** a compendium `source.uuid`, or an owned class (`item`) with the explicit next `level`.
-  dnd5e's own steps, options and checks are returned as `decision_required` (a `step.key` and a decision shape). Pass
-  the answers in `choices`. The call returns a `preview` by default; `apply: true` commits through dnd5e.
+  player can only change actors they own.
 - **Isolation and latency:** at most one forked worker, bound to one Foundry user and reused only for that user.
   The first call boots the client in about 15–18 s; later calls answer in under a second. The worker stops after
   `FOUNDRY_NATIVE_IDLE_MS` without use (default 2 min) and after `FOUNDRY_NATIVE_MAX_AGE_MS` (default 10 min).
   Native operations run one at a time; the others wait in arrival order (at most `FOUNDRY_NATIVE_QUEUE_MAX`
   waiting, default 8, each for at most `FOUNDRY_NATIVE_QUEUE_WAIT_MS`, default 3 min) instead of being refused.
-  Operations run one at a time, with a 120 s timeout and a bounded heap (about 0.7–0.8 GB RSS). The worker gets
-  no MCP secrets. A worker that dies is never retried automatically: it may have been in the middle of a commit.
+  Each operation has a 120 s timeout and a bounded heap (about 0.7–0.8 GB RSS). The worker gets no MCP secrets.
+  A worker that dies is never retried automatically: it may have been in the middle of a commit.
 - **Least privilege:**
   - Only the modules an operation needs run their code in the worker: the translation modules by default
     (`FOUNDRY_NATIVE_MODULES`, default `lib-wrapper,babele,dnd5e_fr-FR,foundryvtt-dnd5e-fr`). Other active
@@ -252,8 +70,27 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
     UI modules never act as an extra client of the user.
   - The worker runs under the Node permission model: it can read its own directory and the installed
     dependencies only, writes nothing and starts no process.
-- **Class spellbook:** `complete_actor` with `engine: "native"` completes each spellcasting class from dnd5e's own
-  data:
+- **Recovery:** every native commit (`apply: true`, and every rest) is wrapped in the MCP's recoverable actor
+  snapshot. Inspect it with `snapshots` `show`, preview a rollback with `restore` and `dry_run: true`; a rollback
+  refuses to overwrite later changes.
+- **Content:** sources without native advancements (importer-only content, such as Plutonium classes) are not
+  reconstructed by the MCP: fix them in data (see [NATIVE_FIRST_ARCHITECTURE.md](docs/NATIVE_FIRST_ARCHITECTURE.md) §5).
+
+### Characters
+
+- **`advance`:** one advancement per call: a compendium `source.uuid`, or an owned class (`item`) with the explicit
+  next `level`. dnd5e's own steps, options and checks are returned as `decision_required` (a `step.key` and a
+  decision shape). Pass the answers in `choices`. The call returns a `preview` by default (dnd5e's manager on an
+  in-memory clone); `apply: true` commits through dnd5e.
+- **`progress_actor`:** one class level per call: an existing class (`item` + `level`), or a new class, including a
+  multiclass, through `class_source`. The MCP no longer adds its own multiclass prerequisite gate (see the
+  [limitations](docs/NATIVE_FIRST_LIMITATIONS.md)). After a commit it returns
+  the spellbook decisions that the level opens, to answer with `complete_actor`.
+- **`build_actor`:** creates a character as a user would. It drops the species, the background and the class from
+  compendiums, lets dnd5e ask its choices, then adds the class levels and the spellbook. The preview chains dnd5e's
+  managers on in-memory actor clones, so nothing is written; `apply: true` creates the sheet and replays the same
+  choices.
+- **`complete_actor` (class spellbook):** completes each spellcasting class from dnd5e's own data:
   - the registered class spell lists, including the complete 2024 lists of the private correctifs module;
   - the spell levels the class reaches on its own, from dnd5e's spellcasting progression;
   - the class preparation formula and dnd5e's prepared-spell count.
@@ -261,17 +98,12 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
   Cantrips and prepared spells are player decisions (`spellbook:<class>:cantrips` / `:prepared`, arrays of spell
   identifiers). Cleric, Druid, Paladin and Ranger also receive their whole accessible list unprepared: this is MCP
   policy, not engine logic. When a list holds the same spell from several compendiums, the world's copy is
-  preferred. Pact Magic uses dnd5e's Pact model (slot level, `pact` method). The Wizard chooses spellbook entries (`spellbook:wizard:spellbook`), then prepares from the spellbook. The spellbook size (six spells at level 1, two more per Wizard level) is a PHB rule that dnd5e does not track, so the MCP applies it; spells granted by a subclass or a feat do not count.
-- **Character creation and progression:**
-  - `build_actor` with `engine: "native"` creates a character as a user would. It drops the species, the
-    background and the class from compendiums, lets dnd5e ask its choices, then adds the class levels and the
-    spellbook. The preview chains dnd5e's managers on in-memory actor clones, so nothing is written;
-    `apply: true` creates the sheet and replays the same choices.
-  - `progress_actor` with `engine: "native"` adds one class level, or a new class through `class_source`, and
-    returns the spellbook decisions that the level opens.
-  - Sources without native advancements (importer-only content) are refused, never approximated.
-- **Rebuilding from another character:** `build_actor`, `progress_actor`, `advance` and `complete_actor` accept
-  `choices_from` (an actor the user may read) with the native engine. A step that dnd5e asks and the call does not
+  preferred. Pact Magic uses dnd5e's Pact model (slot level, `pact` method). The Wizard chooses spellbook entries
+  (`spellbook:wizard:spellbook`), then prepares from the spellbook. The spellbook size (six spells at level 1, two
+  more per Wizard level) is a PHB rule that dnd5e does not track, so the MCP applies it; spells granted by a subclass
+  or a feat do not count.
+- **Rebuilding from another character (`choices_from`):** `build_actor`, `progress_actor`, `advance` and
+  `complete_actor` accept `choices_from` (an actor the user may read). A step that dnd5e asks and the call does not
   decide is answered from that character when it designates offered options, then checked like any decision:
   - the values dnd5e recorded on its items (traits chosen, items added per level, hit points per level, ability score
     improvements, size), the records of the granting item for a granted item without its own record (e.g. a species'
@@ -282,20 +114,41 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
     before origin feats); ability increases are never deduced from scores;
   - an item choice designated by more of its items than it asks stays a decision, unless the same advancement asks
     again at later levels (e.g. invocations).
-  
+
   `hp` (`avg` or `max`) answers hit point steps without a record. Whatever the source cannot answer stays a decision,
-  and every answer taken from it is listed in `recovered`.
-- **Recovery:** a native commit (`apply: true`) is wrapped in the MCP's recoverable actor snapshot.
-- **Enabling:** set `FOUNDRY_NATIVE_ADVANCEMENT=1` on the service. Its dependency (jsdom) is a regular dependency, installed by `npm ci`. It is
-  disabled by default. The engine is experimental, and the default `legacy` engine is unchanged.
+  and every answer taken from it is listed in `recovered`. A rebuild is `build_actor` (then `progress_actor` for each
+  further class, in the order wanted) with `choices_from`, and `compare_actors` to review what still differs.
+- **`edit_actor`:** equipped state, inventory quantities and spell preparation of owned items (`equipment`,
+  `quantities`, `prepared_spells`: maps of embedded item IDs). The changes go through dnd5e's item documents in the
+  headless client. The preview applies them to an in-memory clone and returns dnd5e's prepared-spell counts per class;
+  preparing above dnd5e's maximum is refused, always-prepared spells and spells whose spellcasting method does not
+  prepare are refused, and only GMs may increase a quantity. `apply: true` writes with a snapshot.
+- **`validate_actor`:** read-only audit on dnd5e's prepared data: dnd5e's preparation warnings, prepared spells above
+  the class maximum, and what the class spellbook is missing (`missing_entitlement`: cantrips, prepared spells, Wizard
+  spellbook, the whole class list for Cleric, Druid, Paladin and Ranger), from the native spellbook preview.
+  `complete_actor` fixes a missing entitlement. Features, choices and hit points are applied by dnd5e's advancement
+  manager when a level is gained; they are not re-audited from the final sheet.
+- **`compare_actors`:** structural comparison of two actors' prepared data (level, classes, max HP, AC, abilities,
+  saves, skill proficiencies, slots, spellcasting, resources, weapon masteries; features, spells and inventory as
+  multisets). Current HP and spent slots and uses are excluded.
 
-## Native game actions (experimental)
+Options of the former MCP engine and what replaces them:
 
-`actor_sheet`, `roll`, `check`, `rest`, `use_item` and `apply_damage` also accept `engine: "native"`. The action then
-runs in the same headless Foundry client as the native advancement engine (same worker, identity, isolation and
-`FOUNDRY_NATIVE_ADVANCEMENT=1` switch): **dnd5e prepares the data, rolls, consumes and applies**. The MCP only
-validates the arguments (before any worker starts), resolves names, applies the player targeting rules, takes
-snapshots, stores proposals and shapes the output. The default engine stays `legacy`.
+| Former option or tool | Native replacement |
+| --- | --- |
+| `engine` (`legacy` / `native`) | Removed: the native engine is the only one |
+| `multiclass_actor` | `progress_actor` with `class_source` |
+| `rebuild_actor`, `advance` `replay_from`, `advancement_blueprint` | `build_actor` / `progress_actor` / `advance` with `choices_from`, then `compare_actors` |
+| `spells: "all"` / `"selected"`, `class_spell_list` | `complete_actor` (dnd5e's lists and counts; whole list unprepared for Cleric, Druid, Paladin, Ranger) |
+| `auto_equip`, `skip_starting_equipment` | Dropped: starting equipment is not applied by the native build yet ([limitations](docs/NATIVE_FIRST_LIMITATIONS.md)); equip with `edit_actor`, add gear with `give_loot` |
+| `advance` `source` `{pack, id}` / `{pack, name}` | `source.uuid` (find it with `search_compendium`) |
+| `migration_blueprint_2024`, `diagnose_2024_sources` | Dropped: 2014 → 2024 choices belong to the player; spell lists are data (`flags.dnd5e.spellLists`) |
+| `use_item` `target`, `apply_damage` `chat` / `mode` / override `damage` | Dropped: dnd5e's cards and trays carry the targets and the result |
+
+### Game actions
+
+The game actions run in the same worker, with the same identity and switch: **dnd5e prepares the data, rolls,
+consumes and applies**.
 
 Common rules:
 
@@ -306,24 +159,24 @@ Common rules:
 - **Chat visibility:** `mode` (`public`, `mj`, `aveugle`, `prive`) becomes Foundry's message mode (`public`, `gm`,
   `blind`, `self`) for every card the action creates.
 - **Ownership:** rolls, rests and item use need an owned actor (the GM owns every actor). `actor_sheet` needs Observer.
-- Native results use English keys, except `actor_sheet`, which keeps the legacy keys.
+- Results use English keys, except `actor_sheet`, which keeps its historical keys.
 
-### `actor_sheet` (native read model)
+#### `actor_sheet` (read model)
 
-dnd5e's prepared actor data, read in the client and returned with the legacy keys: level, proficiency, abilities and
-modifiers, saving throws, AC (`ca`, with `ca_calcul`; the legacy `ca_estimee` is not used), HP (`pv_max_source:
-"dnd5e"`), initiative, passive Perception, skills, spellcasting attack and DC (per class too), spell slots and Pact
-Magic, spells by level, uses, features, inventory, weapon proficiencies, speeds and currency. The native sheet adds
-every skill with its total and passive score (`competences`), senses (`sens`), resources, defenses, Exhaustion,
-current concentration and statuses, and dnd5e's own preparation warnings. Nothing is recomputed in the MCP, so
-effects, conditions and Exhaustion are included as dnd5e applies them.
+dnd5e's prepared actor data, read in the client and returned with the historical keys: level, proficiency, abilities
+and modifiers, saving throws, AC (`ca`, with `ca_calcul`), HP (`pv_max_source: "dnd5e"`), initiative, passive
+Perception, skills, spellcasting attack and DC (per class too), spell slots and Pact Magic, spells by level, uses,
+features, inventory, weapon proficiencies, speeds and currency. It also lists every skill with its total and passive
+score (`competences`), senses (`sens`), resources, defenses, Exhaustion, current concentration and statuses, and
+dnd5e's own preparation warnings. Nothing is recomputed in the MCP, so effects, conditions and Exhaustion are
+included as dnd5e applies them.
 
-### `roll` and `check`
+#### `roll` and `check`
 
 - `roll`: Foundry rolls the formula (dnd5e `BasicRoll`). With `actor`, the formula may use the actor's `@` roll data.
   The MCP keeps its input limits: at most 500 characters, 100 dice of 1000 faces per term, dice counts written as
   numbers.
-- `check`: `Actor5e#rollAbilityCheck`, `rollSavingThrow`, `rollSkill` and `rollToolCheck` (new `kind: "tool"` with a
+- `check`: `Actor5e#rollAbilityCheck`, `rollSavingThrow`, `rollSkill` and `rollToolCheck` (`kind: "tool"` with a
   dnd5e tool key; `ability` overrides the ability of a skill or tool check), with `advantage` / `disadvantage`.
   dnd5e adds every bonus, effect, condition and Exhaustion penalty. Unknown keys are refused instead of falling back
   to an ability check.
@@ -331,7 +184,7 @@ effects, conditions and Exhaustion are included as dnd5e applies them.
   combatants without initiative in each active combat that holds the actor. Combatants are not created (that needs
   the canvas), and an initiative already rolled is not rerolled.
 
-### `rest`
+#### `rest`
 
 `Actor5e#shortRest` / `longRest` with dnd5e's own recovery: HP, Hit Point Dice, spell slots and Pact Magic,
 resources, item and activity uses, Exhaustion, and effects that expire on rests. dnd5e also posts its rest card.
@@ -342,10 +195,10 @@ resources, item and activity uses, Exhaustion, and effects that expire on rests.
 - `apply: false` previews: dnd5e computes the whole rest and its `dnd5e.preRestCompleted` hook stops it before any
   update. A preview cannot spend Hit Point Dice (dnd5e applies each die when it is rolled).
 - The actor state is saved in a recoverable snapshot before the rest.
-- The legacy "at least 1 HP" precondition is not an engine rule: dnd5e decides, and a player may rest only if the
-  world setting `allowRests` lets them.
+- There is no MCP precondition (such as "at least 1 HP"): dnd5e decides, and a player may rest only if the world
+  setting `allowRests` lets them.
 
-### `use_item`
+#### `use_item`
 
 1. dnd5e's `Activity#use` runs with its usage dialog disabled. dnd5e handles consumption (uses, quantity, spell
    slots), upcast scaling, concentration (including ending the previous one at the limit) and the chat card. The
@@ -370,9 +223,9 @@ Not headless-safe (refused with an explicit error): enchant, summon, transform, 
 Cast activity whose spell has several activities, and an item with several activities when `activity` is not given.
 Area templates are not placed (no canvas): list the affected tokens in `targets`.
 
-### `apply_damage`
+#### `apply_damage`
 
-- `proposal` from `use_item` engine native: the damage is applied as dnd5e's damage tray applies it,
+- `proposal` from `use_item`: the damage is applied as dnd5e's damage tray applies it,
   `Actor5e#applyDamage` with the card's damage and options. The default per target comes from the proposal (miss or
   successful save). Effects are applied through dnd5e's effect tray. `targets` limits the application to some
   targets. `overrides` sets only what the tray offers, per target: `multiplier` (0–4) and `effects`. Each proposal
@@ -418,6 +271,7 @@ sudo systemctl enable --now foundry-mcp
 | `TRUSTED_PROXY` | empty | Exact proxy IP trusted for `X-Forwarded-For` |
 | `PUBLIC_URL` | empty | Public Foundry URL used for uploaded-file links |
 | `IDLE_SECONDS` | `10` | Release an idle Foundry socket session so its user can return to the browser |
+| `FOUNDRY_NATIVE_ADVANCEMENT` | empty | `1` enables the [native engine](#native-engine); without it the character and game-action tools fail explicitly. Also `FOUNDRY_NATIVE_MODULES`, `FOUNDRY_NATIVE_IDLE_MS`, `FOUNDRY_NATIVE_MAX_AGE_MS`, `FOUNDRY_NATIVE_QUEUE_MAX`, `FOUNDRY_NATIVE_QUEUE_WAIT_MS` |
 | `MCP_LOCALE` | `fr` | Locale for supported server-owned messages: `fr` (legacy default) or `en` (opt-in English) |
 | `TRANSLATION_SOURCES` | `dnd5e_fr-FR/compendium_fr` | Ordered, comma-separated Babele translation directories (relative to Foundry's modules directory), e.g. `vecna-phb-fr/compendium` |
 | `LANG_FILES` | `dnd5e_fr-FR/fr.json` | Comma-separated French label files (relative to Foundry's modules directory) read for the `rules_search` glossary |
@@ -578,7 +432,7 @@ npm ci
 npm run check
 ```
 
-CI runs syntax, schema, security, OAuth, document-integrity, snapshot, dice and HTTP tests on Node.js 20 and 22. Most tests use mocks; they do not prove compatibility with a live world.
+CI runs syntax, schema, security, OAuth, document-integrity, snapshot, native-argument and HTTP tests on Node.js 20 and 22, in both locales (`MCP_LOCALE=en`). Most tests use mocks; the native engine itself needs a live world (see the Native First test matrix), and mocks do not prove compatibility with one.
 
 For **Foundry v14 integration tests against a disposable dnd5e world**, see
 [the guarded integration harness](docs/integration-foundry-v14.md). It runs

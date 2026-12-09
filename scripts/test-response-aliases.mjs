@@ -46,23 +46,6 @@ test("audit aliases cover portee, resultats, statut, and coverage without transl
   assert.equal(Object.hasOwn(response.coverage[0].champs.spell, "english"), false);
 });
 
-test("advance aliases preserve choice identifiers, option values, and pending shape", () => {
-  const value = { choix_requis: [{ id: "asi@4", objet: "Paladin", niveau: 4, type: "AbilityScoreImprovement",
-    titre: "Amélioration", aide: "Répartir 2 points", nombre: 1, max_par_carac: 2,
-    verrouillees: ["wis"], options: ["skills:ins"] }], avertissements: ["warning"], rappel: "Retry" };
-  const before = structuredClone(value);
-  const response = responseAliases("advance", value, "en");
-  assert.strictEqual(response.required_choices, response.choix_requis);
-  assert.equal(response.required_choices[0].item, "Paladin");
-  assert.equal(response.required_choices[0].level, 4);
-  assert.equal(response.required_choices[0].help, "Répartir 2 points");
-  assert.equal(response.required_choices[0].type, "AbilityScoreImprovement");
-  assert.equal(response.required_choices[0].id, "asi@4");
-  assert.deepEqual(response.required_choices[0].options, ["skills:ins"]);
-  assert.strictEqual(response.warnings, response.avertissements);
-  assert.deepEqual(value, before);
-});
-
 test("actor sheet aliases leave legacy ability map keys and derived values intact", () => {
   const value = { nom: "Merlin", niveau: 4, pv: { actuels: 22, max: 30, temp: 2 }, caracs: { FOR: "10 (+0)" },
     incantation: { carac: "INT", attaque: "+5", dd: 13 }, emplacements: { "niv. 1": "2/4" } };
@@ -131,11 +114,9 @@ test("table, card, damage and dice aliases use only explicit display shapes", ()
   const cards = responseAliases("cards", [{ nom: "Deck", disponibles: 12, cartes: 13 }], "en");
   assert.equal(cards[0].name, "Deck");
   assert.equal(cards[0].cards, 13);
-  const applied = responseAliases("apply_damage", { applique: [{ cible: "Orc", degats: 7,
-    soins: 0, pv_temporaires: 0 }] }, "en");
-  assert.equal(applied.applied[0].damage, 7);
-  assert.equal(applied.applied[0].target, "Orc");
-  assert.equal(responseAliases("roll", { total: 12, formule: "2d6", des: [] }, "en").formula, "2d6");
+  // Native game actions answer with English keys: no alias layer.
+  const native = { status: "applied", applied: [{ target: "Orc" }] };
+  assert.strictEqual(responseAliases("apply_damage", native, "en"), native);
 });
 
 test("unlisted tools and raw documents / snapshot records are never touched", () => {
