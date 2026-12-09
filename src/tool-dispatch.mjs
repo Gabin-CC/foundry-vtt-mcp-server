@@ -78,7 +78,7 @@ export function makeServer(fs, rulesAudience, profile = DEFAULT_TOOL_PROFILE, {b
   parseToolProfile(profile);
   const server = new Server({ name: "foundry-vtt", version: SERVER_VERSION },
     { capabilities: { tools: {} }, instructions: serverInstructions() });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS.filter(t => toolVisible(t, fs, rulesAudience, profile) && (!replyOnly || t.name !== "send_chat")).map(({ gm, ...t }) => t) }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => { await assertCurrentRole(fs); return { tools: TOOLS.filter(t => toolVisible(t, fs, rulesAudience, profile) && (!replyOnly || t.name !== "send_chat")).map(({ gm, ...t }) => t) }; });
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => observeToolCall(metrics, params.name, () => handleTool(fs, params, { rulesAudience, profile, bridgeReplies:replyOnly, signal:extra?.signal })));
   return server;
 }

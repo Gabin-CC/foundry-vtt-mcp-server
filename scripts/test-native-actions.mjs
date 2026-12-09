@@ -188,3 +188,12 @@ test("dispatch: the engine parameter is gone and nothing runs without the native
     assert.match(await call(name, args), /disabled/, name);
   }
 });
+
+test("uncertain proposal cannot be forced or used across worlds", async () => withNative(async () => {
+  const id="n00000000ee";
+  _proposals.set(id,{owner:session.userId,world:"a",at:Date.now(),uncertain:true,entries:[{uuid:"Actor.x",target:"X",damage:true}]});
+  try {
+    await assert.rejects(nativeApplyDamage({...session,world:{id:"a"}},{proposal:id,force:true},noTargets),/uncertain/);
+    await assert.rejects(nativeApplyDamage({...session,world:{id:"b"}},{proposal:id,force:true},noTargets),/Unknown or expired|inconnue/);
+  } finally {_proposals.delete(id);}
+}));

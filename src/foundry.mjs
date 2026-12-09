@@ -2,7 +2,7 @@
 import { createRequire } from "node:module";
 import { ChatHistory } from "./chat-history.mjs";
 import { message } from "./i18n.mjs";
-import { withMutationTransport, notStarted } from "./world-transaction.mjs";
+import { withMutationTransport, notStarted, hasWorldTransaction } from "./world-transaction.mjs";
 const require = createRequire(import.meta.url);
 const { io } = require("socket.io-client");
 
@@ -82,7 +82,7 @@ export class FoundrySession {
   /** Événement socket relayé par le serveur Foundry aux autres clients (shareImage, showEntry, pause, pullToScene…). */
   broadcast(ev, ...args) {
     return withMutationTransport(this, "broadcast:" + ev, () => new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error("Foundry broadcast acknowledgement lost")), 3000);
+      const t = setTimeout(() => hasWorldTransaction() ? reject(new Error("Foundry broadcast acknowledgement lost")) : resolve(null), 3000);
       try { this.socket.emit(ev, ...args, r => { clearTimeout(t); resolve(r ?? true); }); }
       catch (error) { clearTimeout(t); reject(error); }
     }));
@@ -141,7 +141,7 @@ export class FoundrySession {
       const r = await emit(this.socket, "modifyDocument", { type, action, operation });
       if (r?.error) throw new Error(r.error.message || JSON.stringify(r.error));
       const result = r?.result ?? r?.results;
-      if (action !== "get" && !Array.isArray(result)) throw new Error("Foundry document mutation acknowledgement incomplete.");
+      if (hasWorldTransaction() && action !== "get" && !Array.isArray(result)) throw new Error("Foundry document mutation acknowledgement incomplete.");
       if (type === "ChatMessage" && ["create", "update", "delete"].includes(action)) {
         this._chatHistory?.observe({ type, action, result });
       }
@@ -187,7 +187,7 @@ export class FoundrySession {
         if (data.action === "createDirectory" && /exists/i.test(String(r.error))) throw notStarted(String(r.error));
         throw new Error(r.error);
       }
-      if (r == null) throw new Error("Foundry file operation acknowledgement incomplete.");
+      if (hasWorldTransaction() && r == null) throw new Error("Foundry file operation acknowledgement incomplete.");
       return r;
     };
     return data.action === "browse" ? request() : withMutationTransport(this, "files:" + data.action, request);

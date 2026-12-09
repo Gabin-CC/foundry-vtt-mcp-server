@@ -69,6 +69,7 @@ async function syncDir(dir) {
   try { await handle.sync(); } finally { await handle.close(); }
 }
 export function notStarted(message) { return Object.assign(new Error(message), { outcome: "not_started" }); }
+export function hasWorldTransaction() { return scope.getStore()?.active === true; }
 export function markTransactionUncertain() {
   const state = scope.getStore();
   if (state?.active && state.intent) state.uncertain = true;

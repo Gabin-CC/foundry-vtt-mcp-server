@@ -64,20 +64,20 @@ function spawn(userId, sessionId, role, worldId) {
   return worker;
 }
 
-function send(worker, payload) {
+export function sendNativeRequest(worker, payload, { timeoutMs = REQUEST_MS, stopWorker = stop } = {}) {
   return new Promise(resolve => {
     const id = ++sequence;
     const timer = setTimeout(() => {
       worker.pending.delete(id);
-      stop(worker);
+      stopWorker(worker);
       resolve({ error: "Native operation timed out. Inspect the actor before retrying a commit.", timeout: true });
-    }, REQUEST_MS);
+    }, timeoutMs);
     worker.pending.set(id, message => { clearTimeout(timer); resolve(message); });
     const failed = () => {
       const pending = worker.pending.get(id);
       if (!pending) return;
       worker.pending.delete(id);
-      stop(worker);
+      stopWorker(worker);
       pending({ error: "Native IPC failed; operation outcome uncertain. Inspect Foundry before retrying." });
     };
     try { worker.child.send({ id, ...payload }, error => { if (error) failed(); }); }
@@ -197,15 +197,15 @@ async function runNativeNow(session, request) {
     for (let attempt = 0; attempt < 2; attempt++) {
       current ??= spawn(session.userId, session.session, session.user?.role, session.world?.id);
       clearTimeout(current.idle);
-      message = await send(current, payload);
+      message = await sendNativeRequest(current, payload);
       // A lost connection or a client bound elsewhere is restarted once; operation errors are not retried.
-      if (!message.notStarted || !message.restart || message.timeout) break;
+      if (nativeRequestMayWrite(request) || !message.notStarted || !message.restart || message.timeout) break;
       stop(current);
     }
     // An action stopped by the worker's headless guard is answered, then its client is replaced (never retried).
     if (message.recycle || message.restart || message.error) stop(current);
     if (message.error) {
-      if (message.notStarted) throw notStarted(message.error + " (operation not started)");
+      if (message.notStarted && !nativeRequestMayWrite(request)) throw notStarted(message.error + " (operation not started)");
       throw new Error(message.error + " (outcome uncertain; inspect Foundry before retrying)");
     }
     if (!message.result) throw new Error("Missing native result; inspect Foundry before retrying.");
@@ -235,6 +235,12 @@ export async function withActorSnapshot(fs, actor, tool, apply, operation) {
   return withWorldTransaction(async () => {
     if (!apply) return operation();
     const read = async () => {
+      if (fs.session && typeof fs.alive === "boolean") {
+        if (!fs.alive) throw new Error("Foundry session disconnected.");
+        const users = await fs.doc("get", "User", { query: { _id: fs.userId } });
+        if (Number(users?.find(u => u._id === fs.userId)?.role) !== Number(fs.user?.role))
+          throw new Error("Foundry role changed; snapshot observation refused.");
+      }
       const fresh = (await fs.doc("get", "Actor", { query: { _id: actor._id } }))?.find(x => x._id === actor._id);
       if (!fresh || isStub(fresh) || levelFor(fresh, { _id: fs.userId, role: fs.user?.role }) < LEVEL.OWNER)
         throw new Error("Actor unavailable or ownership revoked.");
