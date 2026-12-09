@@ -24,7 +24,7 @@ import { runWorldMisc } from "./tools/world-misc.mjs";
 import { runCharacterProgress } from "./tools/character-progress.mjs";
 import { runAdvancement } from "./tools/advancement.mjs";
 import { assertNativeEnabled } from "./native-advancement.mjs";
-import { withWorldTransaction, transactionSnapshots } from "./world-transaction.mjs";
+import { withWorldTransaction, transactionSnapshots, markTransactionUncertain } from "./world-transaction.mjs";
 const handlers = new Map([
   ["rules_list_sources", runRules],
   ["rules_search", runRules],
@@ -83,17 +83,24 @@ export function makeServer(fs, rulesAudience, profile = DEFAULT_TOOL_PROFILE, {b
   return server;
 }
 
+async function assertCurrentRole(fs) {
+  if (fs.session && typeof fs.alive === "boolean") {
+    if (!fs.alive) throw new Error("Foundry session disconnected; inspect any in-flight operation before retrying.");
+    const users = await fs.doc("get", "User", { query: { _id: fs.userId } });
+    const role = Number(users?.find(u => u._id === fs.userId)?.role);
+    if (!role || role !== Number(fs.user?.role)) throw new Error("Foundry role changed; reauthenticate and inspect any in-flight operation before retrying.");
+  }
+}
+
 export async function handleTool(fs, params, context = {}) {
   try {
     return await withWorldTransaction(async () => {
       // HTTP leases verify the role when acquired; queued calls must verify it again before authorization.
-      if (fs.session && typeof fs.alive === "boolean") {
-        if (!fs.alive) throw new Error("Foundry session disconnected; operation not started.");
-        const users = await fs.doc("get", "User", { query: { _id: fs.userId } });
-        const role = Number(users?.find(u => u._id === fs.userId)?.role);
-        if (!role || role !== Number(fs.user?.role)) throw new Error("Foundry role changed; reauthenticate before retrying.");
-      }
-      return handleToolLocked(fs, params, context);
+      await assertCurrentRole(fs);
+      const response = await handleToolLocked(fs, params, context);
+      // Do not release potentially privileged output if the role was revoked during an operation.
+      await assertCurrentRole(fs);
+      return response;
     }, { signal: context.signal });
   } catch (e) { return { isError: true, content: [{ type: "text", text: e.message }] }; }
 }
@@ -123,6 +130,8 @@ async function handleToolLocked(fs, params, context) {
     if (r?.isError && snapshots.length) return { ...r, content: [...r.content, { type: "text", text: "Recovery snapshots: " + snapshots.join(", ") + ". Inspect current state before retrying; automatic restore is unavailable." }] };
     return r;
   }
+  if (r.value?.outcome === "uncertain" || r.value?.status === "error" || r.value?.acteur_partiel || r.value?.erreur || r.value?.actor?.partial)
+    markTransactionUncertain();
   return { content: [{ type: "text", text: r.value === undefined ? message("(empty)", "(vide)") : render(responseAliases(params.name, r.value), pageOwner(fs, context.rulesAudience), r.scope) }] };
 }
 

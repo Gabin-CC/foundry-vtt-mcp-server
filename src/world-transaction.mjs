@@ -1,6 +1,10 @@
 // Process-local, conservative serialization of complete MCP operations. Not a Foundry server lock.
 // Internal helper calls are reentrant only within the still-active operation. Never use for parallel child tasks.
 import { AsyncLocalStorage } from "node:async_hooks";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createHash, randomUUID } from "node:crypto";
 const scope = new AsyncLocalStorage();
 let tail = Promise.resolve(), pending = 0;
 const MAX_PENDING = 16, WAIT_MS = 180_000;
@@ -19,9 +23,30 @@ export async function withWorldTransaction(operation, { signal } = {}) {
       new Promise(resolve => { cancel = () => resolve("cancelled"); signal?.addEventListener("abort", cancel, { once: true }); })
     ]);
     if (turn !== "ready" || signal?.aborted) throw new Error("MCP transaction not started: " + (signal?.aborted ? "cancelled" : turn));
-    const state = { active: true, snapshots: [] };
-    try { return await scope.run(state, operation); }
+    const state = { active: true, snapshots: [], acknowledged: false, uncertain: false };
+    let result, failure;
+    try { result = await scope.run(state, operation); }
+    catch (error) { failure = error; }
     finally { state.active = false; }
+    if (state.intent) {
+      // A failure after a confirmed write, partial result, lost acknowledgement or cancellation
+      // is not permission to replay. Keep the durable receipt until an operator reconciles it.
+      const retain = state.uncertain || (state.acknowledged && (failure || result?.isError || signal?.aborted));
+      let warning;
+      if (retain) warning = "Mutation outcome requires reconciliation; write receipt retained: " + state.intent.id + ". No further MCP mutations for this world until operator review.";
+      else {
+        try { await fsp.unlink(state.intent.file); await syncDir(state.intent.dir); }
+        catch { warning = "Mutation receipt cleanup failed; inspect Foundry and receipt: " + state.intent.id; }
+      }
+      if (warning) {
+        if (failure) failure = new Error(failure.message + " " + warning, { cause: failure });
+        else if (Array.isArray(result?.content)) result = { ...result, isError: true, content: [...result.content, { type: "text", text: warning }] };
+        else if (result && typeof result === "object") result = { ...result, outcome: "uncertain", mutation_receipt: state.intent.id, reconciliation: warning };
+        else failure = new Error(warning);
+      }
+    }
+    if (failure) throw failure;
+    return result;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", cancel);
@@ -34,3 +59,75 @@ export function noteSnapshot(id) {
   if (id && state?.active) state.snapshots.push(id);
 }
 export function transactionSnapshots() { return [...(scope.getStore()?.snapshots ?? [])]; }
+
+// Durable pre-send intent. The file is not a Foundry lock or a distributed transaction. A process crash
+// or an unacknowledged write leaves it present; a different client can still write directly to Foundry.
+// Only operator reconciliation on an isolated service may remove/archive it. Never clear at startup.
+const receiptDir = () => path.resolve(process.env.SNAPSHOT_DIR || fileURLToPath(new URL("../data/snapshots", import.meta.url)));
+async function syncDir(dir) {
+  const handle = await fsp.open(dir, "r");
+  try { await handle.sync(); } finally { await handle.close(); }
+}
+export function notStarted(message) { return Object.assign(new Error(message), { outcome: "not_started" }); }
+export function markTransactionUncertain() {
+  const state = scope.getStore();
+  if (state?.active && state.intent) state.uncertain = true;
+}
+
+async function beginMutation(state, session, label) {
+  const world = session.world?.id;
+  if (typeof world !== "string" || !world) throw notStarted("Authenticated world identity required for MCP mutation.");
+  if (state.uncertain) throw notStarted("Previous mutation outcome uncertain; no further writes in this operation.");
+  if (state.intent) {
+    if (state.intent.world !== world) throw notStarted("MCP transaction cannot span worlds.");
+    return;
+  }
+  const dir = receiptDir();
+  const file = path.join(dir, ".mutation-" + createHash("sha256").update(world).digest("hex") + ".pending");
+  const id = randomUUID();
+  await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+  let handle;
+  try { handle = await fsp.open(file, "wx", 0o600); }
+  catch (error) {
+    if (error.code === "EEXIST") throw notStarted("Unresolved MCP mutation receipt for this world. Operator reconciliation required before any further mutation.");
+    throw notStarted("Could not create durable MCP mutation receipt; no write sent.");
+  }
+  try {
+    await handle.writeFile(JSON.stringify({ version: 1, id, world, label, started: new Date().toISOString(), snapshots: [...state.snapshots] }));
+    await handle.sync();
+  } catch { throw notStarted("Could not persist MCP mutation receipt; no write sent. Inspect receipt storage."); }
+  finally { await handle.close(); }
+  try { await syncDir(dir); }
+  catch { throw notStarted("Could not sync MCP mutation receipt; no write sent. Inspect receipt storage."); }
+  state.intent = { id, world, dir, file };
+}
+
+/** Call immediately before an actual remote mutation, not at discovery or preview time.
+ * Standalone users of the exported FoundrySession (outside MCP dispatcher) remain external writers.
+ * Acknowledged deterministic refusals must explicitly carry outcome=not_started. Everything else is conservative.
+ */
+export async function withMutationTransport(session, label, operation) {
+  const state = scope.getStore();
+  if (!state?.active) return operation();
+  if (state.transportActive) throw notStarted("Parallel mutation inside one MCP operation refused.");
+  state.transportActive = true;
+  try {
+    await beginMutation(state, session, label);
+    try {
+      const result = await operation();
+      state.acknowledged = true;
+      return result;
+    } catch (error) {
+      if (error.outcome !== "not_started") state.uncertain = true;
+      throw error;
+    }
+  } finally { state.transportActive = false; }
+}
+
+export function nativeRequestMayWrite(request) {
+  if (["advancement", "build", "spellbook"].includes(request.kind)) return request.apply === true;
+  if (request.kind !== "action") return true; // unknown contract: fail closed
+  if (request.action === "sheet") return false;
+  if (["edit", "rest"].includes(request.action)) return request.apply !== false;
+  return true; // rolls/checks also write chat or combat state
+}

@@ -4,7 +4,7 @@ import { FOUNDRY } from "./foundry.mjs";
 import { saveSnapshot, finalizeActorSnapshot } from "./snapshots.mjs";
 import { captureActorState, sameActorState } from "./actor-progress.mjs";
 import { levelFor, LEVEL, isStub } from "./access.mjs";
-import { withWorldTransaction } from "./world-transaction.mjs";
+import { withWorldTransaction, withMutationTransport, nativeRequestMayWrite, notStarted, markTransactionUncertain } from "./world-transaction.mjs";
 
 // A booted headless client costs ~15 s and ~0.7–0.8 GB: keep at most one, for one Foundry user, while it is
 // in use. It is reused only for the same user, stopped after an idle delay or a maximum age, and never
@@ -184,7 +184,9 @@ export function createQueue({ max, waitMs }) {
 }
 
 function runNative(session, request) {
-  return withWorldTransaction(() => queue(() => runNativeNow(session, request)));
+  return withWorldTransaction(() => queue(() => nativeRequestMayWrite(request)
+    ? withMutationTransport(session, "native:" + (request.action ?? request.kind), () => runNativeNow(session, request))
+    : runNativeNow(session, request)));
 }
 
 async function runNativeNow(session, request) {
@@ -202,7 +204,14 @@ async function runNativeNow(session, request) {
     }
     // An action stopped by the worker's headless guard is answered, then its client is replaced (never retried).
     if (message.recycle || message.restart || message.error) stop(current);
-    if (message.error) throw new Error(message.error + (message.notStarted ? " (operation not started)" : " (outcome uncertain; inspect Foundry before retrying)"));
+    if (message.error) {
+      if (message.notStarted) throw notStarted(message.error + " (operation not started)");
+      throw new Error(message.error + " (outcome uncertain; inspect Foundry before retrying)");
+    }
+    if (!message.result) throw new Error("Missing native result; inspect Foundry before retrying.");
+    if (nativeRequestMayWrite(request) && (message.result.status === "error" || message.result.actor?.partial ||
+        (Array.isArray(message.result.applied) && message.result.applied.some(row => row.error))))
+      markTransactionUncertain();
     return message.result;
   } finally {
     if (current) {
@@ -236,7 +245,7 @@ export async function withActorSnapshot(fs, actor, tool, apply, operation) {
       [{ action: "actor_state", type: "Actor", actor_id: actor._id, before }]);
     // Recheck after durable capture. This detects some external edits, not an atomic server CAS.
     if (!sameActorState(before, captureActorState(await read())))
-      throw new Error("Actor changed during snapshot capture; operation not started. Snapshot: " + snapshot);
+      throw notStarted("Actor changed during snapshot capture; operation not started. Snapshot: " + snapshot);
     let result;
     try {
       result = await operation();
@@ -252,6 +261,8 @@ export async function withActorSnapshot(fs, actor, tool, apply, operation) {
       return { ...result, snapshot, snapshot_status: "observed", automatic_restore: false };
     } catch (error) {
       // Never promote a post-error read to an authoritative post-commit state.
+      if (error.outcome === "not_started") throw notStarted(error.message + " Recovery snapshot: " + snapshot);
+      markTransactionUncertain();
       throw new Error("Native operation outcome uncertain. Recovery snapshot: " + snapshot + ". Inspect Foundry before retrying. " + error.message);
     }
   });
