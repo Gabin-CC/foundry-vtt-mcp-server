@@ -1,6 +1,6 @@
 # Native First — test matrix and acceptance results
 
-> **Status:** 2026-12-08. All runs are on a private copy of the production world (Foundry v14.371, dnd5e 6.1.0,
+> **Status:** 2026-12-09. All runs are on a private copy of the production world (Foundry v14.371, dnd5e 6.1.0,
 > 22 active modules, private content module `correctifs-dnd5e-2024` 1.3.0) reached through loopback only.
 > Decisions were made by a stand-in that picks among the options dnd5e lists, so these runs prove coverage and
 > native execution, not character optimisation.
@@ -39,6 +39,7 @@ The Warlock's time is dominated by invocation choices: each option's prerequisit
 | Spell creation | `SpellData#_preCreate` and the document lifecycle; preparation counts from the class formula. |
 | Character creation | `build_actor` (native) with a Plutonium species, the SRD Sage, Cleric 1 → 3; preview on in-memory clones, then commit (5.5 s). |
 | Progression | `progress_actor` (native) to level 4: ASI, snapshot, then the spellbook decisions it opens. |
+| Game actions (34 live checks, GM and player) | `actor_sheet`, `check` (save, skill with advantage, tool, initiative), `roll`, `rest` (preview, Hit Point Dice, long rest), `use_item` (attack cantrip, upcast save spell, healing, concentration, versatile weapon, self effects) and `apply_damage` (proposal and typed manual damage) run by dnd5e with dialogs disabled. dnd5e applied what the MCP calculators miss: Exhaustion on d20 tests, Bless's 1d4, fire resistance, half damage on a successful save, Exhaustion reduced by the long rest. A probe opening a dialog is stopped by the headless guard (1–62 ms). |
 
 ## 3. Security and identity
 
@@ -47,7 +48,9 @@ The Warlock's time is dominated by invocation choices: each option's prerequisit
 | A player advances a GM's actor | Refused: the actor is not visible to the player |
 | A player advances their own actor | Committed under the player's identity |
 | A player targets a hidden token or a token on another scene (`use_item`) | "Not found" (#156) |
-| A player reads an unobserved target's HP, AC or defences | Hidden; hit/miss and saves follow dnd5e's visibility settings (#156) |
+| A player reads an unobserved target's HP, AC or defences | Hidden; hit/miss and saves follow dnd5e's visibility settings (#156), also on the native engine |
+| A player damages an NPC they do not own (`apply_damage` native) | Refused per target: Foundry does not let them update it |
+| A player's save spell on an NPC (`use_item` native) | The NPC's save is left to its owner, as on dnd5e's card |
 | The worker reads MCP files outside its directory or `node_modules` | Denied by the Node permission model (#157) |
 | Module code running in the worker | Allowlisted translation modules only (#157) |
 
@@ -55,5 +58,5 @@ The Warlock's time is dominated by invocation choices: each option's prerequisit
 
 - The eight reference characters (P6 §13.1): native rebuilds and comparisons are pending.
 - Multiclass progressions beyond a smoke test.
-- Native actions (rolls, attacks, damage, rests) through the headless client.
+- Combat management (`gm_combat`) on the native engine.
 - Agent end-to-end runs with the native engine enabled (GM and player profiles).

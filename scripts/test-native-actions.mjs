@@ -1,0 +1,186 @@
+// Native game actions (engine "native"): strict arguments validated before any worker starts, proposals bound to
+// their creator, and the read model shaped like the legacy sheet from dnd5e's prepared values (no recomputation).
+import test from "node:test";
+import assert from "node:assert/strict";
+process.env.NO_LISTEN = "1";
+const { validateNativeRoll, validateNativeCheck, validateNativeRest, validateNativeUse, validateNativeApply,
+  validateNativeSheet, checkFormula, MESSAGE_MODES, formatNativeSheet, nativeRoll, nativeCheck, nativeRest, nativeUse,
+  nativeApplyDamage, nativeSheet, _proposals } = await import("../src/native-actions.mjs");
+const { handleTool } = await import("../src/tool-dispatch.mjs");
+
+const session = { session: "s", userId: "u".repeat(16) };
+const actor = { _id: "a".repeat(16), name: "Test" };
+const item = { _id: "i".repeat(16), name: "Item" };
+const CLASS_ID = "c".repeat(16);
+const withNative = async fn => {
+  process.env.FOUNDRY_NATIVE_ADVANCEMENT = "1";
+  try { await fn(); } finally { delete process.env.FOUNDRY_NATIVE_ADVANCEMENT; }
+};
+const noTargets = () => { throw new Error("targets must not be resolved"); };
+
+test("native actions are refused unless the service enables the native client", async () => {
+  delete process.env.FOUNDRY_NATIVE_ADVANCEMENT;
+  await assert.rejects(nativeRoll(session, { formula: "1d20", engine: "native" }, null), /disabled/);
+  await assert.rejects(nativeCheck(session, { actor: "a", engine: "native", kind: "save", key: "dex" }, actor), /disabled/);
+  await assert.rejects(nativeRest(session, { actor: "a", engine: "native", type: "long" }, actor), /disabled/);
+  await assert.rejects(nativeUse(session, { actor: "a", item: "i", engine: "native" }, actor, item, noTargets), /disabled/);
+  await assert.rejects(nativeApplyDamage(session, { engine: "native", manual: [{ target: "x", damage: 1 }] }, noTargets), /disabled/);
+  await assert.rejects(nativeSheet(session, { actor: "a", engine: "native" }, actor), /disabled/);
+});
+
+test("an authenticated Foundry session is required", async () => withNative(async () => {
+  await assert.rejects(nativeRoll({}, { formula: "1d20", engine: "native" }, null), /Authenticated Foundry session/);
+}));
+
+test("message modes map to Foundry v14 message modes", () => {
+  assert.deepEqual(MESSAGE_MODES, { public: "public", mj: "gm", aveugle: "blind", prive: "self" });
+  assert.equal(validateNativeRoll({ formula: "1d20", engine: "native" }).mode, "public");
+  assert.equal(validateNativeRoll({ formula: "1d20", engine: "native", mode: "aveugle" }).mode, "blind");
+  assert.throws(() => validateNativeRoll({ formula: "1d20", mode: "secret" }), /mode must be one of/);
+});
+
+test("dice formulas: Foundry syntax within the MCP's input limits", () => {
+  for (const ok of ["1d20+5", "2d20kh1 + @abilities.str.mod", "max(1, 1d4)", "{1d20, 1d20}kh", "8d6[fire]", "4d6kh3"]) {
+    assert.equal(checkFormula(ok), ok);
+  }
+  for (const [bad, error] of [["", /dice formula/], ["x".repeat(501), /dice formula/], ["1d20; alert(1)", /characters/],
+    ["`1d20`", /characters/], ["101d6", /at most 100 dice/], ["1d1001", /at most 100 dice/], ["(50+60)d6", /written as numbers/],
+    ["@attributes.hp.max d6", /written as numbers/], [12, /dice formula/]]) {
+    assert.throws(() => checkFormula(bad), error, String(bad));
+  }
+  assert.throws(() => validateNativeRoll({ formula: "1d20", engine: "native", flavor: "" }), /flavor/);
+});
+
+test("check: kinds, keys and options", () => {
+  assert.deepEqual(validateNativeCheck({ actor: "a", engine: "native", kind: "skill", key: "ste", ability: "int", advantage: true }),
+    { action: "check", test: "skill", key: "ste", ability: "int", advantage: true, disadvantage: false, mode: "public" });
+  assert.deepEqual(validateNativeCheck({ actor: "a", engine: "native", kind: "initiative" }),
+    { action: "check", test: "initiative", advantage: false, disadvantage: false, mode: "public" });
+  for (const [args, error] of [
+    [{ kind: "death" }, /kind must be/], [{ kind: "save" }, /key must be/], [{ kind: "save", key: "../x" }, /key must be/],
+    [{ kind: "initiative", key: "dex" }, /initiative takes no key/], [{ kind: "save", key: "dex", ability: "str" }, /ability only/],
+    [{ kind: "save", key: "dex", advantage: "yes" }, /advantage must be a boolean/], [{ kind: "save", key: "dex", bonus: 2 }, /Unsupported option/]
+  ]) assert.throws(() => validateNativeCheck({ actor: "a", engine: "native", ...args }), error);
+});
+
+test("rest: types, Hit Point Dice and preview", () => {
+  assert.deepEqual(validateNativeRest({ actor: "a", engine: "native", type: "court", hit_dice: [CLASS_ID, CLASS_ID] }),
+    { action: "rest", type: "short", hitDice: [CLASS_ID, CLASS_ID], apply: true, mode: "public" });
+  assert.equal(validateNativeRest({ actor: "a", engine: "native", type: "long", apply: false }).apply, false);
+  for (const [args, error] of [
+    [{ type: "short" }, /type must be long or court/], [{ type: "long", hit_dice: [CLASS_ID] }, /Short Rest/],
+    [{ type: "court", hit_dice: ["Fighter"] }, /class IDs/], [{ type: "court", hit_dice: [] }, /class IDs/],
+    [{ type: "court", hit_dice: [CLASS_ID], apply: false }, /without hit_dice/], [{ type: "long", apply: "no" }, /boolean/],
+    [{ type: "long", new_day: true }, /Unsupported option/]
+  ]) assert.throws(() => validateNativeRest({ actor: "a", engine: "native", ...args }), error);
+});
+
+test("use_item: slots, targets and unsupported legacy options", () => {
+  assert.deepEqual(validateNativeUse({ actor: "a", item: "i", engine: "native", slot_level: 3, advantage: true, consume: false }),
+    { action: "use", activityRef: undefined, slotLevel: 3, consume: false, advantage: true, disadvantage: false, versatile: false, mode: "public" });
+  assert.equal(validateNativeUse({ actor: "a", item: "i", engine: "native", slot: "pact" }).slot, "pact");
+  for (const [args, error] of [
+    [{ slot_level: 0 }, /slot_level/], [{ slot_level: 2.5 }, /slot_level/], [{ slot: "Spell 3" }, /slot must be/],
+    [{ slot: "spell3", slot_level: 3 }, /not both/], [{ targets: "Ogre" }, /targets must list/],
+    [{ targets: Array(21).fill("x") }, /targets must list/], [{ target: "the ogre" }, /Unsupported option.*target/],
+    [{ versatile: 1 }, /versatile must be a boolean/], [{ activity: "" }, /activity/]
+  ]) assert.throws(() => validateNativeUse({ actor: "a", item: "i", engine: "native", ...args }), error);
+});
+
+test("apply_damage: native proposals, overrides limited to the damage tray, typed manual values", () => {
+  assert.deepEqual(validateNativeApply({ engine: "native", manual: [{ target: "Ogre", damage: 7, damage_type: "fire" }] }),
+    { proposal: undefined, targets: undefined, overrides: [], manual: [{ target: "Ogre", damage: 7, damage_type: "fire" }], force: false });
+  for (const [args, error] of [
+    [{}, /Nothing to apply/], [{ proposal: "abcdef0123" }, /native proposal ID/],
+    [{ proposal: "n0123456789", overrides: [{ target: "Ogre", damage: 3 }] }, /multiplier and effects/],
+    [{ proposal: "n0123456789", overrides: [{ target: "Ogre", multiplier: 9 }] }, /multiplier must be/],
+    [{ manual: [{ target: "Ogre" }] }, /non-negative integers/], [{ manual: [{ target: "Ogre", damage: -2 }] }, /non-negative/],
+    [{ manual: [{ target: "Ogre", healing: 3, damage_type: "fire" }] }, /damage_type/],
+    [{ manual: [{ target: "Ogre", damage: 3, multiplier: 2 }] }, /Unsupported manual field/],
+    [{ targets: ["Ogre"], manual: [{ target: "Ogre", damage: 1 }] }, /targets selects proposal targets/],
+    [{ proposal: "n0123456789", chat: true }, /Unsupported option.*chat/]
+  ]) assert.throws(() => validateNativeApply({ engine: "native", ...args }), error);
+});
+
+test("a native proposal is bound to its creator and applied once unless forced", async () => withNative(async () => {
+  _proposals.set("n00000000aa", { owner: "someone-else", at: Date.now(), usage: "m", damage: "d", entries: [{ uuid: "Actor.x", target: "X", damage: true, effects: false }] });
+  await assert.rejects(nativeApplyDamage(session, { engine: "native", proposal: "n00000000aa" }, noTargets), /Unknown or expired|inconnue/);
+  _proposals.set("n00000000bb", { owner: session.userId, at: Date.now(), applied: true, usage: "m", damage: "d", entries: [{ uuid: "Actor.x", target: "X", damage: true }] });
+  await assert.rejects(nativeApplyDamage(session, { engine: "native", proposal: "n00000000bb" }, noTargets), /already applied|déjà appliquée/);
+  _proposals.set("n00000000cc", { owner: session.userId, at: Date.now() - 2 * 60 * 60 * 1000, usage: "m", damage: "d", entries: [] });
+  await assert.rejects(nativeApplyDamage(session, { engine: "native", proposal: "n00000000cc" }, noTargets), /expired|expirée/);
+  _proposals.set("n00000000dd", { owner: session.userId, at: Date.now(), usage: "m", damage: "d", entries: [{ uuid: "Actor.x", target: "X", damage: true }] });
+  await assert.rejects(nativeApplyDamage(session, { engine: "native", proposal: "n00000000dd", overrides: [{ target: "Y", multiplier: 1 }] }, noTargets),
+    /Unknown override target|Cible de correction inconnue/);
+}));
+
+test("actor_sheet native accepts no other option", () => {
+  assert.deepEqual(validateNativeSheet({ actor: "a", engine: "native" }), { action: "sheet" });
+  assert.throws(() => validateNativeSheet({ actor: "a", engine: "native", fields: ["x"] }), /Unsupported option/);
+});
+
+test("the native sheet keeps the legacy shape and copies dnd5e's prepared values", () => {
+  const raw = {
+    id: actor._id, name: "Test", type: "character", level: 5, cr: null, prof: 3,
+    classes: [{ name: "Wizard", identifier: "wizard", levels: 5, subclass: "Abjurer" }],
+    hp: { value: 20, max: 32, effective_max: 32, temp: 4, tempmax: 0 }, ac: { value: 15, calc: "mage", label: "Mage Armor" },
+    init: { total: 3, mod: 3 },
+    abilities: { str: { value: 8, mod: -1, save: -1, save_proficient: false, label: "Strength" },
+      int: { value: 18, mod: 4, save: 7, save_proficient: true, label: "Intelligence" } },
+    skills: { prc: { ability: "wis", total: 1, passive: 13, proficient: 0, label: "Perception" },
+      arc: { ability: "int", total: 10, passive: 20, proficient: 2, label: "Arcana" } },
+    movement: { walk: 9, fly: 0, swim: 0, climb: 0, burrow: 0, hover: false, units: "m" },
+    senses: { darkvision: 18, blindsight: 0, tremorsense: 0, truesight: 0, units: "m", special: "" },
+    spellcasting: { ability: "int", attack: 7, dc: 15, classes: [{ class: "Wizard", identifier: "wizard", ability: "int", attack: 7, dc: 15, prepared: { value: 8, max: 9 } }] },
+    slots: [{ key: "spell1", level: 1, type: "spell", value: 2, max: 4 }, { key: "pact", level: 2, type: "pact", value: 1, max: 1 }],
+    spells: [{ id: "s", name: "Shield", level: 1, uses: null }, { id: "t", name: "Light", level: 0 }],
+    resources: [{ key: "primary", label: "Arcane Recovery", value: 1, max: 1 }],
+    features: [{ id: "f", name: "Arcane Ward", type: "feat", uses: { value: 1, max: 1 } }],
+    inventory: [{ id: "q", name: "Dagger", type: "weapon", quantity: 2, equipped: true, attuned: false }],
+    weapon_proficiencies: { value: ["sim"], custom: "", mastery: [] }, defenses: { dr: ["fire"], di: [], dv: [], ci: [] },
+    exhaustion: 1, concentration: ["Haste"], statuses: ["exhaustion"], currency: { gp: 10 }, xp: 6500, warnings: []
+  };
+  const sheet = formatNativeSheet(raw);
+  assert.equal(sheet.engine, "native");
+  assert.equal(sheet.pv_max_source, "dnd5e");
+  assert.deepEqual(sheet.pv, { actuels: 20, max: 32, temp: 4 });
+  assert.equal(sheet.ca, 15);
+  assert.equal(sheet.niveau, 5);
+  assert.equal(sheet.bonus_maitrise, 3);
+  assert.equal(sheet.caracs.FOR, "8 (-1)");
+  assert.match(sheet.caracs.INT, /^18 \(\+4\) ★/);
+  assert.equal(sheet.sauvegardes.INT, "+7");
+  assert.equal(sheet.initiative, "+3");
+  assert.equal(sheet.perception_passive, 13);
+  assert.equal(sheet.competences.arc.total, 10);
+  assert.equal(sheet.competences.arc.passive, 20);
+  assert.equal(sheet.competences_maitrisees.length, 1);
+  assert.match(sheet.competences_maitrisees[0], /\+10 \(expertise\)$/);
+  assert.equal(sheet.incantation.dd, 15);
+  assert.equal(sheet.incantation.attaque, "+7");
+  assert.equal(Object.values(sheet.emplacements).join(","), "2/4,1/1");
+  assert.deepEqual(Object.keys(sheet.sorts_par_niveau), ["0", "1"]);
+  assert.match(sheet.vitesse, /9 m/);
+  assert.match(sheet.sens, /darkvision 18 m/);
+  assert.match(sheet.objets[0], /^Dagger ×2 \[(equipped|équipé)\] \(q\)$/);
+  assert.equal(sheet.aptitudes[0], "Arcane Ward [1/1]");
+  assert.deepEqual(sheet.defenses.dr, ["fire"]);
+  assert.equal(sheet.epuisement, 1);
+  assert.deepEqual(sheet.concentration, ["Haste"]);
+  assert.equal(sheet.ca_estimee, undefined, "no MCP estimate on the native path");
+});
+
+test("dispatch: unknown engines are refused and native proposals are not applied by the legacy engine", async () => {
+  const fs = { userId: session.userId, user: { role: 4, name: "GM" }, world: { id: "w" },
+    doc: async (action, type, op = {}) => type === "Actor" ? [{ _id: actor._id, name: "Test", type: "character", system: {}, items: [] }].filter(x => !op.query?._id || x._id === op.query._id) : [] };
+  const call = async (name, args) => {
+    const r = await handleTool(fs, { name, arguments: args }, { profile: "legacy" });
+    return r.content?.[0]?.text ?? "";
+  };
+  assert.match(await call("roll", { formula: "1d20", engine: "turbo" }), /Unknown engine/);
+  assert.match(await call("check", { actor: actor._id, kind: "save", key: "dex", engine: "turbo" }), /Unknown engine/);
+  assert.match(await call("rest", { actor: actor._id, type: "long", engine: "turbo" }), /Unknown engine/);
+  assert.match(await call("actor_sheet", { actor: actor._id, engine: "turbo" }), /Unknown engine/);
+  assert.match(await call("apply_damage", { proposal: "n0123456789" }), /engine native|engine \\?"native/);
+  assert.match(await call("rest", { actor: actor._id, type: "long", engine: "native" }), /disabled/);
+});

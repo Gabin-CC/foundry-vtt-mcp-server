@@ -13,10 +13,14 @@ import { planActorMigration2024 } from "../actor-migration-2024.mjs";
 import { sheet } from "../dnd5e.mjs";
 import { OUT, out, pick, findActor, scopedBuildValidation } from "../tool-context.mjs";
 import { nativeSpellbook, nativeBuild, withActorSnapshot } from "../native-advancement.mjs";
+import { nativeSheet } from "../native-actions.mjs";
 
 export async function runCharacterBuild({ fs, session, params, a, rulesAudience, runTool }) {
   switch (params.name) {
     case "actor_sheet": {
+      // Native read model: dnd5e's prepared data, serialised by the headless client (no MCP calculators).
+      if (a.engine === "native") return out(await nativeSheet(session, a, await findActor(fs, a.actor)));
+      if (a.engine !== undefined && a.engine !== "legacy") throw new Error("Unknown engine (legacy or native)");
       // unités par défaut d'un acteur sans unités de mouvement : réglage « unités métriques » de dnd5e
       const metric = await fs.doc("get", "Setting", { query: { key: "dnd5e.metricLengthUnits" } })
         .then(r => { const v = r?.find(x => x.key === "dnd5e.metricLengthUnits")?.value; try { return JSON.parse(v); } catch { return v; } }).catch(() => null);

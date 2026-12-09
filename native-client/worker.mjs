@@ -2,6 +2,7 @@ import { bootFoundryClient } from "./foundry-client.mjs";
 import { runNativeAdvancement } from "./run.mjs";
 import { runSpellbook } from "./spellbook.mjs";
 import { runBuild } from "./build.mjs";
+import { runAction } from "./actions.mjs";
 
 // Browser semantics: a page reports an unhandled rejection in its console and keeps running. The Foundry
 // client rejects some promises with DOM events (e.g. a media file that fails to load); under Node's default
@@ -24,10 +25,12 @@ process.on("message", async ({ id, connection, request }) => {
     }
     await booted;
     if (!globalThis.game?.socket?.connected) throw Object.assign(new Error("Foundry connection lost"), { restart: true });
-    const run = { spellbook: runSpellbook, build: runBuild }[request.kind] ?? runNativeAdvancement;
+    const run = { spellbook: runSpellbook, build: runBuild, action: runAction }[request.kind] ?? runNativeAdvancement;
     response = { id, result: await run(request) };
   } catch (error) {
-    response = { id, error: error.message, restart: Boolean(error.restart) || !globalThis.game?.ready };
+    // recycle: an action stopped by its headless guard (a window waiting for a user, a timeout) may have left dnd5e
+    // waiting; the parent stops this client after answering, without retrying the operation.
+    response = { id, error: error.message, restart: Boolean(error.restart) || !globalThis.game?.ready, recycle: Boolean(error.recycle) };
   }
   process.send(response);
 });

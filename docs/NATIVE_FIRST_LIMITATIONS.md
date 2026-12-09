@@ -1,6 +1,6 @@
 # Native First — residual limitations and justified exceptions
 
-> **Status:** 2026-12-08. Each item says what is missing, why, and what would remove it.
+> **Status:** 2026-12-09. Each item says what is missing, why, and what would remove it.
 
 ## 1. Content
 
@@ -16,8 +16,11 @@
 
 | Limitation | Why | Way out |
 | --- | --- | --- |
-| Native actions (rolls, attacks, damage, rests, combat) still use the MCP's own code | Not migrated yet; each needs headless dialog handling (audit U8) | Migrate one action at a time through the worker, with parity tests |
-| Read tools (`actor_sheet`, `validate_actor`…) still compute derived data | Not migrated yet | A native read model: serialise prepared actor data from the worker |
+| Native actions are opt-in (`engine: "native"`); combat management (`gm_combat`) is not migrated | Coexistence until parity runs | Make native the default, then retire the MCP calculators |
+| Activities that need the canvas or a choice window (enchant, summon, transform, teleport, order; Cast of a spell with several activities) | No headless answer: refused explicitly | Typed decisions for their choices, the way advancement decisions are returned |
+| Area templates are not placed by native `use_item` | Template placement needs the canvas | Targets are listed explicitly |
+| Native `use_item`: a target's saving throw is rolled only when the caller owns the target | As on dnd5e's chat card, the target's owner rolls it | The GM's own call rolls every target's save |
+| `validate_actor` and `compare_actors` still compute derived data | Not migrated yet | Feed them the native read model (`actor_sheet` engine `native`) |
 | ItemChoice replacements (swap a previous choice at level up) are refused | Decision schema not extended yet | Extend the decision schema with dnd5e's replacement flow |
 | Starting equipment is not applied by the native build | Not mapped yet | dnd5e's starting-equipment data on classes and backgrounds |
 | A rebuild (`choices_from`) cannot answer what the source never recorded: ability increases without values, feats' own increases, choices modelled differently in 2014 content, spell counts that differ between editions | Ability increases are never deduced from final scores; a choice among more (or fewer) recorded options than asked belongs to the player | The player decides; the acceptance records explicit scenarios |

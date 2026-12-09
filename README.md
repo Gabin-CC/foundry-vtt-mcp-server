@@ -285,6 +285,101 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
 - **Enabling:** set `FOUNDRY_NATIVE_ADVANCEMENT=1` on the service. Its dependency (jsdom) is a regular dependency, installed by `npm ci`. It is
   disabled by default. The engine is experimental, and the default `legacy` engine is unchanged.
 
+## Native game actions (experimental)
+
+`actor_sheet`, `roll`, `check`, `rest`, `use_item` and `apply_damage` also accept `engine: "native"`. The action then
+runs in the same headless Foundry client as the native advancement engine (same worker, identity, isolation and
+`FOUNDRY_NATIVE_ADVANCEMENT=1` switch): **dnd5e prepares the data, rolls, consumes and applies**. The MCP only
+validates the arguments (before any worker starts), resolves names, applies the player targeting rules, takes
+snapshots, stores proposals and shapes the output. The default engine stays `legacy`.
+
+Common rules:
+
+- **No dialog, ever** (audit U8). Every dnd5e entry point is called with its own "no dialog" option
+  (`configure: false`, `dialog: false`, `subsequentActions: false`, no template placement). On top of that, each
+  action runs under a guard: if any step opens a window that would wait for a user, the action stops at once with an
+  explicit error, and it also stops after 45 s. The worker is then replaced, never retried.
+- **Chat visibility:** `mode` (`public`, `mj`, `aveugle`, `prive`) becomes Foundry's message mode (`public`, `gm`,
+  `blind`, `self`) for every card the action creates.
+- **Ownership:** rolls, rests and item use need an owned actor (the GM owns every actor). `actor_sheet` needs Observer.
+- Native results use English keys, except `actor_sheet`, which keeps the legacy keys.
+
+### `actor_sheet` (native read model)
+
+dnd5e's prepared actor data, read in the client and returned with the legacy keys: level, proficiency, abilities and
+modifiers, saving throws, AC (`ca`, with `ca_calcul`; the legacy `ca_estimee` is not used), HP (`pv_max_source:
+"dnd5e"`), initiative, passive Perception, skills, spellcasting attack and DC (per class too), spell slots and Pact
+Magic, spells by level, uses, features, inventory, weapon proficiencies, speeds and currency. The native sheet adds
+every skill with its total and passive score (`competences`), senses (`sens`), resources, defenses, Exhaustion,
+current concentration and statuses, and dnd5e's own preparation warnings. Nothing is recomputed in the MCP, so
+effects, conditions and Exhaustion are included as dnd5e applies them.
+
+### `roll` and `check`
+
+- `roll`: Foundry rolls the formula (dnd5e `BasicRoll`). With `actor`, the formula may use the actor's `@` roll data.
+  The MCP keeps its input limits: at most 500 characters, 100 dice of 1000 faces per term, dice counts written as
+  numbers.
+- `check`: `Actor5e#rollAbilityCheck`, `rollSavingThrow`, `rollSkill` and `rollToolCheck` (new `kind: "tool"` with a
+  dnd5e tool key; `ability` overrides the ability of a skill or tool check), with `advantage` / `disadvantage`.
+  dnd5e adds every bonus, effect, condition and Exhaustion penalty. Unknown keys are refused instead of falling back
+  to an ability check.
+- `kind: "initiative"`: dnd5e configures the initiative roll as the sheet button does, then rolls it for the actor's
+  combatants without initiative in each active combat that holds the actor. Combatants are not created (that needs
+  the canvas), and an initiative already rolled is not rerolled.
+
+### `rest`
+
+`Actor5e#shortRest` / `longRest` with dnd5e's own recovery: HP, Hit Point Dice, spell slots and Pact Magic,
+resources, item and activity uses, Exhaustion, and effects that expire on rests. dnd5e also posts its rest card.
+
+- `hit_dice` (Short Rest; owned class IDs, one die each): each die is rolled by `Actor5e#rollHitDie`, inside a
+  headless replacement of the rest dialog (dnd5e's `dialogClass` option), so the rest result counts them. Rolling
+  stops when HP are full or no die of that class is left.
+- `apply: false` previews: dnd5e computes the whole rest and its `dnd5e.preRestCompleted` hook stops it before any
+  update. A preview cannot spend Hit Point Dice (dnd5e applies each die when it is rolled).
+- The actor state is saved in a recoverable snapshot before the rest.
+- The legacy "at least 1 HP" precondition is not an engine rule: dnd5e decides, and a player may rest only if the
+  world setting `allowRests` lets them.
+
+### `use_item`
+
+1. dnd5e's `Activity#use` runs with its usage dialog disabled. dnd5e handles consumption (uses, quantity, spell
+   slots), upcast scaling, concentration (including ending the previous one at the limit) and the chat card. The
+   consumption is reported from the card (`consumed`).
+2. Upcasting: `slot_level`, or `slot` (a dnd5e slot key such as `spell3` or `pact`). The slot must be one that the
+   usage dialog would offer; there is no silent fallback to another slot.
+3. The activity's own rolls follow, as its card buttons trigger them, without dialogs:
+   - an attack (advantage, disadvantage, two-handed mode for `versatile`), then damage, critical when the attack is;
+   - a damage or healing roll;
+   - a utility formula;
+   - for save and check activities, the targets' saving throws or checks, for the targets the caller owns. A target
+     the caller does not own rolls its own save, as on the chat card.
+4. With `targets`, dnd5e records them on its cards. The per-target outcome comes from dnd5e: hit or miss from the
+   attack card, save results, and the damage tray's default application (save multiplier; resistances,
+   immunities and vulnerabilities from `Actor5e#calculateDamage`). Nothing is applied: the reply carries a proposal
+   ID for `apply_damage`. An activity on oneself with effects proposes them for the actor itself.
+5. Players keep the targeting rules of #156: visible tokens of the active or combat scene, actors they can observe.
+   On a target they cannot observe, they see only what dnd5e's cards show them: hit or miss per
+   `attackRollVisibility` (AC only with `all`), never the target's HP or the damage adjusted by its defenses.
+
+Not headless-safe (refused with an explicit error): enchant, summon, transform, teleport and order activities, a
+Cast activity whose spell has several activities, and an item with several activities when `activity` is not given.
+Area templates are not placed (no canvas): list the affected tokens in `targets`.
+
+### `apply_damage`
+
+- `proposal` from `use_item` engine native: the damage is applied as dnd5e's damage tray applies it,
+  `Actor5e#applyDamage` with the card's damage and options. The default per target comes from the proposal (miss or
+  successful save). Effects are applied through dnd5e's effect tray. `targets` limits the application to some
+  targets. `overrides` sets only what the tray offers, per target: `multiplier` (0–4) and `effects`. Each proposal
+  applies once unless `force: true`.
+- `manual`: `Actor5e#applyDamage` with explicit values. Use `damage_type` for typed damage (dnd5e then applies
+  resistances, immunities and vulnerabilities); untyped damage is applied as is. `healing` and `temp` are also
+  accepted.
+- dnd5e handles temporary HP, the HP limits, Bloodied and Unconscious, and the concentration saving-throw request.
+- Foundry decides who may update each target: a player who damages an NPC they do not own gets a per-target error.
+- dnd5e posts no summary chat card for an application, so `chat` and `mode` are not accepted.
+
 ## Requirements
 
 - Node.js **20 or newer**.
