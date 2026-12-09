@@ -47,15 +47,26 @@ export function enableClientAdvancements(settings) {
   };
 }
 
-export const stepKey = step => `${step.flow.advancement.id}@${step.flow.level}`;
+// A step's decision key: the advancement ID and level. The same document can be granted twice (a repeatable feat such
+// as Skilled, from a species and from a background): its later copies get "#2", "#3"… in the order the items first
+// appear, which is the same in a preview and in its commit. `keys` is that registry, shared by the sessions of a build.
+export function stepKey(step, keys) {
+  const base = `${step.flow.advancement.id}@${step.flow.level}`;
+  if (!keys) return base;
+  const items = keys.get(base) ?? [];
+  const id = step.flow.item?.id ?? null;
+  let index = items.indexOf(id);
+  if (index < 0) { items.push(id); index = items.length - 1; keys.set(base, items); }
+  return index === 0 ? base : `${base}#${index + 1}`;
+}
 
 export class AdvancementSession {
   // allowUnused: decisions may target other steps of a chained build (checked once for the whole build).
   // recover: optional answer for a step that dnd5e asks and the caller did not decide (recorded choices of another
   // character, native-client/recovery.mjs). Checked by the same validators as a decision; refused answers leave the
   // step to the player.
-  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false, recover = null }) {
-    Object.assign(this, { actor, commit, timeoutMs, allowUnused, recover });
+  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false, recover = null, keys = new Map() }) {
+    Object.assign(this, { actor, commit, timeoutMs, allowUnused, recover, keys });
     this.decisions = new Map(Object.entries(decisions));
     this.manager = null;
     this.allowed = new WeakSet();
@@ -77,12 +88,12 @@ export class AdvancementSession {
 
   async #evaluate(manager, step) {
     const flow = step.flow;
-    const key = stepKey(step);
+    const key = stepKey(step, this.keys);
     const hasDecision = this.decisions.has(key);
     let value, source = hasDecision ? "decision" : "dnd5e-automatic";
     if (hasDecision) {
       value = this.decisions.get(key);
-      const description = await describeStep(step);
+      const description = { ...(await describeStep(step)), key };
       const errors = await validateDecision(step, value, description);
       if (errors.length) {
         this.resolve({ status: "invalid_decision", step: description, decision: value, errors, applied: this.applied });
@@ -91,7 +102,7 @@ export class AdvancementSession {
     } else {
       value = step.error ? false : await flow.getAutomaticApplicationValue();
       if (value === false || value === undefined) {
-        const description = await describeStep(step);
+        const description = { ...(await describeStep(step)), key };
         const recovered = this.recover && !step.error ? await this.recover(description) : undefined;
         if (recovered !== undefined) {
           const errors = await validateDecision(step, recovered, description);

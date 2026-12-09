@@ -45,3 +45,14 @@ test("a copy that grants natively wins over an importer-only copy, whatever the 
   assert.deepEqual(kept.map(e => e.uuid), [SRD]);
   assert.deepEqual(superseded.map(e => [e.uuid, e.replaced_by]), [[WORLD, SRD]]);
 });
+
+test("step keys: a document granted twice (repeatable feat) gets numbered keys, stable by order of appearance", async () => {
+  const { stepKey } = await import("../native-client/advancement-driver.mjs");
+  const step = (itemId, advId = "Mm4MAeZK89zGqmyH", level = 0) => ({ flow: { advancement: { id: advId }, level, item: { id: itemId } } });
+  const keys = new Map();
+  assert.equal(stepKey(step("first"), keys), "Mm4MAeZK89zGqmyH@0");
+  assert.equal(stepKey(step("second"), keys), "Mm4MAeZK89zGqmyH@0#2");
+  assert.equal(stepKey(step("first"), keys), "Mm4MAeZK89zGqmyH@0");       // the same flow rendered again
+  assert.equal(stepKey(step("other", "AAAAAAAAAAAAAAAA"), keys), "AAAAAAAAAAAAAAAA@0");
+  assert.equal(stepKey(step("second")), "Mm4MAeZK89zGqmyH@0");             // without a registry: the plain key
+});
