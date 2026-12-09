@@ -278,8 +278,10 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
     feat), and its spells of the same class for the spellbook (exactly the requested count);
   - its sheet for a trait choice without a record (skills, expertise, tools, languages, masteries), only when exactly
     as many offered options are on it; a group with a single possible answer is filled;
-  - for an ability score improvement without a record, a feat it has that the new character does not; ability
-    increases are never deduced from scores.
+  - for an ability score improvement without a record, a feat it has that the new character does not (general feats
+    before origin feats); ability increases are never deduced from scores;
+  - an item choice designated by more of its items than it asks stays a decision, unless the same advancement asks
+    again at later levels (e.g. invocations).
   
   `hp` (`avg` or `max`) answers hit point steps without a record. Whatever the source cannot answer stays a decision,
   and every answer taken from it is listed in `recovered`.

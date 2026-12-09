@@ -10,8 +10,11 @@
 // - a trait choice without a record takes what the source's sheet has (skills, expertise, tools, languages, weapon
 //   masteries…) when exactly as many of the offered options are on it; a group with a single possible answer is filled;
 // - an ability score improvement step without a record takes a feat that the source has and the new character does not
-//   (feats are only gained at such steps or by grants, which the new character replays first); the order in which the
-//   source's feats fill the steps is dnd5e's listing order. Ability increases are never deduced from scores.
+//   (feats are only gained at such steps or by grants, which the new character replays first), its general feats before
+//   its origin feats; the order in which they fill the steps is dnd5e's listing order. Ability increases are never
+//   deduced from scores;
+// - an item choice designated by more of the source's items than it asks is left to the player, unless the same
+//   advancement asks again at later levels (the surplus is chosen there).
 
 const slug = s => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
   .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -75,13 +78,16 @@ export function recordFrom(source) {
     for (const n of items.get(item.id)) set.add(n);
     ownedByType.set(item.type, set);
   }
-  const feats = new Set(source.items.filter(i => i.type === "feat" && i.system?.type?.value === "feat").flatMap(i => [...items.get(i.id)]));
+  const featItems = source.items.filter(i => i.type === "feat" && i.system?.type?.value === "feat");
+  const feats = new Set(featItems.flatMap(i => [...items.get(i.id)]));
+  // Origin feats normally come from a background or a species: an improvement step takes the other feats first.
+  const originFeats = new Set(featItems.filter(i => i.system?.type?.subtype === "origin").flatMap(i => [...items.get(i.id)]));
   // kind: what granted the spell, from dnd5e's sourceItem ("class:wizard", "race:elf", "feat:magic-initiate"...).
   const spells = source.itemTypes.spell.map(s => ({ names: namesOf(s), level: s.system.level,
     prepared: s.system.prepared, classId: s.system.classIdentifier ?? null, ability: s.system.ability || null,
     kind: String(s.system.sourceItem ?? "").split(":")[0] }));
   const subclasses = source.itemTypes.subclass.map(s => ({ classId: s.system.classIdentifier, names: sourceNamesOf(s) }));
-  return { id: source.id, name: source.name, advancements, items, ownedByType, feats, spells, subclasses, sheet: sheetTraits(source) };
+  return { id: source.id, name: source.name, advancements, items, ownedByType, feats, originFeats, spells, subclasses, sheet: sheetTraits(source) };
 }
 
 const optionNames = option => {
@@ -163,7 +169,13 @@ function itemChoice(step, recorded, record) {
   const atLevel = new Set(recorded.flatMap(a => Object.keys(a.value?.added?.[step.level] ?? {}))
     .flatMap(id => [...(record.items.get(id) ?? [])]));
   let selected = pick(o => meets(optionNames(o), atLevel));
-  if (selected.length !== step.count) selected = pick(o => ownedOption(record, o, step)).slice(0, step.count);
+  if (selected.length !== step.count) {
+    // Items the source has: more of them than asked is a choice for the player, unless this advancement asks again
+    // later (the surplus is then chosen at those levels, e.g. invocations).
+    const owned = pick(o => ownedOption(record, o, step));
+    if (owned.length > step.count && !step.more_later) return undefined;
+    selected = owned.slice(0, step.count);
+  }
   if (selected.length < step.count) return undefined;
   const decision = { selected };
   if (step.spell_abilities?.length > 1) {
@@ -199,7 +211,8 @@ function asi(step, recorded, record) {
   if (value?.type !== "feat") {
     // No usable record: a feat the source has and the new character does not, among those offered.
     if (!step.allow_feat) return undefined;
-    const option = (step.feats ?? []).find(o => !o.owned && meets(optionNames(o), record.feats));
+    const candidates = (step.feats ?? []).filter(o => !o.owned && meets(optionNames(o), record.feats));
+    const option = candidates.find(o => !meets(optionNames(o), record.originFeats)) ?? candidates[0];
     return option ? { type: "feat", uuid: option.uuid } : undefined;
   }
   // value.feat: { <item id on the source>: <compendium source> }.

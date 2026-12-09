@@ -221,3 +221,18 @@ test("Spellbook: answered only when the source designates exactly the requested 
   assert.equal(recoverSpellbook({ ...prepared, count: 1 }, rec), undefined);
   assert.equal(recoverSpellbook({ ...prepared, class: "wizard" }, rec), undefined);
 });
+
+test("ambiguity: more owned items than a one-time choice asks is the player's; general feats fill improvements first", () => {
+  DOCS["C.lucky"] = { type: "feat", name: "Chanceux", system: { identifier: "lucky" } };
+  DOCS["C.skilled"] = { type: "feat", name: "Doué", system: { identifier: "skilled" } };
+  DOCS["C.sniper"] = { type: "feat", name: "Incantateur d'élite", system: { identifier: "spell-sniper" } };
+  const feat = (id, name, identifier, subtype) => item(id, "feat", name, { identifier, type: { value: "feat", subtype } });
+  const rec = recordFrom(sourceActor([feat("a", "Chanceux", "lucky", "origin"), feat("b", "Doué", "skilled", "origin"), feat("c", "Incantateur d'élite", "spell-sniper", "general")]));
+  const versatile = { type: "ItemChoice", level: 0, count: 1, spell_abilities: [], item: { type: "feat", identifier: "versatile" },
+    pool: [{ uuid: "C.lucky", name: "Chanceux" }, { uuid: "C.skilled", name: "Doué" }] };
+  assert.equal(recoverDecision(versatile, rec), undefined);
+  assert.deepEqual(recoverDecision({ ...versatile, more_later: true }, rec), { selected: ["C.lucky"] });
+  const asi = { type: "AbilityScoreImprovement", level: 4, fixed: {}, allow_feat: true, item: { type: "class", identifier: "warlock" },
+    feats: [{ uuid: "C.skilled", name: "Doué" }, { uuid: "C.sniper", name: "Incantateur d'élite" }] };
+  assert.deepEqual(recoverDecision(asi, rec), { type: "feat", uuid: "C.sniper" });
+});
