@@ -320,6 +320,8 @@ export async function describeStep(step) {
           } catch (e) { o.unavailable = e.message; }
         }
         d.restriction = { type: config.type, ...config.restriction };
+        // Whether this advancement asks again at a later level (e.g. invocations): a surplus can be chosen then.
+        d.more_later = Object.keys(config.choices ?? {}).some(level => Number(level) > flow.level);
         d.decision = { selected: `array of ${d.count} UUID(s) from pool or compendium`, ability: "spellcasting ability if several" };
         break;
       }
