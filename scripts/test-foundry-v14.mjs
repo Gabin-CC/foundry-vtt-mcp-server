@@ -137,11 +137,18 @@ async function run() {
       const afterGrant=captureActorState(await actor(id));
       const qty=await fc("edit_actor",{actor:id,quantities:{[gearId]:1},apply:true});
       assert.equal(qty.status,"committed",JSON.stringify(qty));
-      await fc("snapshots",{action:"restore",id:qty.snapshot});
+      const afterQty=captureActorState(await actor(id));
+      assert.equal((await fc("snapshots",{action:"restore",id:qty.snapshot,dry_run:true})).automatic_restore,false);
+      await deny("snapshots",{action:"restore",id:qty.snapshot});
+      assert.deepEqual(captureActorState(await actor(id)),afterQty);
+      await fc("edit_actor",{actor:id,quantities:{[gearId]:2},apply:true});
       assert.deepEqual(captureActorState(await actor(id)),afterGrant);
-      await fc("snapshots",{action:"restore",id:granted.instantane});
+      await deny("snapshots",{action:"restore",id:granted.instantane});
+      assert.deepEqual(captureActorState(await actor(id)),afterGrant);
+      // Explicit disposable fixture cleanup, not snapshot restoration or a gameplay fallback.
+      await call("delete_documents",{type:"Item",parent:"Actor."+id,ids:[gearId]});
       assert.deepEqual(captureActorState(await actor(id)),before);
-      step("exact-source acquisition, inventory update and snapshot restoration through focused profile");
+      step("exact-source acquisition, inventory update, advisory restore and online restore refusal");
       const restArgs={actor:id,type:"court",hit_dice:[clsId],mode:"prive"};
       // dnd5e cannot preview Hit Point Dice (each die is applied when rolled): preview the rest without them.
       const restPreview=await fc("rest",{actor:id,type:"court",mode:"prive",apply:false});
@@ -153,9 +160,11 @@ async function run() {
       const after=await actor(id);
       assert.equal(after.items.find(i=>i._id===clsId).system.hd.spent,1);
       assert.equal(after.system.attributes.hp.value,rested.hp.after.value);
-      await fc("snapshots",{action:"restore",id:rested.snapshot});
-      assert.deepEqual(captureActorState(await actor(id)),before);
-      step("short-rest Hit Point Die, real chat, HP/resource state and rollback");
+      const restedState=captureActorState(after);
+      assert.equal((await fc("snapshots",{action:"restore",id:rested.snapshot,dry_run:true})).automatic_restore,false);
+      await deny("snapshots",{action:"restore",id:rested.snapshot});
+      assert.deepEqual(captureActorState(await actor(id)),restedState);
+      step("short-rest Hit Point Die, real chat, HP/resource state and online restore refusal");
       return;
     }
 
@@ -185,9 +194,13 @@ async function run() {
     const restorePreview = await call("snapshots", { action: "restore", id: update.instantane, dry_run: true });
     assert.equal(restorePreview.simulation, true);
     assert.equal(await readHp(id), Math.max(0, hpBefore - 2));
-    await call("snapshots", { action: "restore", id: update.instantane });
+    const refused=await handleTool(session,{name:"snapshots",arguments:{action:"restore",id:update.instantane}});
+    assert.equal(refused.isError,true);
+    assert.equal(await readHp(id),Math.max(0,hpBefore-2));
+    // Reset only the disposable fixture, explicitly, for subsequent tests.
+    await call("update_documents",{type:"Actor",updates:[{_id:id,"system.attributes.hp.value":hpBefore}]});
     assert.equal(await readHp(id), hpBefore);
-    step("update dry-run, snapshot, restore dry-run, and actual rollback");
+    step("update dry-run, snapshot, advisory restore preview and online restore refusal");
 
     const roll = await call("roll", { formula: "2d6+3", actor: id, mode: "prive" });
     assert.ok(roll.total >= 5 && roll.total <= 15);

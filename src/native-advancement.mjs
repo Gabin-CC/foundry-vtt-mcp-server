@@ -250,8 +250,12 @@ export async function withActorSnapshot(fs, actor, tool, apply, operation) {
     const snapshot = await saveSnapshot(fs, tool, `${actor.name}: native ${tool}`,
       [{ action: "actor_state", type: "Actor", actor_id: actor._id, before }]);
     // Recheck after durable capture. This detects some external edits, not an atomic server CAS.
-    if (!sameActorState(before, captureActorState(await read())))
-      throw notStarted("Actor changed during snapshot capture; operation not started. Snapshot: " + snapshot);
+    try {
+      if (!sameActorState(before, captureActorState(await read())))
+        throw new Error("Actor changed during snapshot capture");
+    } catch (error) {
+      throw notStarted(error.message + "; operation not started. Snapshot: " + snapshot);
+    }
     let result;
     try {
       result = await operation();

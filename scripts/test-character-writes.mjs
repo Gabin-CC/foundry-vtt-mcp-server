@@ -313,3 +313,22 @@ test("snapshot storage failure aborts before the native write", async () => {
     assert.equal(started,false);
   } finally { process.env.SNAPSHOT_DIR=original; }
 });
+
+test("snapshot finalization failure retains pre-state and reports uncertain receipt",async()=>{
+  const f=fixture(), original=process.env.SNAPSHOT_DIR, bad=path.join(original,"missing-post-directory");
+  let failure;
+  try {
+    await withActorSnapshot(f.fs,f.actor,"edit_actor",true,async()=>{
+      f.actor.system.attributes.hp.value=40;
+      process.env.SNAPSHOT_DIR=bad;
+      return {status:"committed"};
+    });
+  } catch(e){failure=e;}
+  finally{process.env.SNAPSHOT_DIR=original;}
+  assert.match(failure.message,/outcome uncertain/);
+  const id=failure.message.match(/\d{13}-[0-9a-f]{6}/)[0];
+  const op=(await loadEvidence(id)).ops[0];
+  assert.equal(op.before.actor.system.attributes.hp.value,68);
+  assert.equal(op.after,undefined);
+  assert.equal(f.actor.system.attributes.hp.value,40);
+});

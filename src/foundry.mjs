@@ -2,7 +2,7 @@
 import { createRequire } from "node:module";
 import { ChatHistory } from "./chat-history.mjs";
 import { message } from "./i18n.mjs";
-import { withMutationTransport, notStarted, hasWorldTransaction } from "./world-transaction.mjs";
+import { withMutationTransport, notStarted, hasWorldTransaction, markTransactionUncertain } from "./world-transaction.mjs";
 const require = createRequire(import.meta.url);
 const { io } = require("socket.io-client");
 
@@ -141,7 +141,14 @@ export class FoundrySession {
       const r = await emit(this.socket, "modifyDocument", { type, action, operation });
       if (r?.error) throw new Error(r.error.message || JSON.stringify(r.error));
       const result = r?.result ?? r?.results;
-      if (hasWorldTransaction() && action !== "get" && !Array.isArray(result)) throw new Error("Foundry document mutation acknowledgement incomplete.");
+      if (hasWorldTransaction() && action !== "get") {
+        if (!Array.isArray(result)) throw new Error("Foundry document mutation acknowledgement incomplete.");
+        const requested = action === "create" ? operation.data : action === "update" ? operation.updates : action === "delete" ? operation.ids : null;
+        if (Array.isArray(requested) && requested.length !== result.length) {
+          markTransactionUncertain();
+          throw new Error("Foundry document mutation acknowledgement count differs from request; inspect possible partial write.");
+        }
+      }
       if (type === "ChatMessage" && ["create", "update", "delete"].includes(action)) {
         this._chatHistory?.observe({ type, action, result });
       }

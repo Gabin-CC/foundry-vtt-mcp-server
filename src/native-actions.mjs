@@ -235,7 +235,12 @@ export async function nativeApplyDamage(session, a, resolveTarget) {
     const t = await resolveTarget(m.target);
     manual.push({ ...m, uuid: t.uuid, target: t.label });
   }
-  if (stored) stored.inFlight = true;
+  if (stored) {
+    // Recheck after asynchronous target resolution, also for internal/direct callers.
+    if (stored.uncertain || stored.inFlight || (stored.applied && !request.force))
+      throw new Error("Proposal already applied, uncertain or in flight; no write started.");
+    stored.inFlight = true;
+  }
   try {
     const result = await nativeOperation(session, { action: "damage", usage: stored?.usage ?? null, damage: stored?.damage ?? null,
       entries, manual, mode: "public" });

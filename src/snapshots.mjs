@@ -94,7 +94,10 @@ const file = id => path.join(snapshotDir(), `${id}.json`);
 async function prune(protectedId) {
   try {
     const dir = snapshotDir();
-    const names = (await fsp.readdir(dir)).filter(n => n.endsWith(".json")).sort();   // id = horodatage en tête
+    const all = await fsp.readdir(dir);
+    // Do not discard recovery evidence while any interrupted mutation still needs reconciliation.
+    if (all.some(n => n.startsWith(".mutation-") && n.endsWith(".pending"))) return;
+    const names = all.filter(n => n.endsWith(".json")).sort();   // id = horodatage en tête
     const old = Date.now() - KEEP_DAYS * 86400000;
     const drop = names.slice(0, Math.max(0, names.length - KEEP));
     for (const n of names) if (Number(n.slice(0, 13)) < old && !drop.includes(n)) drop.push(n);
