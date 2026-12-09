@@ -15,13 +15,19 @@ const ident = entry => entry.system?.identifier || dnd5e.utils.formatIdentifier(
 const brief = entry => ({ identifier: ident(entry), name: entry.name, level: entry.system?.level, uuid: entry.uuid });
 
 async function planClass(actor, identifier, cls, choices) {
-  const sc = cls.system.spellcasting;
-  const plan = { class: identifier, name: cls.name, type: sc.type, add: [], prepare: [], required: [], errors: [], notes: [] };
+  // dnd5e's own view of the class's spellcasting (Item5e#spellcasting): the subclass's when the subclass casts
+  // (Eldritch Knight, Arcane Trickster). Its spell list and cantrip scale are then the subclass's.
+  const sc = cls.spellcasting ?? cls.system.spellcasting;
+  const sub = cls.subclass;
+  const viaSubclass = Boolean(sub && (sub.system.spellcasting?.progression ?? "none") !== "none");
+  const listType = viaSubclass ? "subclass" : "class", listId = viaSubclass ? sub.identifier : identifier;
+  const plan = { class: identifier, ...(viaSubclass ? { subclass: listId } : {}), name: cls.name, type: sc.type,
+    add: [], prepare: [], required: [], errors: [], notes: [] };
   const model = CONFIG.DND5E.spellcasting[sc.type];
   // Leveled ("spell") and Pact Magic ("pact") casting, with dnd5e's own slot models.
   if (!["spell", "pact"].includes(sc.type) || !model?.slots) { plan.notes.push(`Spellcasting type "${sc.type}" is not handled by the native spellbook yet.`); return plan; }
-  const list = dnd5e.registry.spellLists.forType("class", identifier);
-  if (!list) { plan.errors.push(`dnd5e has no registered spell list for "${identifier}".`); return plan; }
+  const list = dnd5e.registry.spellLists.forType(listType, listId);
+  if (!list) { plan.errors.push(`dnd5e has no registered spell list for the ${listType} "${listId}".`); return plan; }
 
   // Highest spell level this class reaches on its own (multiclass rule), from dnd5e's own progression.
   const progression = { [model.key]: 0 };
@@ -50,8 +56,8 @@ async function planClass(actor, identifier, cls, choices) {
     for (const e of accessible) if (!owned.has(ident(e))) { plan.add.push(brief(e)); addIds.add(ident(e)); }
   }
 
-  // Cantrips: the class's own "cantrips-known" scale value.
-  const cantripsTarget = Number(actor.getRollData().scale?.[identifier]?.["cantrips-known"]?.value ?? 0);
+  // Cantrips: the "cantrips-known" scale value of the item that casts (the class, or its casting subclass).
+  const cantripsTarget = Number(actor.getRollData().scale?.[listId]?.["cantrips-known"]?.value ?? 0);
   const cantripsOwned = [...owned.values()].filter(s => s.system.level === 0).length;
   const missingCantrips = cantripsTarget - cantripsOwned;
   if (missingCantrips > 0) {
