@@ -17,16 +17,11 @@ const sheet = schema({
   caracs: "abilities", sauvegardes: "saving_throws", perception_passive: "passive_perception",
   competences_maitrisees: "proficient_skills", incantation: "spellcasting", emplacements: "spell_slots",
   sorts_par_niveau: "spells_by_level", objets: "items", aptitudes: "features", monnaie: "currency",
-  // Native read model (actor_sheet engine "native").
+  // Native read model (dnd5e prepared data).
   ca: "ac", ca_calcul: "ac_calculation", competences: "skills", sens: "senses", ressources: "resources",
   epuisement: "exhaustion", etats: "statuses", avertissements: "warnings"
 }, { pv: hp, incantation: spellcasting });
 
-const dice = { formule: "formula", des: "dice" };
-const target = schema({
-  cible: "target", attaque: "attack", sauvegarde: "saving_throw", degats: "damage", detail_degats: "damage_details",
-  soins: "healing", pv_temporaires: "temporary_hp", effets: "effects", erreur: "error"
-});
 const rollTableResult = schema({ plage: "range", nom: "name", texte: "text", tire: "drawn" });
 const card = schema({ nom: "name", tiree: "drawn" });
 
@@ -37,8 +32,6 @@ const auditIssue = schema({ dossier: "folder", champ: "field", categorie: "categ
 const textHit = schema({ dossier: "folder", champ: "field", categorie: "category", extrait: "excerpt",
   genre: "kind" });
 
-const pendingChoice = schema({ objet: "item", niveau: "level", titre: "title", aide: "help", nombre: "count",
-  max_par_carac: "max_per_ability", verrouillees: "locked" });
 const gmIssue = schema({ ou: "location", objet: "item" });
 const gmDetail = schema({ nom: "name", probleme: "problem", manque: "missing", a_verifier: "to_check",
   statut: "status", correctifs: "patches" });
@@ -61,12 +54,6 @@ const TOOL_SCHEMAS = Object.freeze({
     supprimes: "deleted", instantane: "snapshot", simulation: "dry_run" },
     { seraient_supprimes: schema({ nom: "name" }) }),
   actor_sheet: sheet,
-  roll: schema(dice),
-  check: schema({ ...dice, jet: "roll" }),
-  use_item: schema({ objet: "item", resultats: "results", proposition: "proposal", cibles: "targets" },
-    { cibles: target }),
-  apply_damage: schema({ applique: "applied" }, { applique: target }),
-  rest: schema({ repos: "rest", effets: "effects", simulation: "dry_run", des_de_vie: "hit_dice", pv_apres: "hp_after", instantane: "snapshot" }),
   list_packs: schema({ nom: "name", entrees: "entries" }),
   search_compendium: schema({ resultats: "results" },
     { resultats: schema({ nom: "name", nom_en: "english_name", niveau: "level", rarete: "rarity" }) }),
@@ -76,9 +63,6 @@ const TOOL_SCHEMAS = Object.freeze({
   add_from_compendium: schema({ ajoutes: "added", a: "destination" }),
   give_loot: schema({ a: "recipient", recu: "received", articles: "items", simulation: "dry_run", instantane: "snapshot" }),
   upload_file: schema({ chemin: "path" }),
-  advance: schema({ choix_requis: "required_choices", avertissements: "warnings", rappel: "reminder",
-    applique: "applied", niveau: "level", pv_max: "max_hp", caracs: "abilities", rappel_sorts: "spell_reminder" },
-    { choix_requis: pendingChoice }),
   audit_translation: schema({ portee: "scope", couverture: "coverage", resultats: "results" },
     { couverture: auditCoverage, resultats: auditIssue }),
   search_text: schema({ resultats: "results" }, { resultats: textHit }),

@@ -10,9 +10,13 @@ Set `MCP_TOOL_PROFILE` in the MCP server service environment and restart it.
 
 | Profile | Personal player/trusted player | Assistant GM | GM |
 | --- | ---: | ---: | ---: |
-| legacy (default during migration) | Existing surface | Existing surface | 53 |
-| focused | 22 | 43 | 43 |
-| maintenance | 22 | 43 | 53 |
+| legacy (default during migration) | Existing surface | Existing surface | 48 |
+| focused | 22 | 41 | 41 |
+| maintenance | 22 | 41 | 48 |
+
+Counts since the retirement of the legacy engine (2026-12-09), which removed
+`multiclass_actor`, `rebuild_actor`, `advancement_blueprint`,
+`migration_blueprint_2024` and `diagnose_2024_sources`.
 
 An invalid profile fails startup. Profiles cannot be chosen by an incoming
 HTTP header, request argument, or client prompt. Shared GM credentials with a
@@ -21,8 +25,10 @@ A hidden tool is rejected at public dispatch, not just omitted from discovery.
 Nested domain calls still use the existing dispatcher and authorization.
 
 The existing `legacy` profile is intentionally the default until client
-migration and live acceptance are complete. No existing operation is removed in this change. The progress_actor schema is extended; explicit class selection and spell selection now reuse the one-level planner. Legacy single-class bulk calls still work. Maintenance is a deployment setting,
-not a new Foundry role or an escalation path for assistant GMs.
+migration and live acceptance are complete. (The `legacy` *profile* is a
+discovery setting; it is unrelated to the retired legacy rules engine.)
+Maintenance is a deployment setting, not a new Foundry role or an escalation
+path for assistant GMs.
 
 ## Classification
 
@@ -30,10 +36,10 @@ not a new Foundry role or an escalation path for assistant GMs.
   build/progress/edit/validate/complete, snapshots, dice, checks,
   item use, damage application, rests, chat.
 - GM: world CRUD, generic compendium imports, loot, media, tables/cards,
-  text/reference searches, localization, migration/reconstruction/comparison,
+  text/reference searches, localization, comparison,
   scene/music/show/tile/token/combat/pause.
-- Maintenance: source and translation diagnostics, old advancement blueprint,
-  low-level advance, legacy multiclass_actor and get_compendium_entry, permission administration and ID/item repair tools.
+- Maintenance: translation diagnostics, low-level advance,
+  get_compendium_entry, permission administration and ID/item repair tools.
 
 This is not a claim that the remaining tools are mechanically correct, nor
 that hiding tools replaces document-level authorization. In particular GM
@@ -45,13 +51,11 @@ damage permissions still apply.
 
 1. Inspect actual tool-use frequencies on the host without recording arguments,
    results, credentials, or campaign content. Check each client for hard-coded
-   tool names, including the AI agent and certification script.
-2. Validate canonical progress_actor on the isolated world and migrate remaining
-   client calls before retiring legacy paths. Use item for an existing class,
-   class_source for a secondary class, level for the next class level, and
-   spells=selected for supported class-specific spell choices. The certification
-   replay now uses this interface. The old multiclass_actor remains available
-   in legacy mode and full-GM maintenance mode.
+   tool names, including the AI agent.
+2. Validate native progress_actor on the isolated world: item and level for an
+   existing class, class_source for a new class (multiclass included), then
+   complete_actor for the spellbook decisions. The legacy paths
+   (multiclass_actor, spells=selected, engine) are retired.
 3. Validate canonical get_document (pack + id, translate=true) and strict search_compendium edition filters on the deployed instance. search_text remains separate because it searches world text rather than compendium item names. The agent instructions use canonical reads. GM exact-source inventory acquisition uses give_loot; players use edit_actor for owned stock reductions.
 4. Audit all game mechanics against official 2024 sources (including rests),
    test failure/partial-write recovery and the generic-write boundary.
@@ -75,7 +79,7 @@ This tests a synthetic disposable fixture, not an independently certified
 character: focused refusals, exact translated source, acquisition, quantity
 edit, short-rest Hit Point Die, actual chat, recovery and cleanup. It cannot
 modify an existing actor. The independent eight-character replay is separate
-(`docs/character-certification.md`).
+(`docs/NATIVE_FIRST_ACCEPTANCE.md`).
 
 Run the agent's read-only MCP acceptance with
 `RECEIPT_TOOL_PROFILE=focused`, separately verifying actual authenticated

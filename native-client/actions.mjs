@@ -1,6 +1,7 @@
 // Game actions run by dnd5e inside the headless client, with the caller's own Foundry session: the prepared-data read
-// model, rolls and checks, rests, activity use and damage application. Nothing about the rules is computed here: dnd5e
-// prepares the data, builds and evaluates the rolls, consumes resources, records outcomes and applies damage.
+// model, rolls and checks, rests, activity use, damage application and item state (equipment, quantities, spell
+// preparation). Nothing about the rules is computed here: dnd5e prepares the data, builds and evaluates the rolls,
+// consumes resources, records outcomes and applies damage.
 //
 // Headless discipline (audit U8): every dnd5e entry point is called with its own "no dialog" option (configure: false,
 // dialog: false, subsequentActions: false, no template placement), and each action runs under a guard that refuses any
@@ -653,8 +654,63 @@ async function applyDamage({ usage, damage, entries = [], manual = [] }) {
 }
 
 /* -------------------------------------------- */
+/*  Item state (edit_actor)                     */
+/* -------------------------------------------- */
 
-const ACTIONS = { sheet: readSheet, roll: rollFormula, check: rollCheck, rest, use: useActivity, damage: applyDamage };
+const preparationOf = actor => Object.entries(actor.spellcastingClasses ?? {}).map(([id, c]) => ({ class: id,
+  prepared: c.system.spellcasting?.preparation?.value ?? null, max: c.system.spellcasting?.preparation?.max ?? null }));
+
+/**
+ * Equipped state, inventory quantities and spell preparation, written through the item documents so that dnd5e's
+ * document lifecycle runs. The preview applies the same changes to an in-memory actor clone and reads dnd5e's
+ * prepared-spell counts from it; a change that raises a class above dnd5e's preparation maximum is refused.
+ */
+async function editItems({ actorId, equipment = {}, prepared = {}, quantities = {}, apply = false }, { fail }) {
+  const actor = ownedActor(actorId);
+  const updates = new Map(), changes = [];
+  const set = (item, field, before, after) => {
+    if (before === after) return;
+    updates.set(item.id, { ...(updates.get(item.id) ?? { _id: item.id }), [`system.${field}`]: after });
+    changes.push({ item: item.id, name: item.name, field, before, after });
+  };
+  const get = id => actor.items.get(id) ?? fail(`No item ${id} on this actor`);
+  for (const [id, on] of Object.entries(equipment)) {
+    const item = get(id);
+    if (!("equipped" in (item.system ?? {}))) fail(`${item.name} cannot be equipped`);
+    set(item, "equipped", Boolean(item.system.equipped), on);
+  }
+  for (const [id, quantity] of Object.entries(quantities)) {
+    const item = get(id);
+    if (!("quantity" in (item.system ?? {}))) fail(`${item.name} has no quantity`);
+    if (quantity > item.system.quantity && !game.user.isGM) fail(`Only a Gamemaster may increase the quantity of ${item.name}`);
+    set(item, "quantity", item.system.quantity, quantity);
+  }
+  const ALWAYS = CONFIG.DND5E.spellPreparationStates?.always?.value ?? 2;
+  for (const [id, on] of Object.entries(prepared)) {
+    const item = get(id);
+    if (item.type !== "spell") fail(`${item.name} is not a spell`);
+    if (item.system.prepared === ALWAYS) fail(`${item.name} is always prepared`);
+    if (!(item.system.level > 0) || !CONFIG.DND5E.spellcasting?.[item.system.method]?.prepares) {
+      fail(`${item.name} is not prepared through its spellcasting method`);
+    }
+    set(item, "prepared", Number(item.system.prepared) || 0, on ? 1 : 0);
+  }
+  const list = [...updates.values()];
+  if (!list.length) return { status: "no_change", changes, preparation: preparationOf(actor) };
+  const clone = actor.clone({}, { keepId: true });
+  for (const { _id, ...data } of list) clone.items.get(_id).updateSource(data);
+  clone.reset();
+  const before = preparationOf(actor), after = preparationOf(clone);
+  const over = after.filter(c => c.max !== null && c.prepared > c.max && c.prepared > (before.find(b => b.class === c.class)?.prepared ?? 0));
+  if (over.length) fail(`More spells prepared than dnd5e's maximum: ${over.map(c => `${c.class} ${c.prepared}/${c.max}`).join(", ")}`);
+  if (!apply) return { status: "preview", changes, preparation: after };
+  await actor.updateEmbeddedDocuments("Item", list);
+  return { status: "committed", changes, preparation: preparationOf(actor) };
+}
+
+/* -------------------------------------------- */
+
+const ACTIONS = { sheet: readSheet, roll: rollFormula, check: rollCheck, rest, use: useActivity, damage: applyDamage, edit: editItems };
 
 export async function runAction(request) {
   const action = ACTIONS[request.action];

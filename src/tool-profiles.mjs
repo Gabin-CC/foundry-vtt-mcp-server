@@ -14,12 +14,12 @@ const player = new Set([
 const gm = new Set([
   "create_documents","update_documents","delete_documents","add_from_compendium",
   "give_loot","upload_file","roll_table","cards","search_text","find_references",
-  "localize_actor","migration_blueprint_2024","compare_actors","rebuild_actor",
+  "localize_actor","compare_actors",
   "gm_scene","gm_music","gm_show","gm_tile","gm_token","gm_combat","gm_pause"
 ]);
 const maintenance = new Set([
-  "diagnose_2024_sources","audit_translation","advancement_blueprint",
-  "gm_permissions","gm_check_ids","gm_sync_items","gm_patch_items","advance","multiclass_actor","get_compendium_entry"
+  "audit_translation",
+  "gm_permissions","gm_check_ids","gm_sync_items","gm_patch_items","advance","get_compendium_entry"
 ]);
 
 export function toolCategory(name) {
