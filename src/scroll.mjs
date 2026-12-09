@@ -3,7 +3,7 @@
  * qui ne tourne que dans le navigateur. Le parchemin de base du niveau du sort reçoit une activité « Lancer un sort »
  * (cast) pointant vers le sort, avec le bonus d'attaque et le DD des parchemins (table DND5E.spellScrollValues).
  */
-import { fetchUuid } from "./advancement.mjs";
+import { fetchUuid } from "./compendium-fetch.mjs";
 import { loc } from "./cast.mjs";
 import { sanitizeItemData } from "./repair.mjs";
 import { message } from "./i18n.mjs";

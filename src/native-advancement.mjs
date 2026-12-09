@@ -85,19 +85,9 @@ function recoveryOptions(args) {
   return { recover: args.choices_from, hp: args.hp };
 }
 
-/**
- * Engine of a tool call: native by default when the service enables it (FOUNDRY_NATIVE_ADVANCEMENT=1), legacy
- * otherwise; "legacy" stays available explicitly until the legacy engine is retired.
- */
-export function engineOf(a) {
-  if (a.engine === undefined) return process.env.FOUNDRY_NATIVE_ADVANCEMENT === "1" ? "native" : "legacy";
-  if (a.engine === "native" || a.engine === "legacy") return a.engine;
-  throw new Error('Unknown engine: "native" or "legacy"');
-}
-
 export function assertNativeEnabled(session) {
   if (process.env.FOUNDRY_NATIVE_ADVANCEMENT !== "1") {
-    throw new Error("The native client is disabled on this MCP service (FOUNDRY_NATIVE_ADVANCEMENT).");
+    throw new Error("The native client is disabled on this MCP service (FOUNDRY_NATIVE_ADVANCEMENT=1 is required): character and game-action tools run only on the native engine.");
   }
   if (!session.session || !session.userId) throw new Error("Authenticated Foundry session required");
 }
@@ -105,8 +95,8 @@ export function assertNativeEnabled(session) {
 /** Class spellbook completion (native-client/spellbook.mjs): lists, slots and preparation counts from dnd5e. */
 export async function nativeSpellbook(session, args, actor) {
   assertNativeEnabled(session);
-  const allowed = new Set(["actor", "engine", "choices", "apply", "choices_from"]);
-  if (Object.keys(args).some(key => !allowed.has(key))) throw new Error(`Unsupported option for the native spellbook: ${Object.keys(args).filter(key => !allowed.has(key)).join(", ")} (legacy option: pass engine "legacy")`);
+  const allowed = new Set(["actor", "choices", "apply", "choices_from"]);
+  if (Object.keys(args).some(key => !allowed.has(key))) throw new Error(`Unsupported option for the native spellbook: ${Object.keys(args).filter(key => !allowed.has(key)).join(", ")}`);
   const { recover } = recoveryOptions(args);
   if (args.apply !== undefined && typeof args.apply !== "boolean") throw new Error("apply must be a boolean");
   if (args.choices !== undefined && (typeof args.choices !== "object" || args.choices === null || Array.isArray(args.choices))) {
@@ -118,9 +108,9 @@ export async function nativeSpellbook(session, args, actor) {
 /** New character built natively (native-client/build.mjs): species, background, class levels, spellbook. */
 export async function nativeBuild(session, args) {
   assertNativeEnabled(session);
-  const allowed = new Set(["name", "engine", "class_source", "species_source", "background_source", "level", "abilities", "choices", "apply", "folder",
+  const allowed = new Set(["name", "class_source", "species_source", "background_source", "level", "abilities", "choices", "apply", "folder",
     "choices_from", "hp"]);
-  if (Object.keys(args).some(key => !allowed.has(key))) throw new Error(`Unsupported option for the native build: ${Object.keys(args).filter(key => !allowed.has(key)).join(", ")} (legacy option: pass engine "legacy")`);
+  if (Object.keys(args).some(key => !allowed.has(key))) throw new Error(`Unsupported option for the native build: ${Object.keys(args).filter(key => !allowed.has(key)).join(", ")}`);
   const recovery = recoveryOptions(args);
   const uuid = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9_-]+$/;
   for (const key of ["class_source", "species_source", "background_source"]) {
@@ -141,8 +131,8 @@ export async function nativeBuild(session, args) {
 
 export async function nativeAdvancement(session, args, actor, itemId) {
   assertNativeEnabled(session);
-  const allowed = new Set(["actor", "engine", "source", "item", "choices", "level", "apply", "choices_from", "hp"]);
-  if (Object.keys(args).some(key => !allowed.has(key))) throw new Error(`Unsupported option for native advancement: ${Object.keys(args).filter(key => !allowed.has(key)).join(", ")} (legacy option: pass engine "legacy")`);
+  const allowed = new Set(["actor", "source", "item", "choices", "level", "apply", "choices_from", "hp"]);
+  if (Object.keys(args).some(key => !allowed.has(key))) throw new Error(`Unsupported option for native advancement: ${Object.keys(args).filter(key => !allowed.has(key)).join(", ")}`);
   const recovery = recoveryOptions(args);
   if (recovery.recover === actor._id) throw new Error("choices_from must be another character");
   const uuid = args.source?.uuid;
@@ -220,8 +210,7 @@ export async function nativeOperation(session, request) {
 }
 
 /**
- * Run a native operation; a commit (apply=true) is wrapped in the MCP's recoverable actor snapshot, like the
- * legacy write tools. Previews and decision rounds write nothing and take no snapshot.
+ * Run a native operation; a commit (apply=true) is wrapped in the MCP's recoverable actor snapshot. Previews and decision rounds write nothing and take no snapshot.
  */
 export async function withActorSnapshot(fs, actor, tool, apply, operation) {
   if (!apply) return operation();

@@ -4,7 +4,7 @@
  * du sort sur l'acteur (drapeau flags.dnd5e.cachedFor, enchantement « Modifications de Sort »). Ce traitement
  * tourne dans le navigateur ; le MCP, sans navigateur, le reproduit ici.
  */
-import { fetchUuid } from "./advancement.mjs";
+import { fetchUuid } from "./compendium-fetch.mjs";
 import { sanitizeItemData } from "./repair.mjs";
 
 const FOUNDRY = process.env.FOUNDRY_URL || "http://127.0.0.1:30000";

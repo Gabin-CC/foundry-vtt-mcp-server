@@ -1,4 +1,4 @@
-// MCP side of the native game actions (engine "native"; the actions run in native-client/actions.mjs):
+// MCP side of the native game actions (the actions run in native-client/actions.mjs):
 // - strict argument validation, before any worker starts;
 // - target resolution with the player targeting and visibility rules of targets.mjs (#156);
 // - recovery snapshots before rest writes, application proposals bound to their creator, output shaping.
@@ -18,7 +18,7 @@ const proposals = new Map();
 const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
 function only(args, allowed, label) {
   const extra = Object.keys(args).filter(k => !allowed.includes(k));
-  if (extra.length) throw new Error(`Unsupported option for the native ${label}: ${extra.join(", ")} (legacy option: pass engine "legacy")`);
+  if (extra.length) throw new Error(`Unsupported option for the native ${label}: ${extra.join(", ")}`);
 }
 function boolean(args, ...keys) {
   for (const key of keys) if (args[key] !== undefined && typeof args[key] !== "boolean") throw new Error(`${key} must be a boolean`);
@@ -46,12 +46,12 @@ export function checkFormula(formula) {
 }
 
 export function validateNativeRoll(a) {
-  only(a, ["formula", "flavor", "actor", "engine", "mode"], "roll");
+  only(a, ["formula", "flavor", "actor", "mode"], "roll");
   return { action: "roll", formula: checkFormula(a.formula), flavor: text(a.flavor, "flavor", 200), mode: mode(a.mode) };
 }
 
 export function validateNativeCheck(a) {
-  only(a, ["actor", "engine", "kind", "key", "ability", "advantage", "disadvantage", "mode"], "check");
+  only(a, ["actor", "kind", "key", "ability", "advantage", "disadvantage", "mode"], "check");
   if (!["ability", "save", "skill", "tool", "initiative"].includes(a.kind)) throw new Error("kind must be ability, save, skill, tool or initiative");
   if (a.kind === "initiative" ? a.key !== undefined : typeof a.key !== "string" || !KEY.test(a.key)) {
     throw new Error(a.kind === "initiative" ? "initiative takes no key" : "key must be a dnd5e ability, skill or tool key");
@@ -65,7 +65,7 @@ export function validateNativeCheck(a) {
 }
 
 export function validateNativeRest(a) {
-  only(a, ["actor", "engine", "type", "hit_dice", "apply", "mode"], "rest");
+  only(a, ["actor", "type", "hit_dice", "apply", "mode"], "rest");
   const type = { long: "long", court: "short" }[a.type];
   if (!type) throw new Error("type must be long or court");
   if (a.hit_dice !== undefined) {
@@ -80,7 +80,7 @@ export function validateNativeRest(a) {
 }
 
 export function validateNativeUse(a) {
-  only(a, ["actor", "item", "engine", "activity", "slot_level", "slot", "advantage", "disadvantage", "versatile", "consume", "targets", "mode"], "use_item");
+  only(a, ["actor", "item", "activity", "slot_level", "slot", "advantage", "disadvantage", "versatile", "consume", "targets", "mode"], "use_item");
   boolean(a, "advantage", "disadvantage", "versatile", "consume");
   if (a.slot_level !== undefined && (!Number.isInteger(a.slot_level) || a.slot_level < 1 || a.slot_level > 9)) throw new Error("slot_level must be an integer from 1 to 9");
   if (a.slot !== undefined && (typeof a.slot !== "string" || !/^[a-z]+\d?$/.test(a.slot) || a.slot.length > 20)) throw new Error("slot must be a dnd5e spell slot key (spell1…spell9, pact)");
@@ -95,9 +95,9 @@ export function validateNativeUse(a) {
 }
 
 export function validateNativeApply(a) {
-  only(a, ["engine", "proposal", "targets", "overrides", "manual", "force"], "apply_damage");
+  only(a, ["proposal", "targets", "overrides", "manual", "force"], "apply_damage");
   boolean(a, "force");
-  if (a.proposal !== undefined && (typeof a.proposal !== "string" || !/^n[0-9a-f]{10}$/.test(a.proposal))) throw new Error("proposal must be a native proposal ID from use_item engine native");
+  if (a.proposal !== undefined && (typeof a.proposal !== "string" || !/^n[0-9a-f]{10}$/.test(a.proposal))) throw new Error("proposal must be a native proposal ID from use_item");
   if (a.targets !== undefined && (!a.proposal || !Array.isArray(a.targets) || !a.targets.length || a.targets.some(t => typeof t !== "string" || !t.trim()))) {
     throw new Error("targets selects proposal targets by UUID or name");
   }
@@ -131,8 +131,28 @@ export function validateNativeApply(a) {
   return { proposal: a.proposal, targets: a.targets, overrides: a.overrides ?? [], manual, force: a.force === true };
 }
 
+/** edit_actor: item IDs mapped to the requested state; dnd5e's own documents are updated in the worker. */
+export function validateNativeEdit(a) {
+  only(a, ["actor", "equipment", "prepared_spells", "quantities", "apply"], "edit_actor");
+  boolean(a, "apply");
+  const map = (key, check, what) => {
+    const value = a[key] ?? {};
+    if (!isObject(value) || Object.keys(value).length > 50) throw new Error(`${key} must map at most 50 owned item IDs to ${what}`);
+    for (const [id, v] of Object.entries(value)) {
+      if (!ID.test(id)) throw new Error(`${key}: ${id} is not an item ID`);
+      if (!check(v)) throw new Error(`${key}.${id} must be ${what}`);
+    }
+    return value;
+  };
+  const equipment = map("equipment", v => typeof v === "boolean", "a boolean");
+  const prepared = map("prepared_spells", v => typeof v === "boolean", "a boolean");
+  const quantities = map("quantities", v => Number.isInteger(v) && v >= 1 && v <= 100000, "an integer from 1 to 100000");
+  if (![equipment, prepared, quantities].some(m => Object.keys(m).length)) throw new Error("Nothing to edit: give equipment, prepared_spells or quantities");
+  return { action: "edit", equipment, prepared, quantities, apply: a.apply === true };
+}
+
 export function validateNativeSheet(a) {
-  only(a, ["actor", "engine"], "actor_sheet");
+  only(a, ["actor"], "actor_sheet");
   return { action: "sheet" };
 }
 
@@ -179,10 +199,10 @@ export async function nativeUse(session, a, actor, item, resolveTarget) {
   proposals.set(id, { owner: session.userId, at: now, ...proposal });
   return { ...rest, proposal: id,
     validation: proposal.self
-      ? message(`Self effects not applied yet: apply_damage {engine: "native", proposal: "${id}"} applies them.`,
-        `Effets sur soi pas encore appliqués : apply_damage {engine: "native", proposal: "${id}"} les applique.`)
-      : message(`Nothing has been applied to targets yet: apply_damage {engine: "native", proposal: "${id}"} (targets for a subset, overrides for the multiplier or effects).`,
-        `Rien n'est encore appliqué aux cibles : apply_damage {engine: "native", proposal: "${id}"} (targets pour un sous-ensemble, overrides pour le multiplicateur ou les effets).`) };
+      ? message(`Self effects not applied yet: apply_damage {proposal: "${id}"} applies them.`,
+        `Effets sur soi pas encore appliqués : apply_damage {proposal: "${id}"} les applique.`)
+      : message(`Nothing has been applied to targets yet: apply_damage {proposal: "${id}"} (targets for a subset, overrides for the multiplier or effects).`,
+        `Rien n'est encore appliqué aux cibles : apply_damage {proposal: "${id}"} (targets pour un sous-ensemble, overrides pour le multiplicateur ou les effets).`) };
 }
 
 const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -195,8 +215,8 @@ export async function nativeApplyDamage(session, a, resolveTarget) {
   if (request.proposal) {
     stored = proposals.get(request.proposal);
     if (!stored || stored.owner !== session.userId || Date.now() - stored.at > PROPOSAL_TTL) {
-      throw new Error(message("Unknown or expired native proposal (1 hour): run use_item engine native with targets again",
-        "Proposition native inconnue ou expirée (1 h) : relancer use_item engine native avec targets"));
+      throw new Error(message("Unknown or expired native proposal (1 hour): run use_item with targets again",
+        "Proposition native inconnue ou expirée (1 h) : relancer use_item avec targets"));
     }
     if (stored.applied && !request.force) throw new Error(message("Proposal already applied (use force=true to apply again)", "Proposition déjà appliquée (force=true pour recommencer)"));
     entries = stored.entries.map(e => ({ ...e }));
@@ -221,11 +241,11 @@ export async function nativeApplyDamage(session, a, resolveTarget) {
 }
 
 /* -------------------------------------------- */
-/*  Read model: dnd5e's prepared data in the legacy actor_sheet shape     */
+/*  Read model: dnd5e's prepared data in the actor_sheet shape            */
 /* -------------------------------------------- */
 
 const sign = n => (typeof n === "number" ? (n >= 0 ? `+${n}` : `${n}`) : n);
-// The legacy sheet keys abilities by their French abbreviations in every locale: same keys here.
+// actor_sheet keys abilities by their French abbreviations in every locale (stable response contract).
 const abilityLabel = (k, raw) => ABIL[k] ?? raw?.label ?? k;
 const usesLabel = x => {
   const parts = [];
@@ -289,6 +309,17 @@ export function formatNativeSheet(s) {
 export async function nativeSheet(session, a, actor) {
   const request = validateNativeSheet(a);
   return formatNativeSheet(await nativeOperation(session, { ...request, actorId: actor._id }));
+}
+
+/** Equipment, quantities and spell preparation through dnd5e's item documents; preview by default. */
+export async function nativeEdit(session, a, actor) {
+  const request = validateNativeEdit(a);
+  return nativeOperation(session, { ...request, actorId: actor._id });
+}
+
+/** Raw prepared actor data (read model) for the audit tools. */
+export async function nativeSheetData(session, actor) {
+  return nativeOperation(session, { action: "sheet", actorId: actor._id });
 }
 
 /** Test hook: proposals are kept in memory only. */
