@@ -83,7 +83,8 @@ the native client is disabled**.
   decision shape). Pass the answers in `choices`. The call returns a `preview` by default (dnd5e's manager on an
   in-memory clone); `apply: true` commits through dnd5e.
 - **`progress_actor`:** one class level per call: an existing class (`item` + `level`), or a new class, including a
-  multiclass, through `class_source` (dnd5e checks the multiclass prerequisites it knows). After a commit it returns
+  multiclass, through `class_source`. The MCP no longer adds its own multiclass prerequisite gate (see the
+  [limitations](docs/NATIVE_FIRST_LIMITATIONS.md)). After a commit it returns
   the spellbook decisions that the level opens, to answer with `complete_actor`.
 - **`build_actor`:** creates a character as a user would. It drops the species, the background and the class from
   compendiums, lets dnd5e ask its choices, then adds the class levels and the spellbook. The preview chains dnd5e's
