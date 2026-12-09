@@ -27,6 +27,17 @@ async function source(uuid, type) {
   return doc;
 }
 
+// dnd5e links a new species to its actor in RaceData#_onCreate (system.details.race), which runs for documents
+// created in the world only. A preview's in-memory clone never gets the link, and a level-up without it skips the
+// species' advancements at character levels (e.g. a trait gained at level 3). Same link: on the clone's source
+// for a preview, through a normal update for a committed actor (where dnd5e's own update may still be in flight).
+async function linkSpecies(actor, { persisted }) {
+  const race = actor.itemTypes.race[0];
+  if (!race || actor.system.details?.race instanceof Item) return;
+  if (persisted) await actor.update({ "system.details.race": race.id });
+  else { actor.updateSource({ "system.details.race": race.id }); actor.reset(); }
+}
+
 function steps({ species, background, cls, level }) {
   const fresh = doc => game.items.fromCompendium(doc);
   const list = [];
@@ -81,6 +92,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     for (const a of r.applied) if (a.source === "decision") used.add(a.key);
     stages.push({ stage: step.stage, steps: r.applied.length, decided: r.applied.filter(a => a.source === "decision").length });
     actor = session.finalClone;
+    await linkSpecies(actor, { persisted: false });
   }
   const unused = Object.keys(explicit).filter(k => !used.has(k));
   if (unused.length) return { status: "invalid_decision", errors: [`Decision key(s) matching no step of this build: ${unused.join(", ")}`] };
@@ -105,6 +117,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
       return { status: "error", stage: step.stage, error: `${r.status} ${r.error ?? r.errors?.join("; ") ?? ""}`.trim(),
         actor: { id: created.id, name: created.name, partial: true } };
     }
+    await linkSpecies(created, { persisted: true });
   }
   const committedBook = await spellbookFor(created, spellChoices, true);
   return withRecovered({ status: "committed", actor: { id: created.id, name: created.name }, stages, sheet: summary, ...(warnings.length ? { warnings } : {}),
