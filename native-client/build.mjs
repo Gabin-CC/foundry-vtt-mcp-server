@@ -80,8 +80,9 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   // Preview on in-memory clones.
   let actor = new Actor.implementation(data);
   const used = new Set(), stages = [];
+  const previewKeys = new Map();   // step keys of repeated documents, numbered across the whole build (stepKey)
   for (const step of plan) {
-    const session = new AdvancementSession({ actor, decisions: advancementChoices, allowUnused: true, recover: answer });
+    const session = new AdvancementSession({ actor, decisions: advancementChoices, allowUnused: true, recover: answer, keys: previewKeys });
     const r = await session.run(() => step.start(actor).render(true));
     for (const a of r.applied ?? []) if (a.source === "recovered") {
       advancementChoices[a.key] = a.value;
@@ -110,8 +111,9 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
 
   // Commit: the real actor, the same decisions, through dnd5e.
   const created = await Actor.implementation.create(data);
+  const commitKeys = new Map();
   for (const step of plan) {
-    const session = new AdvancementSession({ actor: created, decisions: advancementChoices, commit: true, allowUnused: true });
+    const session = new AdvancementSession({ actor: created, decisions: advancementChoices, commit: true, allowUnused: true, keys: commitKeys });
     const r = await session.run(() => step.start(created).render(true));
     if (r.status !== "committed") {
       return { status: "error", stage: step.stage, error: `${r.status} ${r.error ?? r.errors?.join("; ") ?? ""}`.trim(),
