@@ -241,6 +241,8 @@ loaded from the Foundry server into Node.js/jsdom, with no browser and no connec
 - **Isolation and latency:** at most one forked worker, bound to one Foundry user and reused only for that user.
   The first call boots the client in about 15–18 s; later calls answer in under a second. The worker stops after
   `FOUNDRY_NATIVE_IDLE_MS` without use (default 2 min) and after `FOUNDRY_NATIVE_MAX_AGE_MS` (default 10 min).
+  Native operations run one at a time; the others wait in arrival order (at most `FOUNDRY_NATIVE_QUEUE_MAX`
+  waiting, default 8, each for at most `FOUNDRY_NATIVE_QUEUE_WAIT_MS`, default 3 min) instead of being refused.
   Operations run one at a time, with a 120 s timeout and a bounded heap (about 0.7–0.8 GB RSS). The worker gets
   no MCP secrets. A worker that dies is never retried automatically: it may have been in the middle of a commit.
 - **Least privilege:**
