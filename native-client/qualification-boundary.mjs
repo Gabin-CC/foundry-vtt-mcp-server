@@ -20,18 +20,21 @@ export function installQualificationSocket(p,g) {
   if(!socket?.connected||typeof socket.emit!=="function")throw Error("Qualification socket unavailable");
   if(socket.__qualificationGuard)throw Error("Qualification socket already guarded");
   const names=new Set(p.names);
-  const own=id=>{const a=g.actors.get(id);return a?.type==="character"&&names.has(a.name);};
+  let active=null, violations=0, writes=0;
+  const deny=message=>{violations++;throw Error(message);};
+  const own=id=>{const a=g.actors.get(id);return a?.type==="character"&&active===a.name&&names.has(a.name)&&[...g.actors].filter(x=>x.name===a.name).length===1;};
   const ids=x=>Array.isArray(x)&&x.length>0&&x.every(v=>typeof v==="string"&&/^[A-Za-z0-9]{16}$/.test(v));
   const emit=socket.emit;
   const guard=function(event,...args){
     identity();
+    if(violations)throw Error("Qualification socket quarantined");
     if(event==="modifyDocument"){
       const {type,action,operation:o} = args[0]??{};
-      if(!o||typeof o!=="object")throw Error("Unrecognized database envelope");
+      if(!o||typeof o!=="object")deny("Unrecognized database envelope");
       if(action!=="get"){
         let ok=false;
         if(!o.pack&&type==="Actor"&&!o.parentUuid){
-          if(action==="create")ok=Array.isArray(o.data)&&o.data.length===1&&o.data.every(d=>d.type==="character"&&names.has(d.name)&&
+          if(action==="create")ok=Array.isArray(o.data)&&o.data.length===1&&o.data.every(d=>d.type==="character"&&active===d.name&&names.has(d.name)&&
             !d._id&&![...g.actors].some(a=>a.name===d.name));
           if(action==="update")ok=ids(o.updates?.map(u=>u._id))&&o.updates.every(u=>own(u._id)&&
             Object.keys(u).every(k=>!/^ownership(?:\.|$)|^permission(?:\.|$)|^type$|^name(?:\.|$)|^folder(?:\.|$)/.test(k)));
@@ -40,14 +43,29 @@ export function installQualificationSocket(p,g) {
           const match=/^Actor\.([A-Za-z0-9]{16})(?:\.Item\.[A-Za-z0-9]{16})?$/.exec(o.parentUuid);
           ok=Boolean(match&&own(match[1])&&["create","update","delete"].includes(action));
         }
-        if(!ok)throw Error("Qualification write outside fixture or unsupported envelope");
+        if(!ok)deny("Qualification write outside active fixture or unsupported envelope");
+        writes++;
       }
     }else if(!["world","session","userActivity","getUserActivity","ping"].includes(event)){
-      throw Error("Unapproved qualification socket event");
+      deny("Unapproved qualification socket event");
     }
     return emit.call(this,event,...args);
   };
   socket.emit=guard;
   Object.defineProperty(socket,"__qualificationGuard",{value:true});
   if(socket.emit!==guard)throw Error("Qualification socket guard installation failed");
+  const check=()=>{identity();if(socket.emit!==guard||g.socket!==socket||violations)throw Error("Qualification socket fence lost or violated");};
+  return Object.freeze({
+    scope(name=null){check();if(name!==null&&!names.has(name))deny("Fixture not authorized");active=name;},
+    check(){check();return {writes,violations,active};}
+  });
+}
+// Restrict Web APIs before Foundry scripts execute. Namespace is still required:
+// native modules may use other Node APIs; this is not a complete network sandbox.
+export function qualificationOrigin(origin,target,websocket=false){
+  const u=new URL(target,origin);
+  const expected=new URL(origin);
+  if(websocket){if(u.protocol!=="ws:"||u.host!==expected.host||u.pathname!=="/socket.io/")throw Error("Qualification websocket origin/path refused");}
+  else if(u.origin!==expected.origin)throw Error("Qualification HTTP origin refused");
+  return u.href;
 }

@@ -67,11 +67,11 @@ try{
   page=await context.newPage();page.setDefaultTimeout(30000);
   await page.goto(m.origin+"/game",{waitUntil:"domcontentloaded"});
   await page.waitForFunction(()=>globalThis.game?.ready===true,{},{timeout:180000});
-  await page.evaluate(({source,policy})=>{(0,eval)("("+source+")")(policy,game);},{source:installQualificationSocket.toString(),policy:policy("ui")});
+  await page.evaluate(({source,policy})=>{globalThis.__qualificationController=(0,eval)("("+source+")")(policy,game);},{source:installQualificationSocket.toString(),policy:policy("ui")});
   await page.evaluate(oracleScript);
   const identity=async()=> {
     if(new URL(page.url()).origin!==m.origin)throw Error("Browser origin changed");
-    const x=await page.evaluate(()=>({id:game.world.id,title:game.world.title,user:game.user.id,role:game.user.role,core:game.version,system:game.system.version,guard:game.socket.__qualificationGuard===true,active:game.users.filter(u=>u.active).map(u=>u.id)}));
+    const x=await page.evaluate(()=>({id:game.world.id,title:game.world.title,user:game.user.id,role:game.user.role,core:game.version,system:game.system.version,guard:game.socket.__qualificationGuard===true,fence:globalThis.__qualificationController.check(),active:game.users.filter(u=>u.active).map(u=>u.id)}));
     if(x.id!==m.world_id||x.title!==m.title||x.user!==m.ui_user_id||x.role!==4||x.core!=="14.371"||x.system!=="6.1.0"||!x.guard||
       x.active.some(id=>![m.ui_user_id,m.mcp_user_id].includes(id)))throw Error("Browser identity or isolation changed");
     return x;
@@ -105,7 +105,7 @@ try{
     }
     return canonical(d,catalogue,sources);
   }
-  async function capture(id){await identity();return page.evaluate(id=>globalThis.captureMcpCharacterOracle(id),id);}
+  async function capture(id,method){await identity();return page.evaluate(({id,method})=>({...globalThis.captureMcpCharacterOracle(id),method}),{id,method});}
   async function ui(actions){
     for(const a of actions){
       await identity();await persist("ui-intent",a);
@@ -130,12 +130,14 @@ try{
       active=cls?path.key+"-"+String(l.level).padStart(2,"0"):path.key;
       phase="ui";
       await persist("checkpoint-start",{key:active,scenario:l.scenario,previous});
+      await page.evaluate(n=>globalThis.__qualificationController.scope(n),fixtureName(m,path.key,"ui"));
       await ui(l.ui);
+      await page.evaluate(()=>globalThis.__qualificationController.scope(null));
       const rid=await identify(fixtureName(m,path.key,"ui"));
       if(reference&&reference!==rid)throw Error("Reference actor replaced");reference=rid;
-      const oracle=await capture(reference), refBefore=await raw(reference);
+      const oracle=await capture(reference,"automated-native-ui"), refBefore=await raw(reference);
       if(oracle.prepared.level!==l.level)throw Error("Native UI level not reached");
-      await persist("native-ui-oracle",{key:active,oracle,raw:refBefore});
+      await persist("native-ui-oracle",{key:active,oracle,raw:refBefore,identity:await identity()});
       phase="mcp";
       for(const [index,c] of l.mcp.entries()){
         const a=structuredClone(c.args);
@@ -154,11 +156,11 @@ try{
         if(c.tool==="build_actor"){target=await identify(a.name);if(v.actor?.id!==target)throw Error("Committed actor ID mismatch");}
       }
       phase="compare";
-      const before=await raw(target), targetOracle=await capture(target), actualDocs=await evidence(before),referenceDocs=await evidence(refBefore);
+      const before=await raw(target), targetOracle=await capture(target,"native-browser-observation"), actualDocs=await evidence(before),referenceDocs=await evidence(refBefore);
       const sheet=await call("actor_sheet",{actor:target}),audit=await call("validate_actor",{actor:target}),comparison=await call("compare_actors",{source:reference,target});
       const unchanged=equal(before,await raw(target))&&equal(refBefore,await raw(reference))&&(!history||equal(history,await raw(path.history.actor_id)));
       const row={key:active,...(cls?{class:path.key,level:l.level}:{historical_id:path.history.actor_id,history:{evidence:path.history.evidence}}),target_id:target,reference_id:reference,scenario:l.scenario};
-      const result=verifyCheckpoint(row,{worldId:m.world_id,level:l.level,actualOracle:targetOracle,referenceOracle:oracle,sheet,actualDocs,referenceDocs,audit,comparison,unchanged,historyDocs});
+      const result=verifyCheckpoint(row,{worldId:m.world_id,level:l.level,actualOracle:targetOracle,referenceOracle:oracle,sheet,actualDocs,referenceDocs,audit,comparison,unchanged,historyDocs,historyObserved:!!history});
       await persist("checkpoint",{key:active,result,oracle,targetOracle,actualDocs,referenceDocs,before,referenceRaw:refBefore,sheet,audit,comparison,unchanged});
       results.push(result);active=null;
       if(!unchanged||result.status!=="PASS")throw Error("Checkpoint not qualified; no further mutation");

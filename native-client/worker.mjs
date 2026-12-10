@@ -19,6 +19,7 @@ let booted = null;
 let userId = null;
 let sessionId = null;
 let qualification = null;
+let qualificationFence = null;
 
 process.on("message", async ({ id, connection, request }) => {
   let response, started = false;
@@ -34,7 +35,15 @@ process.on("message", async ({ id, connection, request }) => {
       throw Object.assign(new Error("Native client bound to another user"), { restart: true });
     }
     await booted;
-    if(qualification&&!globalThis.game?.socket?.__qualificationGuard)installQualificationSocket(qualification,globalThis.game);
+    if(qualification&&!qualificationFence)qualificationFence=installQualificationSocket(qualification,globalThis.game);
+    if(qualificationFence){
+      const read=request.kind==="action"&&request.action==="sheet"||request.apply===false;
+      const name=request.kind==="build"?request.name:globalThis.game.actors.get(request.actorId)?.name;
+      if(!read&&(!["build","advancement","spellbook","action"].includes(request.kind)||request.kind==="action"&&request.action!=="edit"||request.apply!==true))
+        throw Error("Qualification request kind refused");
+      qualificationFence.scope(read?null:name);
+      if(!read&&!name)throw Error("Qualification target missing");
+    }
     if (!globalThis.game?.socket?.connected) throw Object.assign(new Error("Foundry connection lost"), { restart: true });
     const run = new Map([["advancement", runNativeAdvancement], ["spellbook", runSpellbook], ["build", runBuild], ["action", runAction], ["world",r=>runWorld(r,{approvedItems:connection.approvedItems??[]})]]).get(request.kind);
     if (!run) throw new Error("Unknown native request kind.");
@@ -54,9 +63,11 @@ process.on("message", async ({ id, connection, request }) => {
       if(request.kind==="world" && request.domain==="combat" && ["begin","next","previous","next_round","previous_round","end","delete"].includes(request.request.operation))observed.completion.requires_reconciliation=true;
       response={id,...observed};
     } else response = { id, result: await run(request) };
+    if(qualificationFence)qualificationFence.scope(null);
   } catch (error) {
     // recycle: an action stopped by its headless guard (a window waiting for a user, a timeout) may have left dnd5e
     // waiting; the parent stops this client after answering, without retrying the operation.
+    try{qualificationFence?.scope(null);}catch{}
     response = { id, error: error.message, restart: !started && (Boolean(error.restart) || !globalThis.game?.ready), notStarted: !started, recycle: started || Boolean(error.recycle) };
   }
   process.send(response);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {template,validate,assertReceipt,verifyCheckpoint,fixtureName} from "./character-qualification-stream.mjs";
-import {validateQualificationConnection,installQualificationSocket} from "../native-client/qualification-boundary.mjs";
+import {validateQualificationConnection,installQualificationSocket,qualificationOrigin} from "../native-client/qualification-boundary.mjs";
 test("template contains 260 + 8 without fake evidence",()=>{
   const m=template();assert.equal(m.paths.length,21);assert.equal(m.paths.reduce((n,p)=>n+p.levels.length,0),268);
   assert.throws(()=>validate(m));assert.equal(m.paths[0].levels[0].scenario,null);
@@ -23,11 +23,19 @@ test("persistent socket fence denies campaign, compendium and unsupported action
   const a={id:"aaaaaaaaaaaaaaaa",type:"character",name:p.names[0]},b={id:"bbbbbbbbbbbbbbbb",type:"character",name:"Other"};
   const actors=new Map([[a.id,a],[b.id,b]]);actors[Symbol.iterator]=actors.values;
   const writes=[];const g={world:{id:p.worldId,title:p.title},user:{id:"u",role:4},version:"14.371",system:{id:"dnd5e",version:"6.1.0"},actors,socket:{connected:true,emit:(...a)=>writes.push(a)}};
-  installQualificationSocket(p,g);
+  const fence=installQualificationSocket(p,g);fence.scope(a.name);
   const send=(type,action,operation)=>g.socket.emit("modifyDocument",{type,action,operation});
   send("Item","update",{parentUuid:"Actor."+a.id,updates:[{_id:"x"}]});
+  fence.scope(null);assert.throws(()=>send("Item","update",{parentUuid:"Actor."+a.id,updates:[{_id:"x"}]}));
   assert.throws(()=>send("Item","update",{parentUuid:"Actor."+b.id,updates:[{_id:"x"}]}));
   assert.throws(()=>send("Actor","delete",{ids:[a.id]}));assert.throws(()=>send("Item","create",{pack:"world.test",data:[{}]}));
   assert.throws(()=>g.socket.emit("modifyDocumentBatch",{}));assert.throws(()=>send("Actor","update",{updates:[{_id:a.id,name:"Other"}]}));
   g.user.role=3;assert.throws(()=>send("Actor","get",{}));assert.equal(writes.length,1);
+});
+test("worker web endpoint pins host and port",()=>{
+  const origin="http://127.0.0.1:30001";
+  assert.equal(qualificationOrigin(origin,"/game"),origin+"/game");
+  assert.equal(qualificationOrigin(origin,"ws://127.0.0.1:30001/socket.io/?EIO=4",true),"ws://127.0.0.1:30001/socket.io/?EIO=4");
+  assert.throws(()=>qualificationOrigin(origin,"http://127.0.0.1:30000/game"));
+  assert.throws(()=>qualificationOrigin(origin,"ws://127.0.0.1:30000/socket.io/",true));
 });
