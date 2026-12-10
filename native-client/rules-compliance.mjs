@@ -196,6 +196,7 @@ export function auditCurrentSheet(sheet) {
     for (const c of sheet.spellcasting?.classes ?? []) {
       if (c.prepared) ds.push(checkPreparedCount({ ...c.prepared, document: c.identifier }));
     }
+    if (Array.isArray(sheet.compliance_evidence?.diagnostics)) ds.push(...sheet.compliance_evidence.diagnostics);
     for (const area of ["content_provenance", "advancement_grants", "feat_acquisition", "ability_history",
       "multiclass_chronology", "spell_access_and_replacement"]) {
       ds.push(diagnostic("audit_" + area + "_unverified", STATUS.UNKNOWN, "Independent 2024 legality audit",
