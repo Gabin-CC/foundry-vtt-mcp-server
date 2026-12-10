@@ -3,6 +3,15 @@
 import { STATUS as S, report } from "./rules-compliance.mjs";
 const SOURCE = "https://github.com/foundryvtt/dnd5e/blob/release-6.1.0/module/data/shared/source-field.mjs";
 const UUID = /^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/;
+const PHB_REDIRECTS = Object.freeze({classes:"classes24",feats:"feats24",origins:"origins24",spells:"spells24",equipment:"equipment24"});
+// Only the upstream 6.1 publisher redirects, corroborated by the live native registry. No same-ID search.
+export function canonicalRef(uuid, redirects = globalThis.CONFIG?.compendium?.uuidRedirects) {
+  const match = /^Compendium\.dnd-players-handbook\.([^.]+)\.Item\.([A-Za-z0-9]{16})$/.exec(uuid ?? "");
+  if (!match || !Object.hasOwn(PHB_REDIRECTS,match[1])) return uuid;
+  const prefix = "Compendium.dnd-players-handbook."+match[1];
+  const target = "Compendium.dnd5e."+PHB_REDIRECTS[match[1]];
+  return redirects?.[prefix] === target ? target+".Item."+match[2] : uuid;
+}
 const LEGACY = new Set(["dnd5e.classes","dnd5e.subclasses","dnd5e.races","dnd5e.backgrounds",
   "dnd5e.classfeatures","dnd5e.spells","dnd5e.items","dnd5e.monsterfeatures"]);
 const BOOKS = new Map([
@@ -20,7 +29,7 @@ export function spellBookDeclaration(doc) {
   const raw = doc?._source?.system?.source ?? {};
   const code = doc?.flags?.plutonium?.source;
   const labels = [raw.book,code].filter(x=>normalize(x));
-  const mapped = labels.map(bookOf);
+  const mapped = labels.map(x => doc?.pack==="dnd5e.spells24" && /^srd(?:\s*5\.2(?:\.1)?)?$/i.test(x) ? "XPHB" : bookOf(x));
   // Known excluded source wins over contradictory metadata. Never silently pick a friendly label.
   if (mapped.includes("WoW")) return issue("spell_book_not_allowed",S.FAIL,"Vecna spell source policy");
   if (mapped.some(x=>!x) || new Set(mapped).size>1) return issue("spell_book_ambiguous",S.UNKNOWN,"Vecna spell source policy");
@@ -31,7 +40,7 @@ export function spellBookDeclaration(doc) {
   return issue("spell_book_unverified",S.UNKNOWN,"Vecna spell source policy");
 }
 export function admitDocument(doc, requested, user, expectedType) {
-  if (!UUID.test(requested??"") || !doc?.pack || doc.uuid!==requested ||
+  if (!UUID.test(requested??"") || !doc?.pack || doc.uuid!==canonicalRef(requested) ||
       !doc.testUserPermission?.(user,"OBSERVER"))
     return report([issue("source_exact_unavailable",S.UNKNOWN)]);
   const edition = doc._source?.system?.source?.rules;
@@ -46,7 +55,7 @@ export function refusal(result) {
   return {status:"invalid_decision", errors:result.diagnostics.filter(d=>d.blocking).map(d=>d.code),compliance:result};
 }
 export function embeddedSource(item) {
-  const refs=[...new Set([item?._stats?.compendiumSource,item?.flags?.dnd5e?.sourceId].filter(Boolean))];
+  const refs=[...new Set([item?._stats?.compendiumSource,item?.flags?.dnd5e?.sourceId].filter(Boolean).map(x=>canonicalRef(x)))];
   return refs.length===1 && UUID.test(refs[0]) ? refs[0] : null;
 }
 export async function admitOwned(item,user,resolve) {
