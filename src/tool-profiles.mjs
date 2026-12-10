@@ -41,7 +41,7 @@ export function toolVisible(tool, session, audience, profile=DEFAULT_TOOL_PROFIL
   const role = Number(session.user?.role) || 0;
   if (tool.gm && role < GM_ROLE) return false;
   if (sharedRulesOnly(session,audience)) return rulesOnlyTool(tool.name);
-  if (profile === "legacy") return true;
+  if (profile === "legacy" && role === 4) return true;
   if (profile === "maintenance" && role === 4) return true;
   if (role < 1) return false;
   const category = toolCategory(tool.name);

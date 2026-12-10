@@ -74,7 +74,7 @@ export const HANDLED_TOOL_NAMES = Object.freeze([...handlers.keys()]);
 const metricsInterval = parseMetricsInterval(process.env.MCP_TOOL_METRICS_INTERVAL_SECONDS);
 const metrics = process.env.NO_LISTEN === "1" ? null : startToolUsageMetrics(TOOLS.map(t=>t.name), metricsInterval);
 
-export function makeServer(fs, rulesAudience, profile = DEFAULT_TOOL_PROFILE, {bridgeReplies=false} = {}) {
+export function makeServer(fs, rulesAudience, profile = process.env.MCP_TOOL_PROFILE ? DEFAULT_TOOL_PROFILE : "focused", {bridgeReplies=false} = {}) {
   const replyOnly=bridgeReplyOnly(fs,bridgeReplies);
   parseToolProfile(profile);
   const server = new Server({ name: "foundry-vtt", version: SERVER_VERSION },
@@ -118,7 +118,7 @@ async function handleToolLocked(fs, params, context) {
   // audience checks in runTool, but need not expose the underlying primitives.
   const stagedWorld=params.name===STAGING_WORLD_TOOL.name;
   if(stagedWorld && (replyOnly || sharedRulesOnly(fs,context.rulesAudience) || !stagingWorldEnabled(fs)))return {isError:true,content:[{type:"text",text:"Native world staging unavailable."}]};
-  if (!stagedWorld && profile !== "legacy" && !sharedRulesOnly(fs, context.rulesAudience)) {
+  if (!stagedWorld && !sharedRulesOnly(fs, context.rulesAudience)) {
     const tool = TOOLS.find(t => t.name === params.name);
     if (!tool || !toolVisible(tool, fs, context.rulesAudience, profile))
       return { isError: true, content: [{ type: "text", text: message("Tool unavailable in this profile.", "Outil indisponible dans ce profil.") }] };
