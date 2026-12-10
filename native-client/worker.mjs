@@ -1,3 +1,4 @@
+import {validateQualificationConnection,installQualificationSocket} from "./qualification-boundary.mjs";
 import { bootFoundryClient } from "./foundry-client.mjs";
 import { runNativeAdvancement } from "./run.mjs";
 import { runSpellbook } from "./spellbook.mjs";
@@ -17,11 +18,15 @@ process.on("unhandledRejection", () => {});
 let booted = null;
 let userId = null;
 let sessionId = null;
+let qualification = null;
 
 process.on("message", async ({ id, connection, request }) => {
   let response, started = false;
   try {
+    if(connection.qualification)validateQualificationConnection(connection.qualification,connection);
+    if(booted&&JSON.stringify(connection.qualification??null)!==JSON.stringify(qualification))throw Error("Qualification policy changed");
     if (!booted) {
+      qualification=connection.qualification??null;
       userId = connection.userId;
       sessionId = connection.session;
       booted = bootFoundryClient({ ...connection, allowModules: new Set(connection.modules ?? []) });
@@ -29,6 +34,7 @@ process.on("message", async ({ id, connection, request }) => {
       throw Object.assign(new Error("Native client bound to another user"), { restart: true });
     }
     await booted;
+    if(qualification&&!globalThis.game?.socket?.__qualificationGuard)installQualificationSocket(qualification,globalThis.game);
     if (!globalThis.game?.socket?.connected) throw Object.assign(new Error("Foundry connection lost"), { restart: true });
     const run = new Map([["advancement", runNativeAdvancement], ["spellbook", runSpellbook], ["build", runBuild], ["action", runAction], ["world",r=>runWorld(r,{approvedItems:connection.approvedItems??[]})]]).get(request.kind);
     if (!run) throw new Error("Unknown native request kind.");

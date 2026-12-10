@@ -1,0 +1,33 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {template,validate,assertReceipt,verifyCheckpoint,fixtureName} from "./character-qualification-stream.mjs";
+import {validateQualificationConnection,installQualificationSocket} from "../native-client/qualification-boundary.mjs";
+test("template contains 260 + 8 without fake evidence",()=>{
+  const m=template();assert.equal(m.paths.length,21);assert.equal(m.paths.reduce((n,p)=>n+p.levels.length,0),268);
+  assert.throws(()=>validate(m));assert.equal(m.paths[0].levels[0].scenario,null);
+});
+test("no receipt or uncertain completion cannot continue",()=>{
+  const id="operation-123";const r={_meta:{"foundry/operation":{id,status:"acknowledged"}}};
+  assert.throws(()=>assertReceipt({}, {},id));assert.throws(()=>assertReceipt(r,{status:"committed",native_completion:{requires_reconciliation:true}},id));
+  assert.doesNotThrow(()=>assertReceipt(r,{status:"committed",native_completion:{requires_reconciliation:false}},id));
+  assert.equal(verifyCheckpoint({key:"x"},{}).status,"BLOCKED");
+});
+test("worker connection rejects port, user, world and missing staging consent",()=>{
+  const p={version:1,origin:"http://127.0.0.1:30001",worldId:"test",title:"[MCP TEST] staged",userId:"u",names:["[MCP TEST] a"]};
+  const c={url:p.origin,worldId:p.worldId,userId:p.userId,role:4,observeCompletion:true};
+  assert.doesNotThrow(()=>validateQualificationConnection(p,c));
+  for(const bad of [{url:"http://127.0.0.1:30000"},{userId:"bad"},{worldId:"prod"},{observeCompletion:false}])assert.throws(()=>validateQualificationConnection(p,{...c,...bad}));
+});
+test("persistent socket fence denies campaign, compendium and unsupported actions",()=>{
+  const p={worldId:"test",title:"[MCP TEST] staged",userId:"u",names:["[MCP TEST] a"]};
+  const a={id:"aaaaaaaaaaaaaaaa",type:"character",name:p.names[0]},b={id:"bbbbbbbbbbbbbbbb",type:"character",name:"Other"};
+  const actors=new Map([[a.id,a],[b.id,b]]);actors[Symbol.iterator]=actors.values;
+  const writes=[];const g={world:{id:p.worldId,title:p.title},user:{id:"u",role:4},version:"14.371",system:{id:"dnd5e",version:"6.1.0"},actors,socket:{connected:true,emit:(...a)=>writes.push(a)}};
+  installQualificationSocket(p,g);
+  const send=(type,action,operation)=>g.socket.emit("modifyDocument",{type,action,operation});
+  send("Item","update",{parentUuid:"Actor."+a.id,updates:[{_id:"x"}]});
+  assert.throws(()=>send("Item","update",{parentUuid:"Actor."+b.id,updates:[{_id:"x"}]}));
+  assert.throws(()=>send("Actor","delete",{ids:[a.id]}));assert.throws(()=>send("Item","create",{pack:"world.test",data:[{}]}));
+  assert.throws(()=>g.socket.emit("modifyDocumentBatch",{}));assert.throws(()=>send("Actor","update",{updates:[{_id:a.id,name:"Other"}]}));
+  g.user.role=3;assert.throws(()=>send("Actor","get",{}));assert.equal(writes.length,1);
+});
