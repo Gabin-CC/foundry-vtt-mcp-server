@@ -131,3 +131,21 @@ export function auditSpellClassEvidence(actor,{registry,models,always=2}={}) {
   }
   return ds;
 }
+
+// Wizard level-up learning: six initial spells and two each later level. The
+// native model supplies the maximum spell level at every actual native build stage.
+// This checks whether the proposed set can be legally assigned to those stages;
+// it does not invent the historical learning order or calculate slots.
+export function checkWizardAcquisition({levels,ceilings}={}) {
+  if(!Array.isArray(levels)||!Array.isArray(ceilings)||!ceilings.length||
+    ceilings.some(n=>!Number.isInteger(n)||n<1||n>9)||
+    levels.some(n=>!Number.isInteger(n)||n<1||n>9))
+    return report([issueFor("wizard_learning_history_unverified",S.UNKNOWN)]);
+  const ds=[];
+  for(let spellLevel=1;spellLevel<=9;spellLevel++){
+    const capacity=ceilings.reduce((n,ceiling,index)=>n+(ceiling>=spellLevel?(index===0?6:2):0),0);
+    const count=levels.filter(n=>n>=spellLevel).length;
+    if(count>capacity) ds.push(issueFor("wizard_learning_level_capacity",S.FAIL,{observed:count,constraint:capacity,spell_level:spellLevel}));
+  }
+  return report(ds.length?ds:[issueFor("wizard_learning_level_capacity",S.OK,{scope:"possible_level_up_allocation_not_historical_proof"})]);
+}
