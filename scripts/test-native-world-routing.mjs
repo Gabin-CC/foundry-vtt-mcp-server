@@ -78,3 +78,46 @@ test("staging schema describes only explicit native options, legacy schema uncha
   assert.ok(staged.inputSchema.properties.confirm);
   assert.ok(!original.inputSchema.properties.action.enum.includes("begin"));
 });
+
+test("typed action is registered in the real native action dispatcher; mutations remain unqualified",async()=>{
+  const {runAction}=await import("../native-client/actions.mjs");
+  const old={game:globalThis.game,ui:globalThis.ui,foundry:globalThis.foundry,CONFIG:globalThis.CONFIG};
+  let plays=0;
+  const p={id:id("p"),testUserPermission:()=>true,canUserModify:()=>true,async playAll(){plays++;return this;}};
+  globalThis.game={version:"14.371",system:{version:"6.1.0"},user:{role:4},playlists:new Map([[p.id,p]]),settings:{get(){return null;}}};
+  globalThis.ui={notifications:{notify(){}}};
+  globalThis.foundry={applications:{api:{ApplicationV2:class{render(){}}}}};
+  globalThis.CONFIG={};
+  try{
+    const request={kind:"action",action:"world",mode:"self",domain:"playlist",payload:{operation:"play",playlistId:p.id}};
+    const result=await runAction(request);
+    assert.equal(result.status,"observed_unqualified");
+    assert.equal(result.observation.playlistId,p.id);assert.equal(result.observation.lifecycle.externalCompletionProven,false);
+    assert.equal(plays,1);
+    await assert.rejects(runAction({...request,domain:"arbitrary"}),/Unknown native world domain/);
+    assert.equal(plays,1);
+  }finally{for(const [k,v] of Object.entries(old)){if(v===undefined)delete globalThis[k];else globalThis[k]=v;}}
+});
+test("combined #178 transport retains actual durable receipt and rejects replay",async t=>{
+  let tx;
+  try{tx=await import("../src/world-transaction.mjs");}
+  catch(e){if(e.code==="ERR_MODULE_NOT_FOUND"){t.skip("Transaction branch #178 not present; run on combined qualification branch");return;}throw e;}
+  const fsPromises=await import("node:fs/promises"),os=await import("node:os"),path=await import("node:path");
+  const dir=await fsPromises.mkdtemp(path.join(os.tmpdir(),"world-staging-receipt-"));
+  const oldDir=process.env.SNAPSHOT_DIR,oldWorld=process.env.FOUNDRY_NATIVE_WORLD_STAGING_WORLD_ID;
+  process.env.SNAPSHOT_DIR=dir;process.env.FOUNDRY_NATIVE_WORLD_STAGING_WORLD_ID="disposable-fixture";
+  try{
+    const fs=fixture();let calls=0;
+    const invoke=(session,req)=>tx.withMutationTransport(session,"native-world-mock",async()=>{
+      calls++;assert.equal(req.action,"world");return {status:"observed_unqualified",observation:{combatId:combat._id}};
+    });
+    const once=()=>tx.withWorldTransaction(()=>executeNativeWorld(fs,fs,"gm_combat",{action:"next"},{guard:tx,invoke}));
+    await assert.rejects(once(),/receipt retained/);
+    assert.equal((await fsPromises.readdir(dir)).filter(n=>n.endsWith(".pending")).length,1);
+    await assert.rejects(once(),/Unresolved MCP mutation receipt/);assert.equal(calls,1);
+  }finally{
+    if(oldDir===undefined)delete process.env.SNAPSHOT_DIR;else process.env.SNAPSHOT_DIR=oldDir;
+    if(oldWorld===undefined)delete process.env.FOUNDRY_NATIVE_WORLD_STAGING_WORLD_ID;else process.env.FOUNDRY_NATIVE_WORLD_STAGING_WORLD_ID=oldWorld;
+    await fsPromises.rm(dir,{recursive:true,force:true});
+  }
+});

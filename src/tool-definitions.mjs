@@ -250,7 +250,7 @@ export function stagedWorldMetadata(tool){
   }
   if(name==="roll_table"){p.action.enum=["draw","reset","show","roll"];p.mode.enum=["mj","prive"];p.mode.default="prive";p.chat.default=false;}
   if(name==="cards"){p.action.enum=[...p.action.enum,"flip"];p.face={type:["integer","null"],minimum:0};p.chat.default=false;p.cards.description="Exact card IDs; hidden faces are not exposed";}
-  if(name==="add_from_compendium")t.description="Native staging: one explicit 2024 Item source UUID or scroll UUID, optional non-character actor; no arbitrary overrides, class grants or container bundles."+note;
+  if(name==="add_from_compendium")t.description="Native staging: one explicit 2024 Item or world non-character Actor source UUID or scroll UUID, optional non-character target actor; no arbitrary overrides or class grants."+note;
   if(name==="give_loot")t.description+=" Native exact-source commit accepts one validated item at quantity 1; descriptive loot remains unchanged.";
   if(name==="gm_scene")t.description+=" Scene activation uses native staging; other scene actions are unchanged.";
   return t;

@@ -1,7 +1,7 @@
 // Existing public tools -> typed native action via the existing worker transport.
 // Staging only: #178 must be installed, and a complete MCP world transaction must already be active.
 // No raw write fallback after selecting native. No independent transaction queue.
-import { nativeOperation } from "./native-advancement.mjs";
+import { nativeOperation, withActorSnapshot } from "./native-advancement.mjs";
 import { findActor } from "./tool-context.mjs";
 import { planInventoryAcquisition } from "./inventory-acquisition.mjs";
 const ID = /^[A-Za-z0-9]{16}$/;
@@ -135,7 +135,10 @@ export async function planNativeWorld(fs, name, a) {
     if(e.equipped!==undefined&&e.equipped!==false)throw new Error("Equip separately");
     const actor=a.actor?await findActor(fs,a.actor):null;
     if(actor?.type==="character")throw new Error("Use exact-source give_loot for character acquisitions; native scroll on character requires separate qualification");
-    return {domain:"import",payload:{operation:e.scroll?"scroll":"import",sourceUuid:e.scroll??e.uuid,...(actor?{actorId:actor._id}:{})}};
+    const sourceUuid=e.scroll??e.uuid;
+    if(typeof sourceUuid!=="string"||!/^Compendium\.[^.]+\.[^.]+\.(Item|Actor)\.[A-Za-z0-9]{16}$/.test(sourceUuid))throw new Error("Exact Item or Actor compendium UUID required");
+    if((actor||e.scroll)&&sourceUuid.includes(".Actor."))throw new Error("Actor source can only be imported into world");
+    return {domain:"import",payload:{operation:e.scroll?"scroll":sourceUuid.includes(".Actor.")?"world_actor":"import",sourceUuid,...(actor?{actorId:actor._id}:{})}};
   }
   if(name==="give_loot"){
     only(a,["actor","compendium_items","apply"]);
@@ -157,13 +160,18 @@ export async function executeNativeWorld(fs,session,name,args,{guard,invoke=nati
   }
   if(!guard.hasWorldTransaction?.()||typeof guard.markTransactionUncertain!=="function")throw new Error("Native world action requires active guarded MCP transaction; no write sent");
   const request=await planNativeWorld(fs,name,args);
-  const result=await invoke(session,{action:"world",mode:"self",...request});
-  // #178 treats unknown native actions as mutating. Even read candidates retain receipt
-  // only when worker identifies a mutation; for mutating staging outcomes always retain it.
-  if(result?.status==="observed_unqualified"){
-    guard.markTransactionUncertain();
-    throw new Error("Native action returned but full lifecycle is unqualified; reconcile retained receipt before further writes. Observed: "+JSON.stringify(result.observation));
+  const perform=async()=>{
+    const result=await invoke(session,{action:"world",mode:"self",...request});
+    if(result?.status==="observed_unqualified"){
+      guard.markTransactionUncertain();
+      throw new Error("Native action returned but full lifecycle is unqualified; reconcile retained receipt before further writes. Observed: "+JSON.stringify(result.observation));
+    }
+    if(result?.status!=="read"&&result?.status!=="evaluated")throw new Error("Unrecognized native world outcome; inspect Foundry before retrying");
+    return result;
+  };
+  if(request.domain==="import"&&request.payload.actorId){
+    const actor=await findActor(fs,request.payload.actorId);
+    return withActorSnapshot(fs,actor,name,true,perform);
   }
-  if(result?.status!=="read"&&result?.status!=="evaluated")throw new Error("Unrecognized native world outcome; inspect Foundry before retrying");
-  return result;
+  return perform();
 }

@@ -34,14 +34,19 @@ export async function runWorldAction(request){
   const {result,lifecycle}=await observePromises(dispatch,targets);
   // Re-read the native cachedSpell getter after tracked local promises have settled.
   if(request.domain==="import"&&a.actorId&&result?.id){
-    const actor=runtime.actors.get(a.actorId),item=actor?.items.get(result.id);
-    if(!item)throw new Error("Native imported item no longer observed");
-    result.cached=[...(item.system?.activities??[])].filter(x=>x.type==="cast").map(x=>{
-      const matches=[...actor.items].filter(i=>i.getFlag?.("dnd5e","cachedFor")===x.relativeUUID);
-      return {activityId:x.id??x._id,observedCacheId:x.cachedSpell?.id??null,matchingCaches:matches.length};
+    const actor=runtime.actors.get(a.actorId);
+    result.cached=(result.ids??[result.id]).flatMap(id=>{
+      const item=actor?.items.get(id);
+      if(!item)throw new Error("Native imported item no longer observed");
+      return [...(item.system?.activities??[])].filter(x=>x.type==="cast").map(x=>{
+        const matches=[...actor.items].filter(i=>i.getFlag?.("dnd5e","cachedFor")===x.relativeUUID);
+        return {itemId:id,activityId:x.id??x._id,observedCacheId:x.cachedSpell?.id??null,matchingCaches:matches.length};
+      });
     });
   }
-  if(["read","evaluated"].includes(result?.status))return result;
+  if(result?.status==="read")return result;
+  // Native recursive evaluation can normalize a referenced table; keep it guarded until live no-write evidence.
+  if(result?.status==="evaluated"&&request.domain==="table")return {status:"observed_unqualified",observation:{...result,lifecycle}};
   // No completion barrier proved yet. Do not return an apparent successful commit to MCP.
   if(result?.status!=="committed")throw new Error("Native action outcome unrecognized");
   const {status,...observation}=result;
