@@ -2,10 +2,26 @@
 // No writes; no alternate engine; no lookups using a different identity.
 import { checkClassProgress, STATUS } from "./rules-compliance.mjs";
 
-function classFacts(doc) {
+// Minimal reviewed regulatory constraints, not a progression table. Basic Rules 2024,
+// Creating a Character / Character Classes; EFA Artificer primary ability: official class catalogue.
+export const CLASS_PRIMARY = Object.freeze({
+  barbarian: "str", bard: "cha", cleric: "wis", druid: "wis", fighter: "str|dex",
+  monk: "dex&wis", paladin: "str&cha", ranger: "dex&wis", rogue: "dex",
+  sorcerer: "cha", warlock: "cha", wizard: "int", artificer: "int"
+});
+export function classFacts(doc) {
   const primary = doc.system?.primaryAbility;
-  return { uuid: doc.uuid, edition: doc._source?.system?.source?.rules,
-    primary: { keys: primary?.value ? [...primary.value] : null, all: primary?.all } };
+  const edition = doc._source?.system?.source?.rules;
+  const id = doc.system?.identifier ?? doc.identifier;
+  const rule = Object.hasOwn(CLASS_PRIMARY, id) ? CLASS_PRIMARY[id] : null;
+  if (!rule || edition !== "2024") return { uuid: doc.uuid, edition };
+  const keys = rule.split(/[|&]/), all = !rule.includes("|");
+  const declared = primary?.value ? [...primary.value] : [];
+  // A contradictory native declaration is evidence of a source defect; fail closed.
+  // Empty metadata is not a waiver: the reviewed rule still applies.
+  const contradiction = declared.length && (declared.length !== keys.length ||
+    keys.some(k => !declared.includes(k)) || (keys.length > 1 && primary.all !== all));
+  return { uuid: doc.uuid, edition, primary: contradiction ? null : { keys, all } };
 }
 
 export async function classProgressPreflight(actor, incoming = null) {
