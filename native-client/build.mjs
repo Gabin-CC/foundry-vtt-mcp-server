@@ -1,3 +1,5 @@
+import { nativeSpellClassFacts } from "./rules-spells.mjs";
+import { admitDocument } from "./rules-admission.mjs";
 // New character built like a user would in Foundry: a blank actor, then the species, the background and the class
 // dropped from compendiums, dnd5e's AdvancementManager asking its choices at each step, then the class levels and
 // the class spellbook. Nothing about the rules is decided here: the steps, options and checks are dnd5e's.
@@ -20,7 +22,8 @@ const manager = () => dnd5e.applications.advancement.AdvancementManager;
 
 async function source(uuid, type) {
   const doc = uuid && await fromUuid(uuid);
-  if (!doc?.pack || doc.type !== type || !doc.testUserPermission(game.user, "OBSERVER")) throw new Error(`${type} source unavailable: ${uuid}`);
+  const admission = admitDocument(doc,uuid,game.user,type);
+  if (admission.blocking) throw new Error(admission.diagnostics.filter(d=>d.blocking).map(d=>d.code).join(", "));
   if (!doc.system.advancement?.size) {
     throw new Error(`${doc.name} has no native advancements (importer-only content): choose a source that dnd5e can apply.`);
   }
@@ -52,8 +55,8 @@ function steps({ species, background, cls, level }) {
 export async function runBuild({ name, sources = {}, level = 1, abilities = {}, choices = {}, apply = false, folder, recover, hp }) {
   if (typeof name !== "string" || !name.trim()) throw new Error("A character name is required");
   if (!Number.isInteger(level) || level < 1 || level > 20) throw new Error("level must be an integer from 1 to 20");
-  if (Object.keys(abilities).some(k => !ABILITIES.includes(k)) || ABILITIES.some(k => !Number.isInteger(abilities[k]) || abilities[k] < 3 || abilities[k] > 20)) {
-    throw new Error("abilities must give the six base scores (3-20)");
+  if (Object.keys(abilities).some(k => !ABILITIES.includes(k)) || ABILITIES.some(k => !Number.isInteger(abilities[k]) || abilities[k] < 3 || abilities[k] > 18)) {
+    throw new Error("abilities must give the six pre-origin base scores (3-18)");
   }
   if (!game.user.can("ACTOR_CREATE")) throw new Error("This Foundry user may not create actors");
   await installAdvancementDriver();
@@ -79,25 +82,38 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
 
   // Preview on in-memory clones.
   let actor = new Actor.implementation(data);
-  const used = new Set(), stages = [];
+  const used = new Set(), stages = [], compliance = [], wizardCeilings=[];
+  const captureWizard = (actor, stage, target) => {
+    if (!stage.startsWith("class ")) return;
+    const cls=actor.spellcastingClasses?.wizard;
+    if (!cls) return;
+    try {
+      const fact=nativeSpellClassFacts(actor,"wizard",cls,{registry:dnd5e.registry.spellLists,models:CONFIG.DND5E.spellcasting});
+      target.push(fact.maxLevel);
+    } catch { target.push(null); }
+  };
   const previewKeys = new Map();   // step keys of repeated documents, numbered across the whole build (stepKey)
   for (const step of plan) {
     const session = new AdvancementSession({ actor, decisions: advancementChoices, allowUnused: true, recover: answer, keys: previewKeys });
     const r = await session.run(() => step.start(actor).render(true));
     for (const a of r.applied ?? []) if (a.source === "recovered") {
       advancementChoices[a.key] = a.value;
-      recovered.push({ stage: step.stage, key: a.key, type: a.type, item: a.item, level: a.level, value: a.value });
+      recovered.push({ stage: step.stage, key: a.key, type: a.type, item: a.item, level: a.level, value: a.value, history:a.history });
     }
     if (r.status === "decision_required" || r.status === "invalid_decision") return withRecovered({ ...r, stage: step.stage, notifications: undefined });
     if (r.status !== "preview" || !session.finalClone) return { status: r.status, stage: step.stage, error: r.error ?? null };
-    for (const a of r.applied) if (a.source === "decision") used.add(a.key);
+    for (const a of r.applied) {
+      if (a.source === "decision") used.add(a.key);
+      if (a.compliance) compliance.push({stage:step.stage,key:a.key,...a.compliance});
+    }
     stages.push({ stage: step.stage, steps: r.applied.length, decided: r.applied.filter(a => a.source === "decision").length });
     actor = session.finalClone;
     await linkSpecies(actor, { persisted: false });
+    captureWizard(actor,step.stage,wizardCeilings);
   }
   const unused = Object.keys(explicit).filter(k => !used.has(k));
   if (unused.length) return { status: "invalid_decision", errors: [`Decision key(s) matching no step of this build: ${unused.join(", ")}`] };
-  const book = await spellbookFor(actor, spellChoices, false, record);
+  const book = await spellbookFor(actor, spellChoices, false, record, { initialBuild: true, wizardCeilings });
   for (const r of book.recovered ?? []) { spellChoices[r.key] = r.value; recovered.push({ stage: "spellbook", ...r }); }
   if (book.status !== "preview") return withRecovered({ ...book, stage: "spellbook" });
   const summary = {
@@ -107,11 +123,11 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     skills: Object.entries(actor.system.skills).filter(([, s]) => s.value > 0).map(([k]) => k),
     features: actor.itemTypes.feat.map(i => i.name)
   };
-  if (!apply) return withRecovered({ status: "preview", stages, sheet: summary, spellbook: book.plan, ...(warnings.length ? { warnings } : {}) });
+  if (!apply) return withRecovered({ status: "preview", stages, sheet: summary, spellbook: book.plan, compliance, ...(warnings.length ? { warnings } : {}) });
 
   // Commit: the real actor, the same decisions, through dnd5e.
   const created = await Actor.implementation.create(data);
-  const commitKeys = new Map();
+  const commitKeys = new Map(), committedWizardCeilings=[];
   for (const step of plan) {
     const session = new AdvancementSession({ actor: created, decisions: advancementChoices, commit: true, allowUnused: true, keys: commitKeys });
     const r = await session.run(() => step.start(created).render(true));
@@ -120,8 +136,11 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
         actor: { id: created.id, name: created.name, partial: true } };
     }
     await linkSpecies(created, { persisted: true });
+    captureWizard(created,step.stage,committedWizardCeilings);
   }
-  const committedBook = await spellbookFor(created, spellChoices, true);
-  return withRecovered({ status: "committed", actor: { id: created.id, name: created.name }, stages, sheet: summary, ...(warnings.length ? { warnings } : {}),
+  const committedBook = await spellbookFor(created, spellChoices, true, null, { initialBuild: true });
+  if (committedBook.status !== "committed") return { status:"error", stage:"spellbook",
+    actor:{id:created.id,name:created.name,partial:true}, spellbook:committedBook };
+  return withRecovered({ status: "committed", compliance, actor: { id: created.id, name: created.name }, stages, sheet: summary, ...(warnings.length ? { warnings } : {}),
     spellbook: { created: committedBook.created, preparation: committedBook.preparation, notes: committedBook.notes } });
 }
