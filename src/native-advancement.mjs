@@ -190,7 +190,13 @@ function runNative(session, request) {
 }
 
 async function runNativeNow(session, request) {
-  const payload = { connection: { url: FOUNDRY, session: session.session, userId: session.userId, role: session.user?.role, worldId: session.world?.id, modules: MODULES }, request };
+  const staging = process.env.FOUNDRY_NATIVE_WORLD_STAGING === "1" &&
+    session.world?.id === process.env.FOUNDRY_TEST_WORLD_ID &&
+    session.world?.title === process.env.FOUNDRY_TEST_WORLD_TITLE &&
+    session.world?.title?.startsWith("[MCP TEST]") && session.world?.coreVersion === "14.371" &&
+    process.env.FOUNDRY_TEST_WRITE === "yes" && session.world?.id === process.env.FOUNDRY_TEST_CONFIRM_WORLD_ID;
+  const payload = { connection: { url: FOUNDRY, session: session.session, userId: session.userId, role: session.user?.role, worldId: session.world?.id, modules: MODULES,
+    observeCompletion:staging, approvedItems:staging?(process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS??"").split(",").map(x=>x.trim()).filter(Boolean):[] }, request };
   try {
     if (current && (current.userId !== session.userId || current.sessionId !== session.session || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
     let message;
@@ -209,6 +215,8 @@ async function runNativeNow(session, request) {
       throw new Error(message.error + " (outcome uncertain; inspect Foundry before retrying)");
     }
     if (!message.result) throw new Error("Missing native result; inspect Foundry before retrying.");
+    if(message.completion?.requires_reconciliation)markTransactionUncertain();
+    if(message.completion)message.result={...message.result,native_completion:message.completion};
     if (nativeRequestMayWrite(request) && (message.result.status === "error" || message.result.actor?.partial ||
         (Array.isArray(message.result.applied) && message.result.applied.some(row => row.error))))
       markTransactionUncertain();
@@ -223,6 +231,11 @@ async function runNativeNow(session, request) {
 }
 
 /** Native game action (native-client/actions.mjs); its arguments are validated first by src/native-actions.mjs. */
+export async function nativeWorldOperation(session, domain, request) {
+  assertNativeEnabled(session);
+  return runNative(session,{kind:"world",domain,request});
+}
+
 export async function nativeOperation(session, request) {
   assertNativeEnabled(session);
   return runNative(session, { ...request, kind: "action" });

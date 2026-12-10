@@ -24,6 +24,7 @@ import { runWorldMisc } from "./tools/world-misc.mjs";
 import { runCharacterProgress } from "./tools/character-progress.mjs";
 import { runAdvancement } from "./tools/advancement.mjs";
 import { assertNativeEnabled } from "./native-advancement.mjs";
+import {STAGING_WORLD_TOOL,stagingWorldEnabled,dispatchNativeWorld} from "./native-world.mjs";
 import { withWorldTransaction, transactionSnapshots, markTransactionUncertain, bindOperation } from "./world-transaction.mjs";
 const handlers = new Map([
   ["rules_list_sources", runRules],
@@ -78,7 +79,7 @@ export function makeServer(fs, rulesAudience, profile = DEFAULT_TOOL_PROFILE, {b
   parseToolProfile(profile);
   const server = new Server({ name: "foundry-vtt", version: SERVER_VERSION },
     { capabilities: { tools: {} }, instructions: serverInstructions() });
-  server.setRequestHandler(ListToolsRequestSchema, async () => { await assertCurrentRole(fs); return { tools: TOOLS.filter(t => toolVisible(t, fs, rulesAudience, profile) && (!replyOnly || t.name !== "send_chat")).map(({ gm, ...t }) => rulesOnlyTool(t.name) ? t : ({ ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, operation_id: { type:"string", minLength:8, maxLength:128, description:"Optional stable operation ID; use a new ID for a new authorized mutation, never retry uncertain execution." } } } })) }; });
+  server.setRequestHandler(ListToolsRequestSchema, async () => { await assertCurrentRole(fs); return { tools: [...TOOLS.filter(t => toolVisible(t, fs, rulesAudience, profile) && (!replyOnly || t.name !== "send_chat")), ...(!replyOnly && !sharedRulesOnly(fs,rulesAudience) && stagingWorldEnabled(fs)?[STAGING_WORLD_TOOL]:[])].map(({ gm, ...t }) => rulesOnlyTool(t.name) ? t : ({ ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, operation_id: { type:"string", minLength:8, maxLength:128, description:"Optional stable operation ID; use a new ID for a new authorized mutation, never retry uncertain execution." } } } })) }; });
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => observeToolCall(metrics, params.name, () => handleTool(fs, params, { rulesAudience, profile, bridgeReplies:replyOnly, signal:extra?.signal })));
   return server;
 }
@@ -115,7 +116,9 @@ async function handleToolLocked(fs, params, context) {
     return { isError: true, content: [{ type: "text", text: "Tool retired: " + params.name + ". Rediscover tools and use the native workflows." }] };
   // Public entry point only: internal domain calls keep the established role and
   // audience checks in runTool, but need not expose the underlying primitives.
-  if (profile !== "legacy" && !sharedRulesOnly(fs, context.rulesAudience)) {
+  const stagedWorld=params.name===STAGING_WORLD_TOOL.name;
+  if(stagedWorld && (replyOnly || sharedRulesOnly(fs,context.rulesAudience) || !stagingWorldEnabled(fs)))return {isError:true,content:[{type:"text",text:"Native world staging unavailable."}]};
+  if (!stagedWorld && profile !== "legacy" && !sharedRulesOnly(fs, context.rulesAudience)) {
     const tool = TOOLS.find(t => t.name === params.name);
     if (!tool || !toolVisible(tool, fs, context.rulesAudience, profile))
       return { isError: true, content: [{ type: "text", text: message("Tool unavailable in this profile.", "Outil indisponible dans ce profil.") }] };
@@ -150,6 +153,7 @@ async function runTool(session, params, { rulesAudience, profile = DEFAULT_TOOL_
   }
     const a = params.arguments || {};
     try {
+      if(params.name===STAGING_WORLD_TOOL.name)return out(await dispatchNativeWorld(fs,session,a));
       const handler = handlers.get(params.name);
       if (NATIVE_TOOLS.has(params.name)) assertNativeEnabled(session);
       if (handler) return await handler({fs,session,params,a,rulesAudience,runTool,profile,bridgeReplies});
