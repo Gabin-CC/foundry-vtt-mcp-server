@@ -19,12 +19,27 @@ const rank = uuid => uuid.startsWith("Compendium.world.") ? 0 : uuid.startsWith(
 const ident = entry => entry.system?.identifier;
 const brief = entry => ({ identifier: ident(entry), name: entry.name, level: entry.system?.level, uuid: entry.uuid });
 
+// A missing native option never reduces a required number of choices.
+export function exactSpellDecision(plan, decision, picked) {
+  const {key,count,options}=decision;
+  if (options.length < count) {
+    plan.incomplete.push({key,required:count,available:options.length,reason:"native_spell_options_missing"});
+    return null;
+  }
+  if (picked === undefined) { plan.required.push(decision); return null; }
+  if (!Array.isArray(picked) || new Set(picked).size !== picked.length || picked.length !== count ||
+      picked.some(id=>!options.some(o=>o.identifier===id))) {
+    plan.errors.push(`${key}: choose exactly ${count} different spell identifier(s) among the options.`);
+    return null;
+  }
+  return picked.map(id=>options.find(o=>o.identifier===id));
+}
 async function planClass(actor, identifier, cls, choices) {
   // dnd5e's own view of the class's spellcasting (Item5e#spellcasting): the subclass's when the subclass casts
   // (Eldritch Knight, Arcane Trickster). Its spell list and cantrip scale are then the subclass's.
   const fact=nativeSpellClassFacts(actor,identifier,cls,{registry:dnd5e.registry.spellLists,models:CONFIG.DND5E.spellcasting});
   const {sc,listType,listId,list,maxLevel}=fact;
-  const plan={class:identifier,...(listType==="subclass"?{subclass:listId}:{}),name:cls.name,type:sc?.type,add:[],prepare:[],required:[],errors:[],unverified:[],notes:[]};
+  const plan={class:identifier,...(listType==="subclass"?{subclass:listId}:{}),name:cls.name,type:sc?.type,add:[],prepare:[],required:[],errors:[],incomplete:[],unverified:[],notes:[]};
   if(!list||maxLevel===null){plan.errors.push("Native spell list or class-specific progression unavailable: "+identifier);return plan;}
   plan.max_spell_level=maxLevel;
 
@@ -40,6 +55,8 @@ async function planClass(actor, identifier, cls, choices) {
     if (!entry || entry.uuid!==uuid || entry.type !== "spell" || !ident(entry)) continue;
     const declared=spellBookDeclaration({pack:typeof entry.pack==="string"?entry.pack:uuid.split(".").slice(1,3).join("."),_source:entry._source??{system:entry.system},flags:entry.flags});
     if(declared.status!==STATUS.OK)continue;
+    const source = await fromUuid(uuid);
+    if (!source || source.uuid !== uuid || !source.testUserPermission(game.user,"OBSERVER") || checkReviewedSpell(source,uuid,game.user).blocking) continue;
     const id = ident(entry);
     const previous = candidates.get(id);
     if (!previous || rank(entry.uuid) < rank(previous.uuid)) candidates.set(id, entry);
@@ -47,6 +64,8 @@ async function planClass(actor, identifier, cls, choices) {
   const unlinked = [...list.identifiers].filter(id => !candidates.has(id)).length;
   if (unlinked) plan.notes.push(`${unlinked} spell(s) of this list are not imported in the world (unlinked list entries).`);
   const owned = new Map(actor.itemTypes.spell.filter(s => s.system.classIdentifier === identifier).map(s => [s.system.identifier, s]));
+  const ordinaryClassSpells = actor.itemTypes.spell.filter(s => s.system.sourceItem === `class:${identifier}` && !s.flags?.dnd5e?.advancementOrigin);
+  const states = CONFIG.DND5E.spellPreparationStates;
   const accessible = [...candidates.values()].filter(e => e.system?.level >= 1 && e.system.level <= maxLevel);
   const addIds = new Set();
 
@@ -58,18 +77,13 @@ async function planClass(actor, identifier, cls, choices) {
   const rawCantrips=actor.getRollData().scale?.[listId]?.["cantrips-known"]?.value;
   const cantripsTarget=Number.isInteger(rawCantrips)?rawCantrips:0;
   if(rawCantrips===undefined)plan.notes.push("Native cantrip scale absent; entitlement not verified.");
-  const cantripsOwned = [...owned.values()].filter(s => s.system.level === 0).length;
+  const cantripsOwned = new Set(ordinaryClassSpells.filter(s => s.system.level === 0).map(s=>s.system.identifier)).size;
   const missingCantrips = cantripsTarget - cantripsOwned;
   if (missingCantrips > 0) {
     const key = `spellbook:${identifier}:cantrips`;
     const options = [...candidates.values()].filter(e => e.system?.level === 0 && !owned.has(ident(e))).map(brief);
-    const picked = choices[key];
-    if (options.length < missingCantrips) plan.unverified.push(`${missingCantrips} cantrip(s) owed but only ${options.length} approved options available.`);
-    else if (picked === undefined) plan.required.push({ key, kind: "cantrips", class: identifier, count: Math.min(missingCantrips, options.length), options });
-    else if (!Array.isArray(picked) || new Set(picked).size !== picked.length || picked.length !== Math.min(missingCantrips, options.length)
-      || picked.some(id => !options.some(o => o.identifier === id))) {
-      plan.errors.push(`${key}: choose exactly ${Math.min(missingCantrips, options.length)} different cantrip identifier(s) among the options.`);
-    } else for (const id of picked) { plan.add.push(options.find(o => o.identifier === id)); addIds.add(id); }
+    const selected = exactSpellDecision(plan,{key,kind:"cantrips",class:identifier,count:missingCantrips,options},choices[key]);
+    for (const e of selected ?? []) {plan.add.push(e);addIds.add(e.identifier);}
   }
 
   // Wizard: spellbook entries are player choices. Its size (six spells at level 1, two more per Wizard level) is a
@@ -77,21 +91,13 @@ async function planClass(actor, identifier, cls, choices) {
   if (identifier === "wizard") {
     const target = 6 + 2 * (Number(cls.system.levels) - 1);
     // Spellbook entries are the class's own spells; spells granted by a subclass or a feat do not count.
-    const current = [...owned.values()].filter(s => s.system.level >= 1 && s.system.sourceItem === `class:${identifier}`).length;
+    const current = new Set(ordinaryClassSpells.filter(s => s.system.level >= 1).map(s=>s.system.identifier)).size;
     if (target > current) {
       const key = "spellbook:wizard:spellbook";
       const options = accessible.filter(e => !owned.has(ident(e))).map(brief);
-      const count = Math.min(target - current, options.length);
-      const picked = choices[key];
-      if (count < target - current) { plan.unverified.push(`${target - current} spellbook spell(s) owed but only ${count} approved options available.`); return plan; }
-      else if (picked === undefined) {
-        plan.required.push({ key, kind: "spellbook", class: identifier, count, size: current, target, options });
-        return plan;   // prepared spells are chosen from the spellbook once it is known
-      } else if (!Array.isArray(picked) || new Set(picked).size !== picked.length || picked.length !== count
-        || picked.some(id => !options.some(o => o.identifier === id))) {
-        plan.errors.push(`${key}: choose exactly ${count} different spell identifier(s) among the options.`);
-        return plan;
-      } else for (const id of picked) { plan.add.push(options.find(o => o.identifier === id)); addIds.add(id); }
+      const selected = exactSpellDecision(plan,{key,kind:"spellbook",class:identifier,count:target-current,size:current,target,options},choices[key]);
+      if (!selected) return plan;
+      for (const e of selected) {plan.add.push(e);addIds.add(e.identifier);}
     }
   }
 
@@ -99,22 +105,15 @@ async function planClass(actor, identifier, cls, choices) {
   const max = Number(sc.preparation?.max ?? 0), value = Number(sc.preparation?.value ?? 0);
   if (max > value) {
     const key = `spellbook:${identifier}:prepared`;
-    const ownedOptions = [...owned.values()].filter(s => s.system.level >= 1 && s.system.level <= maxLevel && s.system.prepared === 0)
+    const ownedOptions = [...new Map(ordinaryClassSpells.map(s=>[s.system.identifier,s])).values()].filter(s => s.system.level >= 1 && s.system.level <= maxLevel && s.system.prepared === states.unprepared.value && s.system.canPrepare)
       .map(s => ({ identifier: s.system.identifier, name: s.name, level: s.system.level, item: s.id }));
     const listOptions = identifier === "wizard" ? plan.add.filter(s => s.level >= 1)
       : accessible.filter(e => !owned.has(ident(e))).map(brief);
     const options = [...ownedOptions, ...listOptions];
-    const count = Math.min(max - value, options.length);
-    const picked = choices[key];
-    if (count < max - value) plan.unverified.push(`${max - value} prepared spell(s) owed but only ${count} approved options available.`);
-    else if (picked === undefined) plan.required.push({ key, kind: "prepared", class: identifier, count, prepared: value, max, options });
-    else if (!Array.isArray(picked) || new Set(picked).size !== picked.length || picked.length !== count
-      || picked.some(id => !options.some(o => o.identifier === id))) {
-      plan.errors.push(`${key}: choose exactly ${count} different spell identifier(s) among the options.`);
-    } else for (const id of picked) {
-      const option = options.find(o => o.identifier === id);
+    const selected = exactSpellDecision(plan,{key,kind:"prepared",class:identifier,count:max-value,prepared:value,max,options},choices[key]);
+    for (const option of selected ?? []) {
       plan.prepare.push(option);
-      if (!option.item && !addIds.has(id)) { plan.add.push(option); addIds.add(id); }
+      if (!option.item && !addIds.has(option.identifier)) {plan.add.push(option);addIds.add(option.identifier);}
     }
   }
   return plan;
@@ -155,11 +154,13 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   }
   const extra = recovered.length ? { recovered } : {};
   const summary = plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level, add: p.add.length,
-    prepare: p.prepare.map(s => s.name), notes: p.notes }));
+    prepare: p.prepare.map(s => s.name), incomplete:p.incomplete, notes: p.notes }));
   const unverified = plans.flatMap(p => p.unverified);
   if (unverified.length) return {...sourceRefusal({code:"approved_spell_options_incomplete",status:"NON_VERIFIABLE",blocking:true}), errors:unverified, plan:summary, ...extra};
   const errors = plans.flatMap(p => p.errors);
   if (errors.length) return { status: "invalid_decision", errors, plan: summary, ...extra };
+  const incomplete = plans.flatMap(p=>p.incomplete.map(i=>({...i,class:p.class})));
+  if (incomplete.length) return {status:"incomplete",incomplete,plan:summary,...extra};
   const required = plans.flatMap(p => p.required);
   if (required.length) return { status: "decision_required", decisions: required, plan: summary, ...extra };
   const checked=await spellPlanAdmission(actor,plans,{user:game.user,resolve:fromUuid,listFor:p=>dnd5e.registry.spellLists.forType(p.subclass?"subclass":"class",p.subclass??p.class)});
@@ -173,30 +174,48 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
     add: p.add.map(s => `${s.name} (${s.level})`), prepare: p.prepare.map(s => s.name), notes: p.notes })), ...extra };
 
   // Commit with dnd5e's own document workflow.
-  const created = [], prepared = [];
-  // Resolve every planned source before the first write, including later classes.
-  const verified=new Map();
-  for(const p of plans)for(const s of p.add){
-    let source;try{source=await fromUuid(s.uuid);}catch{}
-    const evidence=checkReviewedSpell(source,s.uuid,game.user);
-    if(evidence.blocking)return sourceRefusal(evidence);
-    verified.set(s.uuid,source);
+  const created = [], prepared = [], sources = new Map();
+  // Revalidate all sources and mutable preparation targets before the first spell write.
+  for (const p of plans) {
+    for (const s of p.add) {
+      const source = await fromUuid(s.uuid);
+      if (!source || source.uuid !== s.uuid || source.type !== "spell" || !source.testUserPermission(game.user,"OBSERVER") || source.system.level !== s.level || ident(source) !== s.identifier)
+        throw new Error("Native spell source changed before apply");
+      const evidence=checkReviewedSpell(source,s.uuid,game.user);
+      if(evidence.blocking)return sourceRefusal(evidence);
+      sources.set(s.uuid,source);
+    }
+    for (const s of p.prepare.filter(s=>s.item)) {
+      const owned=actor.items.get(s.item);
+      if (!owned?.isOwner || owned.system.sourceItem !== `class:${p.class}` || owned.system.identifier !== s.identifier || !owned.system.canPrepare || owned.system.prepared !== CONFIG.DND5E.spellPreparationStates.unprepared.value)
+        throw new Error("Native spell preparation target changed before apply");
+    }
   }
+  if (!actor.canUserModify(game.user,"update")) throw new Error("Actor ownership changed before apply");
+  const states=CONFIG.DND5E.spellPreparationStates;
   for (const p of plans) {
     const toPrepare = new Set(p.prepare.map(s => s.identifier));
     const data = [];
     for (const s of p.add) {
-      const source = verified.get(s.uuid);
+      const source = sources.get(s.uuid);
       const item = game.items.fromCompendium(source);
       // Compendium copies may store another preparation state (Plutonium imports: "always"): a class cantrip is
       // prepared (dnd5e's own default for a creature's cantrip), a list spell is prepared only if chosen.
       item.system = { ...item.system, sourceItem: `class:${p.class}`, method: p.type,
-        prepared: s.level >= 1 ? (toPrepare.has(s.identifier) ? 1 : 0) : 1 };
+        prepared: s.level >= 1 && !toPrepare.has(s.identifier) ? states.unprepared.value : states.prepared.value };
       data.push(item);
     }
-    if (data.length) created.push(...(await actor.createEmbeddedDocuments("Item", data)).map(i => i.name));
-    const updates = p.prepare.filter(s => s.item).map(s => ({ _id: s.item, "system.prepared": 1 }));
-    if (updates.length) prepared.push(...(await actor.updateEmbeddedDocuments("Item", updates)).map(i => i.name));
+    if (data.length) {
+      const docs=await actor.createEmbeddedDocuments("Item",data);
+      if (docs.length!==data.length) throw new Error("Native spell creation incomplete; inspect Foundry before retrying");
+      created.push(...docs.map(i=>i.name));
+    }
+    const updates = p.prepare.filter(s => s.item).map(s => ({ _id: s.item, "system.prepared": states.prepared.value }));
+    if (updates.length) {
+      const docs=await actor.updateEmbeddedDocuments("Item",updates);
+      if (docs.length!==updates.length || updates.some(u=>actor.items.get(u._id)?.system.prepared!==states.prepared.value)) throw new Error("Native spell preparation incomplete; inspect Foundry before retrying");
+      prepared.push(...docs.map(i=>i.name));
+    }
   }
   const check = Object.entries(actor.spellcastingClasses).map(([id, cls]) => ({ class: id,
     prepared: cls.system.spellcasting.preparation.value, max: cls.system.spellcasting.preparation.max }));

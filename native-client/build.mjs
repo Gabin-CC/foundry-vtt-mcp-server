@@ -15,7 +15,7 @@ import {admitDocument} from "./rules-admission.mjs";
 import { AdvancementSession, installAdvancementDriver } from "./advancement-driver.mjs";
 import { spellbookFor } from "./spellbook.mjs";
 import { recoverDecision, recoverySource } from "./recovery.mjs";
-import { startingEquipmentOptions } from "./starting-equipment.mjs";
+import { startingEquipmentOptions, planStartingEquipment, prepareEquipmentDocuments, acquireStartingEquipment } from "./starting-equipment.mjs";
 import {sourceDeclaration,sourceRefusal} from "./source-policy.mjs";
 
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
@@ -76,10 +76,12 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
       warnings.push(`${doc.name} grants no traits, proficiencies or feats natively (only its size): importer-only content. Prefer a document with native advancements (e.g. dnd5e's own).`);
     }
   }
-  const startingEquipment = await startingEquipmentOptions([docs.background, docs.cls]);
-  startingEquipment.status="acquisition_unavailable";
-  warnings.push("Starting equipment acquisition is unavailable: see starting_equipment for native source data; no starting equipment was granted by this adapter.");
-  const explicit = Object.fromEntries(Object.entries(choices).filter(([k]) => !k.startsWith("spellbook:")));
+  const equipmentDocs = [docs.background, docs.cls];
+  let startingEquipment = await startingEquipmentOptions(equipmentDocs);
+  const equipmentChoices = Object.fromEntries(Object.entries(choices).filter(([k]) => k.startsWith("equipment:")));
+  const wantsEquipment = Object.keys(equipmentChoices).length > 0;
+  if (!wantsEquipment) warnings.push("Starting equipment was not requested; supply explicit equipment choices to acquire it.");
+  const explicit = Object.fromEntries(Object.entries(choices).filter(([k]) => !k.startsWith("spellbook:") && !k.startsWith("equipment:")));
   const advancementChoices = { ...explicit };
   const spellChoices = Object.fromEntries(Object.entries(choices).filter(([k]) => k.startsWith("spellbook:")));
   const record = recoverySource(recover);
@@ -94,6 +96,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   let actor = new Actor.implementation(data);
   const used = new Set(), stages = [], compliance=[], wizardCeilings=[];
   const captureWizard=(actor,stage,target)=>{if(!stage.startsWith("class "))return;const cls=actor.spellcastingClasses?.wizard;if(!cls)return;try{target.push(nativeSpellClassFacts(actor,"wizard",cls,{registry:dnd5e.registry.spellLists,models:CONFIG.DND5E.spellcasting}).maxLevel);}catch{target.push(null);}};
+  let equipmentPlan;
   const previewKeys = new Map();   // step keys of repeated documents, numbered across the whole build (stepKey)
   for (const step of plan) {
     const session = new AdvancementSession({ actor, decisions: advancementChoices, allowUnused: true, recover: answer, keys: previewKeys });
@@ -109,6 +112,14 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     actor = session.finalClone;
     await linkSpecies(actor, { persisted: false });
     captureWizard(actor,step.stage,wizardCeilings);
+    if (wantsEquipment && step.stage === "class 1") {
+      try {
+        equipmentPlan = await planStartingEquipment(equipmentDocs, actor, equipmentChoices);
+        startingEquipment = { ...startingEquipment, ...equipmentPlan };
+        if (equipmentPlan.status !== "planned") return withRecovered({ ...equipmentPlan, stage:"starting_equipment" });
+        await prepareEquipmentDocuments(equipmentPlan); // native document and nested permission preflight, no writes
+      } catch (e) { return withRecovered({status:"invalid_decision",stage:"starting_equipment",errors:[e.message]}); }
+    }
   }
   const unused = Object.keys(explicit).filter(k => !used.has(k));
   if (unused.length) return { status: "invalid_decision", errors: [`Decision key(s) matching no step of this build: ${unused.join(", ")}`] };
@@ -139,6 +150,13 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     }
     await linkSpecies(created, { persisted: true });
     captureWizard(created,step.stage,committedWizardCeilings);
+    if (wantsEquipment && step.stage === "class 1") {
+      try {
+        const current = await planStartingEquipment(equipmentDocs, created, equipmentChoices);
+        if (current.status !== "planned" || JSON.stringify(current) !== JSON.stringify(equipmentPlan))
+          throw new Error("Starting equipment decisions changed since preview");
+      } catch(e) { return withRecovered({status:"error",stage:"starting_equipment",error:e.message,actor:{id:created.id,name:created.name,partial:true}}); }
+    }
   }
   commitStage="spellbook";
   const committedBook = await spellbookFor(created, spellChoices, true,null,{initialBuild:true,wizardCeilings:committedWizardCeilings});
@@ -146,6 +164,11 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     return withRecovered({ status: "error", stage: "spellbook", error: committedBook.status,
       ...(committedBook.errors ? { errors: committedBook.errors } : {}),
       actor: { id: created.id, name: created.name, partial: true } });
+  }
+  if (equipmentPlan) {
+    commitStage="starting_equipment";
+    try { startingEquipment = await acquireStartingEquipment(created, equipmentPlan); }
+    catch (e) { return withRecovered({status:"error",stage:"starting_equipment",error:e.message,actor:{id:created.id,name:created.name,partial:true}}); }
   }
   return withRecovered({ status: "committed", compliance, actor: { id: created.id, name: created.name }, stages, sheet: summary, ...(warnings.length ? { warnings } : {}),
     spellbook: { created: committedBook.created, preparation: committedBook.preparation, notes: committedBook.notes } });

@@ -44,9 +44,10 @@ export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level,
     if(source.type==="feat"&&source.system?.type?.value==="feat")return refusal(report([issue("feat_acquisition_context_missing",STATUS.UNKNOWN,"D&D 2024 feat acquisition")]));
     const owned = actor.itemTypes[source.type];
     if (source.system.constructor.metadata?.singleton && owned.length) throw new Error("Actor already has this origin");
-    if (owned.some(doc => doc._stats.compendiumSource === sourceUuid || (source.identifier && doc.identifier === source.identifier))) {
+    if (owned.some(doc => doc._stats.compendiumSource === sourceUuid || (source.identifier && doc.identifier === source.identifier)) && !(source.type === "feat" && source.system.prerequisites?.repeatable === true)) {
       throw new Error("Source already present on actor");
     }
+    if (source.type==="feat") source.system.assertPrerequisites?.(actor,{throwError:true});
     if (level !== undefined && (source.type !== "class" || level !== 1)) throw new Error("New classes start at level one");
     if (source.type === "class") {
       const denied = await classProgressPreflight(actor, source);
