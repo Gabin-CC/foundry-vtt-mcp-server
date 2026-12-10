@@ -1,14 +1,19 @@
 # Native world staging recipe (Agent 3)
 
-NOT RUN on real Foundry. Agent 1 must execute on disposable cloned world only. Never production. Combine PR #178 and #180 on a separate qualification branch; do not merge common or main. Record commit, Foundry 14.371, dnd5e 6.1.0, installed module versions and distinct GM/player identities. Use fresh snapshot directory outside production. Configure existing service environment with:
+NOT RUN on real Foundry. Agent 1 must execute on disposable cloned world only. Never production. Use the post-185 integrated draft #186; do not merge common or main. Record commit, Foundry 14.371, dnd5e 6.1.0, installed module versions and distinct GM/player identities. Use fresh snapshot directory outside production. Configure existing service environment with:
 
 ```sh
 FOUNDRY_NATIVE_ADVANCEMENT=1
-FOUNDRY_NATIVE_WORLD_ACTIONS=staging
-FOUNDRY_NATIVE_WORLD_STAGING_WORLD_ID=<exact-disposable-world-id>
+FOUNDRY_NATIVE_WORLD_STAGING=1
+FOUNDRY_TEST_WORLD_ID=<exact-disposable-world-id>
+FOUNDRY_TEST_WORLD_TITLE='<exact title starting with [MCP TEST]>'
+FOUNDRY_TEST_WRITE=yes
+FOUNDRY_TEST_CONFIRM_WORLD_ID=<same-exact-disposable-world-id>
+FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS=<comma-separated exact approved fixture UUIDs>
+SNAPSHOT_DIR=<dedicated isolated receipt/snapshot directory>
 ```
 
-Use existing service launch recipe and native enablement config; do not bypass MCP. Wrong/missing world ID, missing #178 or no active transaction must refuse before write. Do not set these variables on production. Run npm run check and native world routing tests, including the combined #178 durable receipt test.
+Use existing service launch recipe and native enablement config; do not bypass MCP. Full GM (role 4) only. Discover the existing public tools; gm_native_world is retired. A failed native request never falls back to raw writes. Unsupported staged mutations are refused; outside explicit staging, existing legacy behavior is not a native qualification. The approved fixture list includes exact Item or Actor roots; it is not a #34 proof catalogue. Do not load an offline_only preview. Wrong/missing world ID, missing #178 or no active transaction must refuse before write. Do not set these variables on production. Run npm run check and native world routing tests, including the combined #178 durable receipt test.
 
 For each test W01–W18, create fresh isolated fixture and record persisted docs, identity, roles, active GM, module logs and transport calls. Perform the equivalent UI action on matching fixture, compare native hooks and outcome (random tests compare properties or fixed deterministic table). Then reset fixture using isolated backup before the MCP action; no automatic restore. Examples of tool name/arguments (replace IDs with fixture IDs):
 - gm_combat {action:"create",scene:"<id>",tokens:["<id>"]}; then separately test add, initiative, begin, next, next_round, end with confirm:true and delete.
