@@ -49,3 +49,85 @@ export function preparationContext({changes,initialBuild=false}={}) {
   return issueFor("spell_preparation_event_unverified",S.UNKNOWN,{
     corrective_action:"Require trusted level-acquisition or rest event evidence before committing the change."});
 }
+
+// Reuse D&D5e's own slot model and registry. This is the same single-class
+// view used by spellbookFor; no second progression or spell slot table.
+export function nativeSpellClassFacts(actor,identifier,cls,{registry,models}={}) {
+  const sc=cls?.spellcasting??cls?.system?.spellcasting;
+  const sub=cls?.subclass;
+  const viaSubclass=Boolean(sub&&(sub.system.spellcasting?.progression??"none")!=="none");
+  const listType=viaSubclass?"subclass":"class", listId=viaSubclass?sub.identifier:identifier;
+  const model=models?.[sc?.type];
+  const result={sc,listType,listId,list:registry?.forType?.(listType,listId),maxLevel:null};
+  if(!["spell","pact"].includes(sc?.type)||!model?.slots||
+    typeof model.computeProgression!=="function"||typeof model.calculateSlots!=="function") return result;
+  const progression={[model.key]:0};
+  model.computeProgression(progression,actor,cls,sc,1);
+  const slots=model.calculateSlots(progression[model.key]);
+  if(!slots||typeof slots!=="object") return result;
+  const levels=Object.entries(slots).filter(([,n])=>n>0).map(([l])=>Number(l));
+  if(levels.some(l=>!Number.isInteger(l)||l<0||l>9)) return result;
+  result.maxLevel=Math.max(0,...levels);
+  return result;
+}
+function recordedSpellGrant(actor,spell) {
+  const origin=spell.flags?.dnd5e?.advancementOrigin;
+  if(typeof origin!=="string") return null;
+  const [parentId,advId,...extra]=origin.split(".");
+  if(!parentId||!advId||extra.length) return null;
+  const parent=actor.items?.get?.(parentId);
+  const adv=parent?.system?.advancement?.get?.(advId);
+  const type=adv?.constructor?.typeName;
+  const value=adv?.value?.toObject?.()??adv?.value;
+  const ref=embeddedSource(spell);
+  if(!ref||!value?.added) return null;
+  if(type==="ItemGrant") {
+    const chosen=canonicalRef(value.added[spell.id]);
+    const offered=Array.from(adv.configuration?.items??[]).some(e=>canonicalRef(e.uuid)===ref);
+    if(chosen===ref&&offered) return {kind:"ItemGrant",parent:parentId,advancement:advId};
+  }
+  if(type==="ItemChoice") {
+    // Choice membership and eligibility at the original level still need official
+    // and chronology evidence. Only prove that the exact choice was recorded.
+    const chosen=Object.entries(value.added).filter(([,m])=>m&&typeof m==="object"&&canonicalRef(m[spell.id])===ref);
+    if(chosen.length===1) return {kind:"ItemChoice",parent:parentId,advancement:advId,level:chosen[0][0]};
+  }
+  return null;
+}
+export function auditSpellClassEvidence(actor,{registry,models,always=2}={}) {
+  const ds=[],facts=new Map(),cantrips=new Map();
+  for(const [id,cls] of Object.entries(actor.spellcastingClasses??{})) {
+    try{facts.set(id,nativeSpellClassFacts(actor,id,cls,{registry,models}));}
+    catch{ds.push(issueFor("spell_class_model_unverified",S.UNKNOWN,{document:id}));}
+  }
+  for(const spell of actor.itemTypes?.spell??[]) {
+    const document=spell.id, ref=embeddedSource(spell);
+    const grant=recordedSpellGrant(actor,spell);
+    if(grant) {
+      ds.push(issueFor("spell_grant_recorded",S.OK,{document,evidence:grant,scope:"record_presence_only"}));
+      ds.push(issueFor("spell_grant_official_eligibility_unverified",S.UNKNOWN,{document}));
+      continue;
+    }
+    const source=spell.system?.sourceItem;
+    if(spell.flags?.dnd5e?.advancementOrigin||spell.system?.prepared===always||
+        typeof source!=="string"||!source.startsWith("class:")) {
+      ds.push(issueFor("spell_grant_or_class_origin_unverified",S.UNKNOWN,{document}));continue;
+    }
+    const id=source.slice(6), fact=facts.get(id);
+    if(!fact) {
+      ds.push(issueFor("spell_class_origin_unverified",S.UNKNOWN,{document}));continue;
+    }
+    ds.push(...checkClassSpell({uuid:ref,level:spell.system?.level,list:fact.list,maxLevel:fact.maxLevel}).diagnostics.map(d=>({...d,document})));
+    if(spell.system?.level===0) cantrips.set(id,(cantrips.get(id)??0)+1);
+  }
+  // The scale can include granted cantrips. Count only known ordinary class cantrips;
+  // exceeding this native scale is a contradiction even without counting granted ones.
+  for(const [id,count] of cantrips) {
+    const fact=facts.get(id);
+    let scale;
+    try{scale=actor.getRollData?.().scale?.[fact.listId]?.["cantrips-known"]?.value;}catch{}
+    ds.push(issueFor("spell_cantrip_native_scale",!Number.isInteger(scale)?S.UNKNOWN:count>scale?S.FAIL:S.OK,
+      {document:id,observed:count,constraint:scale??null,scope:"ordinary_class_cantrips_only"}));
+  }
+  return ds;
+}
