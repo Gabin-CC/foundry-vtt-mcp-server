@@ -28,3 +28,161 @@ test("too many waiting, or waiting too long: refused without running", async () 
   assert.equal(await slow, "slow");
   assert.equal(await run(later(1, "after")), "after");
 });
+
+const { withWorldTransaction } = await import("../src/world-transaction.mjs");
+test("a cancelled queued MCP call never starts and does not let a later call overtake the current operation", async () => {
+  let open, entered;
+  const release = new Promise(resolve => { open = resolve; });
+  const began = new Promise(resolve => { entered = resolve; });
+  const log = [];
+  const first = withWorldTransaction(async () => { log.push("start"); entered(); await release; log.push("finish"); });
+  await began;
+  const controller = new AbortController();
+  const second = withWorldTransaction(async () => log.push("cancelled"), {signal:controller.signal});
+  const third = withWorldTransaction(async () => log.push("third"));
+  controller.abort();
+  await assert.rejects(second,/not started|cancelled/);
+  assert.deepEqual(log,["start"]);
+  open();
+  await Promise.all([first,third]);
+  assert.deepEqual(log,["start","finish","third"]);
+});
+test("an abort after operation entry does not release the lock while the operation drains", async () => {
+  let open, entered;
+  const release = new Promise(resolve => { open=resolve; });
+  const began = new Promise(resolve => { entered=resolve; });
+  const controller = new AbortController(), log=[];
+  const first=withWorldTransaction(async()=>{entered();await release;log.push("drained");},{signal:controller.signal});
+  await began;
+  controller.abort();
+  const second=withWorldTransaction(async()=>log.push("next"));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(log,[]);
+  open();await Promise.all([first,second]);
+  assert.deepEqual(log,["drained","next"]);
+});
+
+const { withMutationTransport, markTransactionUncertain, notStarted, nativeRequestMayWrite } = await import("../src/world-transaction.mjs");
+const { mkdtemp, readdir, readFile, rm } = await import("node:fs/promises");
+const { tmpdir } = await import("node:os");
+const { join } = await import("node:path");
+async function withReceiptDir(fn) {
+  const prior = process.env.SNAPSHOT_DIR;
+  const dir = await mkdtemp(join(tmpdir(),"mcp-receipt-test-"));
+  process.env.SNAPSHOT_DIR = dir;
+  try { return await fn(dir); }
+  finally {
+    if (prior === undefined) delete process.env.SNAPSHOT_DIR;
+    else process.env.SNAPSHOT_DIR = prior;
+    await rm(dir,{recursive:true,force:true});
+  }
+}
+const receipts = async dir => (await readdir(dir)).filter(n=>n.endsWith(".pending"));
+
+test("durable receipt precedes first remote write and is retained until the entire operation finishes",async()=>withReceiptDir(async dir=>{
+  const session={world:{id:"test-world"}};
+  await withWorldTransaction(async()=>{
+    await withMutationTransport(session,"native:edit",async()=>{
+      const [name]=await receipts(dir);
+      assert.ok(name);
+      const receipt=JSON.parse(await readFile(join(dir,name),"utf8"));
+      assert.equal(receipt.world,"test-world");
+      assert.equal(receipt.label,"native:edit");
+      assert.ok(receipt.id);
+      return "ack";
+    });
+    assert.equal((await receipts(dir)).length,1);
+    await withMutationTransport(session,"document:update:Actor",async()=>[]);
+  });
+  assert.deepEqual(await receipts(dir),[]);
+}));
+
+test("lost acknowledgement retains receipt; future writes blocked even across new session objects",async()=>withReceiptDir(async dir=>{
+  const session={world:{id:"test-world"}};
+  let writes=0;
+  await assert.rejects(withWorldTransaction(()=>withMutationTransport(session,"native:damage",async()=>{
+    writes++;throw new Error("simulated lost ack");
+  })),/reconciliation/);
+  assert.equal((await receipts(dir)).length,1);
+  await assert.rejects(withWorldTransaction(()=>withMutationTransport({world:{id:"test-world"}},"document:update:Actor",async()=>{writes++;})),/Unresolved MCP mutation receipt/);
+  assert.equal(writes,1);
+  // A fresh module instance models coordinator restart: the guard is the file, not process memory.
+  const reopened = await import("../src/world-transaction.mjs?restart-test");
+  await assert.rejects(reopened.withWorldTransaction(()=>reopened.withMutationTransport(session,"native:edit",async()=>{writes++;})),/Unresolved MCP mutation receipt/);
+  assert.equal(writes,1);
+  // Read-only work and independent worlds do not remove or bypass that receipt.
+  assert.equal(await withWorldTransaction(()=>42),42);
+  await withWorldTransaction(()=>withMutationTransport({world:{id:"other-world"}},"document:update:Actor",async()=>[]));
+  assert.equal((await receipts(dir)).length,1);
+}));
+
+test("a proven not-started refusal clears its receipt; a partial result retains it",async()=>withReceiptDir(async dir=>{
+  const session={world:{id:"test-world"}};
+  await assert.rejects(withWorldTransaction(()=>withMutationTransport(session,"mock",async()=>{throw notStarted("no action");})),/no action/);
+  assert.deepEqual(await receipts(dir),[]);
+  const result=await withWorldTransaction(()=>withMutationTransport(session,"mock",async()=>{markTransactionUncertain();return {status:"error",actor:{id:"partial"}};}));
+  assert.equal(result.outcome,"uncertain");
+  assert.equal(result.actor.id,"partial");
+  assert.equal((await receipts(dir)).length,1);
+}));
+
+test("cancellation after acknowledged mutation retains receipt rather than inviting replay",async()=>withReceiptDir(async dir=>{
+  const session={world:{id:"test-world"}}, controller=new AbortController();
+  const result=await withWorldTransaction(async()=>{
+    await withMutationTransport(session,"mock",async()=>[]);
+    controller.abort();
+    return {content:[{type:"text",text:"success"}]};
+  },{signal:controller.signal});
+  assert.equal(result.isError,true);
+  assert.equal((await receipts(dir)).length,1);
+}));
+
+test("native action classifier accounts for chat, initiative, consumption and read-only previews",()=>{
+  for(const action of ["roll","check","use","damage","unknown"])assert.equal(nativeRequestMayWrite({kind:"action",action}),true);
+  assert.equal(nativeRequestMayWrite({kind:"action",action:"sheet"}),false);
+  for(const kind of ["build","advancement","spellbook"]) {
+    assert.equal(nativeRequestMayWrite({kind,apply:false}),false);
+    assert.equal(nativeRequestMayWrite({kind,apply:true}),true);
+  }
+  assert.equal(nativeRequestMayWrite({kind:"action",action:"rest",apply:false}),false);
+});
+
+test("native IPC timeout removes pending request and ignores late result",async()=>{
+  const {sendNativeRequest}=await import("../src/native-advancement.mjs");
+  let sent, killed=0;
+  const worker={pending:new Map(),child:{send(message,cb){sent=message;cb(null);}}};
+  const result=await sendNativeRequest(worker,{request:{kind:"action",action:"damage"}},{timeoutMs:5,stopWorker:()=>{killed++;}});
+  assert.equal(result.timeout,true);
+  assert.equal(killed,1);
+  assert.equal(worker.pending.has(sent.id),false);
+  assert.equal(worker.pending.size,0);
+});
+
+test("native IPC send failure rejects once and removes the pending request",async()=>{
+  const {sendNativeRequest}=await import("../src/native-advancement.mjs");
+  let killed=0;
+  const worker={pending:new Map(),child:{send(message,cb){cb(new Error("pipe closed"));}}};
+  const result=await sendNativeRequest(worker,{}, {timeoutMs:1000,stopWorker:()=>{killed++;}});
+  assert.match(result.error,/IPC failed/);
+  assert.equal(killed,1);
+  assert.equal(worker.pending.size,0);
+});
+
+test("raw Foundry socket mutation participates in same durable receipt protocol",async()=>withReceiptDir(async dir=>{
+  const {FoundrySession}=await import("../src/foundry.mjs");
+  const session=new FoundrySession();session.world={id:"test-world"};
+  let attempts=0;
+  session.socket={emit(){attempts++;throw new Error("socket send failure");}};
+  await assert.rejects(withWorldTransaction(()=>session.doc("update","Actor",{updates:[{_id:"x",name:"new"}]})),/reconciliation/);
+  assert.equal((await receipts(dir)).length,1);
+  await assert.rejects(withWorldTransaction(()=>session.doc("update","Actor",{updates:[{_id:"x",name:"again"}]})),/Unresolved MCP mutation receipt/);
+  assert.equal(attempts,1);
+}));
+
+test("partial raw batch acknowledgement is not treated as a successful transaction",async()=>withReceiptDir(async dir=>{
+  const {FoundrySession}=await import("../src/foundry.mjs");
+  const session=new FoundrySession();session.world={id:"test-world"};
+  session.socket={emit(event,request,cb){cb({result:[{_id:"a"}]});}};
+  await assert.rejects(withWorldTransaction(()=>session.doc("update","Actor",{updates:[{_id:"a",name:"new"},{_id:"b",name:"new"}]})),/acknowledgement count differs/);
+  assert.equal((await receipts(dir)).length,1);
+}));

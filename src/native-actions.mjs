@@ -80,16 +80,17 @@ export function validateNativeRest(a) {
 }
 
 export function validateNativeUse(a) {
-  only(a, ["actor", "item", "activity", "slot_level", "slot", "advantage", "disadvantage", "versatile", "consume", "targets", "mode"], "use_item");
+  only(a, ["actor", "item", "activity", "cast_activity", "slot_level", "slot", "advantage", "disadvantage", "versatile", "consume", "targets", "mode"], "use_item");
   boolean(a, "advantage", "disadvantage", "versatile", "consume");
   if (a.slot_level !== undefined && (!Number.isInteger(a.slot_level) || a.slot_level < 1 || a.slot_level > 9)) throw new Error("slot_level must be an integer from 1 to 9");
   if (a.slot !== undefined && (typeof a.slot !== "string" || !/^[a-z]+\d?$/.test(a.slot) || a.slot.length > 20)) throw new Error("slot must be a dnd5e spell slot key (spell1…spell9, pact)");
   if (a.slot !== undefined && a.slot_level !== undefined) throw new Error("Give slot_level or slot, not both");
   if (a.activity !== undefined) text(a.activity, "activity", 100);
+  if (a.cast_activity !== undefined) text(a.cast_activity, "cast_activity", 100);
   if (a.targets !== undefined && (!Array.isArray(a.targets) || a.targets.length > 20 || a.targets.some(t => typeof t !== "string" || !t.trim() || t.length > 200))) {
     throw new Error("targets must list at most 20 token or actor references");
   }
-  return { action: "use", activityRef: a.activity, ...(a.slot ? { slot: a.slot } : {}), ...(a.slot_level ? { slotLevel: a.slot_level } : {}),
+  return { action: "use", activityRef: a.activity, ...(a.cast_activity !== undefined ? { castActivityRef: a.cast_activity } : {}), ...(a.slot ? { slot: a.slot } : {}), ...(a.slot_level ? { slotLevel: a.slot_level } : {}),
     consume: a.consume !== false, advantage: a.advantage === true, disadvantage: a.disadvantage === true, versatile: a.versatile === true,
     mode: mode(a.mode) };
 }
@@ -196,7 +197,7 @@ export async function nativeUse(session, a, actor, item, resolveTarget) {
   const id = `n${crypto.randomBytes(5).toString("hex")}`;
   const now = Date.now();
   for (const [key, p] of proposals) if (now - p.at > PROPOSAL_TTL) proposals.delete(key);
-  proposals.set(id, { owner: session.userId, at: now, ...proposal });
+  proposals.set(id, { ...proposal, owner: session.userId, world: session.world?.id ?? null, at: now });
   return { ...rest, proposal: id,
     validation: proposal.self
       ? message(`Self effects not applied yet: apply_damage {proposal: "${id}"} applies them.`,
@@ -214,10 +215,11 @@ export async function nativeApplyDamage(session, a, resolveTarget) {
   let stored = null, entries = [];
   if (request.proposal) {
     stored = proposals.get(request.proposal);
-    if (!stored || stored.owner !== session.userId || Date.now() - stored.at > PROPOSAL_TTL) {
+    if (!stored || stored.owner !== session.userId || (stored.world ?? null) !== (session.world?.id ?? null) || Date.now() - stored.at > PROPOSAL_TTL) {
       throw new Error(message("Unknown or expired native proposal (1 hour): run use_item with targets again",
         "Proposition native inconnue ou expirée (1 h) : relancer use_item avec targets"));
     }
+    if (stored.uncertain || stored.inFlight) throw new Error("Proposal outcome uncertain or in flight; inspect Foundry. This proposal cannot be replayed, even with force.");
     if (stored.applied && !request.force) throw new Error(message("Proposal already applied (use force=true to apply again)", "Proposition déjà appliquée (force=true pour recommencer)"));
     entries = stored.entries.map(e => ({ ...e }));
     if (request.targets) entries = entries.filter(e => request.targets.some(t => t === e.uuid || norm(t) === norm(e.target)));
@@ -234,10 +236,24 @@ export async function nativeApplyDamage(session, a, resolveTarget) {
     const t = await resolveTarget(m.target);
     manual.push({ ...m, uuid: t.uuid, target: t.label });
   }
-  const result = await nativeOperation(session, { action: "damage", usage: stored?.usage ?? null, damage: stored?.damage ?? null,
-    entries, manual, mode: "public" });
-  if (stored) stored.applied = true;
-  return result;
+  if (stored) {
+    // Recheck after asynchronous target resolution, also for internal/direct callers.
+    if (stored.uncertain || stored.inFlight || (stored.applied && !request.force))
+      throw new Error("Proposal already applied, uncertain or in flight; no write started.");
+    stored.inFlight = true;
+  }
+  try {
+    const result = await nativeOperation(session, { action: "damage", usage: stored?.usage ?? null, damage: stored?.damage ?? null,
+      entries, manual, mode: "public" });
+    if (stored) {
+      if (result.outcome === "uncertain" || result.applied?.some(row => row.error)) stored.uncertain = true;
+      else stored.applied = true;
+    }
+    return result;
+  } catch (error) {
+    if (stored && error.outcome !== "not_started") stored.uncertain = true;
+    throw error;
+  } finally { if (stored) stored.inFlight = false; }
 }
 
 /* -------------------------------------------- */
@@ -318,8 +334,8 @@ export async function nativeEdit(session, a, actor) {
 }
 
 /** Raw prepared actor data (read model) for the audit tools. */
-export async function nativeSheetData(session, actor) {
-  return nativeOperation(session, { action: "sheet", actorId: actor._id });
+export async function nativeSheetData(session, actor, { compliance = false } = {}) {
+  return nativeOperation(session, { action: "sheet", actorId: actor._id, ...(compliance ? { compliance: true } : {}) });
 }
 
 /** Test hook: proposals are kept in memory only. */

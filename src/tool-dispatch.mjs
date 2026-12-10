@@ -24,6 +24,7 @@ import { runWorldMisc } from "./tools/world-misc.mjs";
 import { runCharacterProgress } from "./tools/character-progress.mjs";
 import { runAdvancement } from "./tools/advancement.mjs";
 import { assertNativeEnabled } from "./native-advancement.mjs";
+import { withWorldTransaction, transactionSnapshots, markTransactionUncertain } from "./world-transaction.mjs";
 const handlers = new Map([
   ["rules_list_sources", runRules],
   ["rules_search", runRules],
@@ -77,12 +78,34 @@ export function makeServer(fs, rulesAudience, profile = DEFAULT_TOOL_PROFILE, {b
   parseToolProfile(profile);
   const server = new Server({ name: "foundry-vtt", version: SERVER_VERSION },
     { capabilities: { tools: {} }, instructions: serverInstructions() });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS.filter(t => toolVisible(t, fs, rulesAudience, profile) && (!replyOnly || t.name !== "send_chat")).map(({ gm, ...t }) => t) }));
-  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => observeToolCall(metrics, params.name, () => handleTool(fs, params, { rulesAudience, profile, bridgeReplies:replyOnly })));
+  server.setRequestHandler(ListToolsRequestSchema, async () => { await assertCurrentRole(fs); return { tools: TOOLS.filter(t => toolVisible(t, fs, rulesAudience, profile) && (!replyOnly || t.name !== "send_chat")).map(({ gm, ...t }) => t) }; });
+  server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => observeToolCall(metrics, params.name, () => handleTool(fs, params, { rulesAudience, profile, bridgeReplies:replyOnly, signal:extra?.signal })));
   return server;
 }
 
+async function assertCurrentRole(fs) {
+  if (fs.session && typeof fs.alive === "boolean") {
+    if (!fs.alive) throw new Error("Foundry session disconnected; inspect any in-flight operation before retrying.");
+    const users = await fs.doc("get", "User", { query: { _id: fs.userId } });
+    const role = Number(users?.find(u => u._id === fs.userId)?.role);
+    if (!role || role !== Number(fs.user?.role)) throw new Error("Foundry role changed; reauthenticate and inspect any in-flight operation before retrying.");
+  }
+}
+
 export async function handleTool(fs, params, context = {}) {
+  try {
+    return await withWorldTransaction(async () => {
+      // HTTP leases verify the role when acquired; queued calls must verify it again before authorization.
+      await assertCurrentRole(fs);
+      const response = await handleToolLocked(fs, params, context);
+      // Do not release potentially privileged output if the role was revoked during an operation.
+      await assertCurrentRole(fs);
+      return response;
+    }, { signal: context.signal });
+  } catch (e) { return { isError: true, content: [{ type: "text", text: e.message }] }; }
+}
+
+async function handleToolLocked(fs, params, context) {
   const profile = parseToolProfile(context.profile ?? DEFAULT_TOOL_PROFILE);
   const replyOnly=bridgeReplyOnly(fs,context.bridgeReplies);
   try { assertBridgeReplyBoundary(replyOnly,params.name,params.arguments||{}); }
@@ -102,7 +125,13 @@ export async function handleTool(fs, params, context = {}) {
     catch (e) { return { isError: true, content: [{ type: "text", text: e.message }] }; }
   }
   const r = await runTool(fs, params, {...context,profile,bridgeReplies:replyOnly});
-  if (!r?.[OUT]) return r;
+  if (!r?.[OUT]) {
+    const snapshots = transactionSnapshots();
+    if (r?.isError && snapshots.length) return { ...r, content: [...r.content, { type: "text", text: "Recovery snapshots: " + snapshots.join(", ") + ". Inspect current state before retrying; automatic restore is unavailable." }] };
+    return r;
+  }
+  if (r.value?.outcome === "uncertain" || r.value?.status === "error" || r.value?.acteur_partiel || r.value?.erreur || r.value?.actor?.partial)
+    markTransactionUncertain();
   return { content: [{ type: "text", text: r.value === undefined ? message("(empty)", "(vide)") : render(responseAliases(params.name, r.value), pageOwner(fs, context.rulesAudience), r.scope) }] };
 }
 

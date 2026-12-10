@@ -3,7 +3,7 @@
 // exact-source inventory acquisition (give_loot) stays preview-first and reversible.
 import assert from "node:assert/strict";
 import { test, after } from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile, readdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -122,7 +122,7 @@ test("edit_actor arguments: owned item IDs, typed values, something to change", 
   ]) assert.throws(() => validateNativeEdit(args), error, JSON.stringify(args));
 });
 
-test("a native commit is wrapped in a snapshot that restores the exact actor state", async () => {
+test("a native commit is wrapped in recovery evidence; online restore is refused", async () => {
   const f = fixture();
   const before = captureActorState(f.actor);
   // Stand-in for a worker commit: dnd5e writes through Foundry, seen here as document updates.
@@ -133,8 +133,12 @@ test("a native commit is wrapped in a snapshot that restores the exact actor sta
   assert.equal(result.status, "committed");
   assert.ok(result.snapshot);
   assert.equal(f.actor.items.find(i => i._id === SHIELD).system.equipped, false);
-  await call(f.fs, "snapshots", { action: "restore", id: result.snapshot });
-  assert.deepEqual(captureActorState(f.actor), before);
+  const post = captureActorState(f.actor);
+  const previewRestore = await call(f.fs, "snapshots", { action: "restore", id: result.snapshot, dry_run: true });
+  assert.equal(previewRestore.automatic_restore, false);
+  assert.equal((await handleTool(f.fs, { name: "snapshots", arguments: { action: "restore", id: result.snapshot } })).isError, true);
+  assert.deepEqual(captureActorState(f.actor), post);
+  assert.notDeepEqual(post, before);
   // A preview takes no snapshot.
   const preview = await withActorSnapshot(f.fs, f.actor, "edit_actor", false, async () => ({ status: "preview" }));
   assert.equal(preview.snapshot, undefined);
@@ -164,8 +168,11 @@ test("exact inventory acquisition is GM-only, preview-first, exact-source and re
     assert.equal(i.system.equipped,false);
     assert.equal(i.system.attuned,false);
     assert.equal(i._stats.compendiumSource,uuid);
-    await call(f.fs,"snapshots",{action:"restore",id:applied.instantane});
-    assert.deepEqual(captureActorState(f.actor),before);
+    const post = captureActorState(f.actor);
+    assert.equal((await call(f.fs,"snapshots",{action:"restore",id:applied.instantane,dry_run:true})).automatic_restore,false);
+    assert.equal((await handleTool(f.fs,{name:"snapshots",arguments:{action:"restore",id:applied.instantane}})).isError,true);
+    assert.deepEqual(captureActorState(f.actor),post);
+    assert.notDeepEqual(post,before);
     f.writes.length=0;
     for(const entries of [[{uuid,overrides:{name:"Fake"}}],[{uuid:"Compendium.world.fake.Item."+sid}],[{uuid,quantity:0}]]){
       const r=await handleTool(f.fs,{name:"give_loot",arguments:{actor:AID,compendium_items:entries,apply:true}});
@@ -180,3 +187,148 @@ test("exact inventory acquisition is GM-only, preview-first, exact-source and re
   } finally {globalThis.fetch=oldFetch;}
 });
 
+
+const loadEvidence = async id => JSON.parse(await readFile(path.join(process.env.SNAPSHOT_DIR, id + ".json"), "utf8"));
+const gate = () => { let open; const wait = new Promise(resolve => { open = resolve; }); return { wait, open }; };
+
+test("concurrent direct native commits re-read inside the same transaction, including post-state", async () => {
+  const f = fixture(), old = structuredClone(f.actor), entered = gate(), release = gate();
+  const first = withActorSnapshot(f.fs, old, "edit_actor", true, async () => {
+    entered.open();
+    await release.wait;
+    f.actor.system.attributes.hp.value = 61;
+    return { status: "committed" };
+  });
+  await entered.wait;
+  let secondEntered = false;
+  const second = withActorSnapshot(f.fs, old, "edit_actor", true, async () => {
+    secondEntered = true;
+    assert.equal(f.actor.system.attributes.hp.value, 61);
+    f.actor.system.attributes.hp.value = 53;
+    return { status: "committed" };
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(secondEntered, false);
+  release.open();
+  const [a,b] = await Promise.all([first,second]);
+  const sa = (await loadEvidence(a.snapshot)).ops[0], sb = (await loadEvidence(b.snapshot)).ops[0];
+  assert.equal(sa.before.actor.system.attributes.hp.value, 68);
+  assert.equal(sa.after.actor.system.attributes.hp.value, 61);
+  assert.deepEqual(sb.before, sa.after);
+  assert.equal(sb.after.actor.system.attributes.hp.value, 53);
+  assert.equal(sa.post_state, "observed");
+});
+
+test("generic dispatcher write waits for a native snapshot's finalization", async () => {
+  const f = fixture(), entered = gate(), release = gate();
+  const first = withActorSnapshot(f.fs, f.actor, "edit_actor", true, async () => {
+    entered.open(); await release.wait;
+    f.actor.system.attributes.hp.value = 62;
+    return { status: "committed" };
+  });
+  await entered.wait;
+  const second = call(f.fs, "update_documents", { type: "Actor", updates: [{ _id: AID, "system.attributes.hp.value": 49 }] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.writes.length, 0);
+  release.open();
+  const [a,b] = await Promise.all([first,second]);
+  assert.equal((await loadEvidence(a.snapshot)).ops[0].after.actor.system.attributes.hp.value, 62);
+  assert.equal((await loadEvidence(b.instantane)).ops[0].entries[0].avant["system.attributes.hp.value"], 62);
+  assert.equal(f.actor.system.attributes.hp.value, 49);
+});
+
+test("partial native failure returns the snapshot ID and never finalizes a post-error observation", async () => {
+  const f = fixture(); let attempts = 0, failure;
+  try {
+    await withActorSnapshot(f.fs, f.actor, "edit_actor", true, async () => {
+      attempts++; f.actor.system.attributes.hp.value = 51;
+      throw new Error("simulated lost acknowledgement");
+    });
+  } catch (e) { failure = e; }
+  assert.match(failure.message, /outcome uncertain/);
+  const id = failure.message.match(/\d{13}-[0-9a-f]{6}/)?.[0];
+  assert.ok(id);
+  const o = (await loadEvidence(id)).ops[0];
+  assert.equal(o.before.actor.system.attributes.hp.value, 68);
+  assert.equal(o.after, undefined);
+  assert.equal(attempts, 1);
+  assert.equal(f.actor.system.attributes.hp.value, 51);
+  const preview = await handleTool(f.fs, { name: "snapshots", arguments: { action: "restore", id, dry_run: true } });
+  assert.equal(preview.isError, true);
+});
+
+test("ownership revocation after native write prevents post-state finalization", async () => {
+  const f = fixture(); f.fs.user = { role: 1, name: "Player" }; f.actor.ownership = { [f.fs.userId]: 3 };
+  let failure;
+  try {
+    await withActorSnapshot(f.fs, f.actor, "edit_actor", true, async () => {
+      f.actor.system.attributes.hp.value = 50;
+      f.actor.ownership[f.fs.userId] = 0;
+      return { status: "committed" };
+    });
+  } catch (e) { failure = e; }
+  assert.match(failure.message, /ownership revoked/);
+  const id = failure.message.match(/\d{13}-[0-9a-f]{6}/)[0];
+  assert.equal((await loadEvidence(id)).ops[0].after, undefined);
+  assert.equal((await handleTool(f.fs, {name:"snapshots",arguments:{action:"show",id}})).isError,true);
+});
+
+test("external edit between capture and preflight is detected before native operation", async () => {
+  const f = fixture(), original = f.fs.doc.bind(f.fs); let reads = 0, entered = false;
+  f.fs.doc = async (action,type,opts) => {
+    if (action === "get" && type === "Actor" && ++reads === 2) f.actor.system.attributes.hp.value = 57;
+    return original(action,type,opts);
+  };
+  await assert.rejects(withActorSnapshot(f.fs, f.actor, "edit_actor", true, async () => {
+    entered = true; return {status:"committed"};
+  }), /changed during snapshot capture/);
+  assert.equal(entered, false);
+  assert.equal(f.actor.system.attributes.hp.value, 57);
+});
+
+test("external edit after successful commit makes stale restore preview fail, and online restore never writes", async () => {
+  const f = fixture();
+  const result = await withActorSnapshot(f.fs, f.actor, "edit_actor", true, async () => {
+    f.actor.system.attributes.hp.value = 62; return {status:"committed"};
+  });
+  f.actor.system.attributes.hp.value = 55; // human edit outside MCP
+  for (const dry_run of [true,false]) {
+    const r = await handleTool(f.fs,{name:"snapshots",arguments:{action:"restore",id:result.snapshot,dry_run}});
+    assert.equal(r.isError,true);
+  }
+  assert.equal(f.actor.system.attributes.hp.value,55);
+  assert.equal(f.writes.length,0);
+});
+
+test("snapshot storage failure aborts before the native write", async () => {
+  const f = fixture(), original = process.env.SNAPSHOT_DIR;
+  const bad = path.join(original, "not-a-directory");
+  await writeFile(bad, "blocked");
+  process.env.SNAPSHOT_DIR = bad;
+  let started = false;
+  try {
+    await assert.rejects(withActorSnapshot(f.fs, f.actor, "edit_actor", true, async () => {
+      started=true; return {status:"committed"};
+    }));
+    assert.equal(started,false);
+  } finally { process.env.SNAPSHOT_DIR=original; }
+});
+
+test("snapshot finalization failure retains pre-state and reports uncertain receipt",async()=>{
+  const f=fixture(), original=process.env.SNAPSHOT_DIR, bad=path.join(original,"missing-post-directory");
+  let failure;
+  try {
+    await withActorSnapshot(f.fs,f.actor,"edit_actor",true,async()=>{
+      f.actor.system.attributes.hp.value=40;
+      process.env.SNAPSHOT_DIR=bad;
+      return {status:"committed"};
+    });
+  } catch(e){failure=e;}
+  finally{process.env.SNAPSHOT_DIR=original;}
+  assert.match(failure.message,/outcome uncertain/);
+  const id=failure.message.match(/\d{13}-[0-9a-f]{6}/)[0];
+  const op=(await loadEvidence(id)).ops[0];
+  assert.equal(op.before.actor.system.attributes.hp.value,68);
+  assert.equal(op.after,undefined);
+  assert.equal(f.actor.system.attributes.hp.value,40);
+});

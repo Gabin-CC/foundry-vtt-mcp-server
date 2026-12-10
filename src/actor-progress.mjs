@@ -1,5 +1,6 @@
 /** Recoverable actor state for snapshots taken before character writes (native commits, give_loot). */
 
+import { isDeepStrictEqual } from "node:util";
 const copy = value => structuredClone(value);
 const FIELDS = ["name", "img", "system", "flags", "effects"];
 const unsafe = new Set(["__proto__", "constructor", "prototype"]);
@@ -19,7 +20,7 @@ export function captureActorState(actor) {
       .sort((a, b) => a._id.localeCompare(b._id)) };
 }
 
-export const sameActorState = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export const sameActorState = (a, b) => isDeepStrictEqual(a, b);
 
 function diff(current, wanted, prefix = "", patch = {}) {
   if (JSON.stringify(current) === JSON.stringify(wanted)) return patch;
@@ -66,16 +67,5 @@ export async function restoreActorState(fs, expectedAfter, previous, { dryRun = 
     objets_a_restaurer: plan.modified,
     proprietes_acteur: Object.keys(plan.actor_update) };
   if (dryRun) return report;
-  const parentUuid = `Actor.${previous.actor_id}`;
-  // Remove the newly granted items before restoring the original items, abilities and class level.
-  if (plan.added.length) await fs.doc("delete", "Item", { parentUuid,
-    ids: plan.added.map(i => i._id), modifiedTime: Date.now() });
-  if (plan.missing.length) await fs.doc("create", "Item", { parentUuid,
-    data: plan.missing, keepId: true, keepEmbeddedIds: true, modifiedTime: Date.now() });
-  if (plan.item_updates.length) await fs.doc("update", "Item", { parentUuid,
-    updates: plan.item_updates, diff: true, modifiedTime: Date.now() });
-  if (Object.keys(plan.actor_update).length) await fs.doc("update", "Actor", { updates: [
-    { _id: previous.actor_id, ...plan.actor_update }
-  ], diff: true, modifiedTime: Date.now() });
-  return report;
+  throw new Error("Automatic online actor restoration unavailable without atomic Foundry conflict protection.");
 }

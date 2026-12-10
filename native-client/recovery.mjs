@@ -9,12 +9,9 @@
 //   item has none of its own (the source may model the same choice on the species itself);
 // - a trait choice without a record takes what the source's sheet has (skills, expertise, tools, languages, weapon
 //   masteries…) when exactly as many of the offered options are on it; a group with a single possible answer is filled;
-// - an ability score improvement step without a record takes a feat that the source has and the new character does not
-//   (feats are only gained at such steps or by grants, which the new character replays first), its general feats before
-//   its origin feats; the order in which they fill the steps is dnd5e's listing order. Ability increases are never
-//   deduced from scores;
-// - an item choice designated by more of the source's items than it asks is left to the player, unless the same
-//   advancement asks again at later levels (the surplus is chosen there).
+// - an ability score improvement without a record is inferred only if a unique offered feat matches;
+// - surplus item choices and recorded replacements are left to the player, never assigned by listing order.
+//   The existing recovered marker does not itself certify the historical provenance of an inferred choice.
 
 const slug = s => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
   .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -111,8 +108,8 @@ const ownedOption = (record, option, step) => {
 // Spellcasting ability for granted spells: the one the source records for the step's spells, else the single one
 // of the source's spells granted by the same kind of item (e.g. its species' spells); never a guess between several.
 function spellAbility(step, record, recorded, candidates) {
-  const ability = recorded.map(a => a.value?.ability).find(Boolean);
-  if (ability) return ability;
+  const recordedAbilities = new Set(recorded.map(a => a.value?.ability).filter(Boolean));
+  if (recordedAbilities.size) return recordedAbilities.size === 1 ? [...recordedAbilities][0] : undefined;
   const granted = spellsFor(step, record).filter(s => s.ability && !CLASS_KINDS.has(s.kind));
   let abilities = new Set(granted.filter(s => candidates.some(c => meets(optionNames(c), s.names))).map(s => s.ability));
   if (!abilities.size) {
@@ -152,29 +149,34 @@ function fillGroups(step, has, { exact }) {
 function trait(step, recorded, record) {
   const fromRecord = list => {
     const keys = new Set(list.flatMap(a => a.value?.chosen ?? []));
-    return list.length ? fillGroups(step, k => keys.has(k), { exact: false }) : undefined;
+    return list.length ? fillGroups(step, k => keys.has(k), { exact: true }) : undefined;
   };
   // Same kind of trait advancement (proficiency, expertise, mastery…); this level's own record first; then the sheet.
   const same = recorded.filter(a => !step.mode || !a.mode || a.mode === step.mode);
   const sheet = record.sheet?.[step.mode ?? "default"];
   const onSheet = k => { const [category, ...rest] = k.split(":"); return !!sheet?.[category]?.has(rest.at(-1)); };
-  return fromRecord(same.filter(a => a.level === step.level)) ?? fromRecord(same)
-    ?? (sheet ? fillGroups(step, onSheet, { exact: true }) : undefined);
+  const atLevel = same.filter(a => a.level === step.level);
+  if (atLevel.length) return fromRecord(atLevel);
+  return fromRecord(same) ?? (sheet ? fillGroups(step, onSheet, { exact: true }) : undefined);
 }
 
 function itemChoice(step, recorded, record) {
+  // Replaying a historical replacement requires the original and new selection, not just the final sheet.
+  if (recorded.some(a => a.value?.replaced?.[step.level])) return undefined;
+  if (step.replacement_allowed && !recorded.some(a => Object.hasOwn(a.value?.added ?? {}, step.level))) return undefined;
   const options = [...(step.pool ?? []), ...(step.compendium ?? [])].filter(o => !o.unavailable && !o.owned);
   const pick = test => [...new Set(options.filter(test).map(o => o.uuid))];
   // The items the source added at this very level (dnd5e records them per level), else any item it has.
   const atLevel = new Set(recorded.flatMap(a => Object.keys(a.value?.added?.[step.level] ?? {}))
     .flatMap(id => [...(record.items.get(id) ?? [])]));
   let selected = pick(o => meets(optionNames(o), atLevel));
+  if (atLevel.size && selected.length !== step.count) return undefined;
   if (selected.length !== step.count) {
-    // Items the source has: more of them than asked is a choice for the player, unless this advancement asks again
-    // later (the surplus is then chosen at those levels, e.g. invocations).
+    // A surplus is ambiguous even if later levels offer the same advancement. The final sheet
+    // cannot establish at which level each option was acquired.
     const owned = pick(o => ownedOption(record, o, step));
-    if (owned.length > step.count && !step.more_later) return undefined;
-    selected = owned.slice(0, step.count);
+    if (owned.length !== step.count) return undefined;
+    selected = owned;
   }
   if (selected.length < step.count) return undefined;
   const decision = { selected };
@@ -197,7 +199,9 @@ function itemGrant(step, recorded, record) {
 }
 
 function asi(step, recorded, record) {
-  const value = recorded.find(a => a.level === step.level)?.value;
+  const atLevel = recorded.filter(a => a.level === step.level);
+  if (atLevel.length > 1) return undefined;
+  const value = atLevel[0]?.value;
   if (value?.type === "asi") {
     // dnd5e stores the whole increase, fixed part included; the decision carries the chosen part only. A record
     // without its increases (an improvement was taken, its values are lost) is left to the player.
@@ -212,8 +216,7 @@ function asi(step, recorded, record) {
     // No usable record: a feat the source has and the new character does not, among those offered.
     if (!step.allow_feat) return undefined;
     const candidates = (step.feats ?? []).filter(o => !o.owned && meets(optionNames(o), record.feats));
-    const option = candidates.find(o => !meets(optionNames(o), record.originFeats)) ?? candidates[0];
-    return option ? { type: "feat", uuid: option.uuid } : undefined;
+    return candidates.length === 1 ? { type: "feat", uuid: candidates[0].uuid } : undefined;
   }
   // value.feat: { <item id on the source>: <compendium source> }.
   const wanted = new Set();
@@ -221,8 +224,8 @@ function asi(step, recorded, record) {
     for (const n of record.items.get(id) ?? []) wanted.add(n);
     for (const n of namesOf(uuid ? fromUuidSync(uuid) : null)) wanted.add(n);
   }
-  const option = (step.feats ?? []).find(o => meets(optionNames(o), wanted));
-  return option ? { type: "feat", uuid: option.uuid } : undefined;
+  const options = (step.feats ?? []).filter(o => meets(optionNames(o), wanted));
+  return options.length === 1 ? { type: "feat", uuid: options[0].uuid } : undefined;
 }
 
 /** Decision for a dnd5e step (driver description) from the record, or undefined. */
@@ -235,21 +238,23 @@ export function recoverDecision(step, record, { hp } = {}) {
     case "Subclass": {
       if (!record) return undefined;
       const mine = record.subclasses.filter(s => !s.classId || s.classId === step.item?.identifier);
-      const option = (step.options ?? []).find(o => mine.some(s => meets(optionNames(o), s.names)));
-      return option ? { uuid: option.uuid } : undefined;
+      const options = (step.options ?? []).filter(o => mine.some(s => meets(optionNames(o), s.names)));
+      return options.length === 1 ? { uuid: options[0].uuid } : undefined;
     }
     case "HitPoints": {
       // The value the source recorded for this class level; else the requested mode (average or maximum).
-      const recordedValue = recorded.map(a => a.value?.[step.level]).find(v => v !== undefined && v !== null);
-      const v = recordedValue ?? hp;
+      const values = new Set(recorded.map(a => a.value?.[step.level]).filter(v => v !== undefined && v !== null));
+      if (values.size > 1) return undefined;
+      const v = [...values][0] ?? hp;
       if (v === "max") return { [step.level]: step.faces };
       if (v === "avg") return { [step.level]: "avg" };
       return Number.isInteger(v) ? { [step.level]: v } : undefined;
     }
     case "AbilityScoreImprovement": return record ? asi(step, recorded, record) : undefined;
     case "Size": {
-      const size = recorded.map(a => a.value?.size).find(Boolean);
-      return size && step.sizes?.includes(size) ? { size } : undefined;
+      const sizes = new Set(recorded.map(a => a.value?.size).filter(Boolean));
+      const size = [...sizes][0];
+      return sizes.size === 1 && step.sizes?.includes(size) ? { size } : undefined;
     }
     default: return undefined;
   }
