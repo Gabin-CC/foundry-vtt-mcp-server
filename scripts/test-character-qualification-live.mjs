@@ -74,7 +74,7 @@ try{
   async function sheet(d){
     const s=await nativeSheetData(session,d);
     if(s.id!==d._id||!s.native_completion||s.native_completion.database_calls!==0||s.native_completion.requires_reconciliation!==false)throw Error("Native read observer absent or nonzero writes");
-    return prepared(s);
+    return prepared(s,d);
   }
   for(const row of rows){
     const start=Date.now();
