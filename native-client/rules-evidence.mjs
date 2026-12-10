@@ -78,9 +78,9 @@ function grantFindings(actor, root, official, saved) {
     const candidates = Array.from(actor.items).filter(i => sourceRefs(i).length === 1 && sourceRefs(i)[0] === uuid);
     if (!ids.length) {
       // Candidate item can be validly present but lacking the historical link, especially imported actors.
-      out.push(diag(candidates.length ? "native_grant_record_missing" : "native_mandatory_grant_absent",
-        candidates.length ? S.UNKNOWN : S.FAIL, ADV, root, { ...extra, observed: { candidate_count: candidates.length },
-          history: candidates.length ? "MISSING" : "CONFLICTING" }));
+      out.push(diag(candidates.length ? "native_grant_record_missing" : "native_mandatory_grant_unproven",
+        S.UNKNOWN, ADV, root, { ...extra, observed: { candidate_count: candidates.length },
+          history: "MISSING" }));
       continue;
     }
     for (const id of ids) {
