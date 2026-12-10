@@ -138,3 +138,45 @@ test("public world selection has one staging flag and preserves read-only loot p
  assert.equal(selectsNativePublicWorld("gm_combat",{},{}),false);
  assert.equal(selectsNativePublicWorld("gm_native_world",{},env),false);
 });
+
+test("retired generic world mutation tool is absent from discovery and refuses direct calls",async()=>{
+ const restore=enableStaging();
+ try{
+   const {TOOLS}=await import("../src/tool-definitions.mjs");
+   assert.equal(TOOLS.some(t=>t.name==="gm_native_world"),false);
+   const fs=fixture();let calls=0;
+   fs.doc=async()=>{calls++;throw Error("unexpected access");};
+   for(const profile of ["focused","legacy"]){
+     const result=await handleTool(fs,{name:"gm_native_world",arguments:{domain:"combat",request:{operation:"next"}}},{profile});
+     assert.equal(result.isError,true);assert.match(result.content[0].text,/retired/i);
+   }
+   assert.equal(calls,0);
+ }finally{restore();}
+});
+test("extended public routes resolve exact references without sending writes",async()=>{
+ const fs=fixture(),npc={_id:id("n"),name:"NPC",type:"npc"},playlist={_id:id("p"),name:"Playlist",sounds:[{_id:id("m"),name:"Track"}]},deck={_id:id("d"),name:"Deck"},hand={_id:id("h"),name:"Hand"};
+ fs.doc=async(action,type)=>{
+   assert.equal(action,"get");
+   return ({Scene:[scene],Token:[token],Combat:[combat],RollTable:[table],Playlist:[playlist],Cards:[deck,hand],Actor:[npc]})[type]??[];
+ };
+ const plan=(name,args)=>planNativePublicWorld(fs,name,args);
+ assert.deepEqual(await plan("gm_combat",{action:"end",combat:combat._id,confirm:true}),{domain:"combat",request:{operation:"end",combatId:combat._id,confirm:true}});
+ assert.deepEqual(await plan("gm_combat",{action:"begin"}),{domain:"combat",request:{operation:"begin",combatId:combat._id}});
+ assert.deepEqual(await plan("gm_scene",{action:"activate",scene:scene._id}),{domain:"scene",request:{sceneId:scene._id}});
+ assert.deepEqual(await plan("gm_music",{action:"repeat",playlist:playlist._id,sound:playlist.sounds[0]._id,repeat:true}),{domain:"playlist",request:{operation:"repeat",playlistId:playlist._id,soundId:playlist.sounds[0]._id,repeat:true}});
+ assert.deepEqual(await plan("cards",{action:"flip",from:deck._id,cards:[id("x")],face:0}),{domain:"cards",request:{operation:"flip",fromId:deck._id,cardIds:[id("x")],face:0}});
+ const itemUuid="Compendium.world.items.Item."+id("i"),actorUuid="Compendium.world.actors.Actor."+id("a");
+ assert.deepEqual(await plan("add_from_compendium",{actor:npc._id,entries:[{uuid:itemUuid}]}),{domain:"import",request:{operation:"import",sourceUuid:itemUuid,actorId:npc._id}});
+ assert.deepEqual(await plan("add_from_compendium",{entries:[{uuid:actorUuid}]}),{domain:"import",request:{operation:"world_actor",sourceUuid:actorUuid}});
+ assert.deepEqual(await plan("add_from_compendium",{entries:[{scroll:itemUuid}]}),{domain:"import",request:{operation:"scroll",sourceUuid:itemUuid}});
+ await assert.rejects(plan("add_from_compendium",{entries:[{uuid:itemUuid,quantity:2}]}),/one item/);
+ await assert.rejects(plan("gm_combat",{action:"end",confirm:false}),/confirm/);
+});
+test("world request mutation classification never classifies recursive roll/import as read",async()=>{
+ const {nativeRequestMayWrite}=await import("../src/world-transaction.mjs");
+ for(const [domain,operation] of [["combat","status"],["table","show"],["cards","list"],["playlist","list"]])
+   assert.equal(nativeRequestMayWrite({kind:"world",domain,request:{operation}}),false);
+ for(const [domain,operation] of [["combat","end"],["table","roll"],["table","draw"],["cards","flip"],["playlist","repeat"],["scene","activate"],["import","world_actor"],["import","scroll"]])
+   assert.equal(nativeRequestMayWrite({kind:"world",domain,request:{operation}}),true);
+ assert.equal(nativeRequestMayWrite({kind:"world",domain:"unknown",request:{}}),true);
+});
