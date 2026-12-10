@@ -440,14 +440,20 @@ test("import par nom sans compendium : types ambigus → message listant les can
 });
 
 // ------------------------------------------------------------------ 5/6. rest et give_loot
-function restWorld() {
+function restWorld(role = 1) {
   const abilities = Object.fromEntries(["str", "dex", "con", "int", "wis", "cha"].map(k => [k, { value: 10 }]));
   const actor = { _id: OWN, name: "My Hero", type: "character", ownership: { default: 0, [PLAYER]: 3 },
     system: { abilities, attributes: { hp: { value: 3, max: 10 } }, currency: { gp: 0 }, spells: {} }, items: [], effects: [] };
-  return fakeWorld({ role: 1, docs: { Actor: [actor], User: [{ _id: GM, name: "GM", role: 4 }, { _id: PLAYER, name: "Player", role: 1 }] } });
+  return fakeWorld({ role, userId: role === 4 ? GM : PLAYER, docs: { Actor: [actor], User: [{ _id: GM, name: "GM", role: 4 }, { _id: PLAYER, name: "Player", role: 1 }] } });
 }
+test("legacy player cannot grant loot to their own character", async () => {
+  const {session,writes}=restWorld();
+  assert.equal((await call(session,"give_loot",{actor:"My Hero",currency:{gp:5}})).error,true);
+  assert.deepEqual(writes,[]);
+});
+
 test("give_loot : mode du message (MJ)", async () => {
-  const { session, writes } = restWorld();
+  const { session, writes } = restWorld(4);
   await call(session, "give_loot", { actor: "My Hero", currency: { gp: 5 }, mode: "mj" });
   const chat = writes.find(w => w.type === "ChatMessage").op.data[0];
   assert.deepEqual(chat.whisper.sort(), [GM, PLAYER].sort());
@@ -458,7 +464,7 @@ test("give_loot : poids en kg si l'option métrique est active (lb converties ÷
   assert.deepEqual(lootWeight(3, "lb", true), { value: 1.5, units: "kg" });
   assert.deepEqual(lootWeight(2, "kg", false), { value: 4, units: "lb" });
   assert.deepEqual(lootWeight(undefined, undefined, false), { value: 0, units: "lb" });
-  const { session, writes } = restWorld();
+  const { session, writes } = restWorld(4);
   const before = { ...dnd.UNITS };
   Object.assign(dnd.UNITS, { weight: true, at: Date.now() });
   try {

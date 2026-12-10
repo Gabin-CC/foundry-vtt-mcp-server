@@ -120,6 +120,8 @@ async function handleToolLocked(fs, params, context) {
   if(stagedWorld && (replyOnly || sharedRulesOnly(fs,context.rulesAudience) || !stagingWorldEnabled(fs)))return {isError:true,content:[{type:"text",text:"Native world staging unavailable."}]};
   if (!stagedWorld && !sharedRulesOnly(fs, context.rulesAudience)) {
     const tool = TOOLS.find(t => t.name === params.name);
+    if (!tool && profile === "legacy") return {isError:true,content:[{type:"text",text:message(`Unknown tool: ${params.name}`, `Outil inconnu : ${params.name}`)}]};
+    if (profile === "legacy" && tool?.gm && Number(fs.user?.role)<3) return {isError:true,content:[{type:"text",text:message("This tool is restricted to Gamemaster or Assistant Gamemaster accounts.", "Outil réservé aux comptes MJ ou assistant MJ.")}]};
     if (!tool || !toolVisible(tool, fs, context.rulesAudience, profile))
       return { isError: true, content: [{ type: "text", text: message("Tool unavailable in this profile.", "Outil indisponible dans ce profil.") }] };
   }

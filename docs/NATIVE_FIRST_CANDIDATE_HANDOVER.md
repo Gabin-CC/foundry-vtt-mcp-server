@@ -81,3 +81,6 @@ FOUNDRY_NATIVE_CATALOGUE_PATH must point to operator-reviewed local JSON (not pr
 8. No server test, no production deployment, no merge. CI success alone does not close these gates.
 
 See NATIVE_FIRST_CANDIDATE_SERVER_RECIPE.md for required test matrix.
+
+### Compatibility refinement
+Initial legacy restriction caused combined CI failures in privacy and old player loot/upload tests. Preserve explicit legacy read-only get_compendium_entry/search_text/find_references with existing permission filtering and bilingual errors; retain loot/upload as GM operations. Existing positive mutation fixtures now run as GM and a player-denial regression is added. No privacy assertions removed. Focused discovery unchanged.
