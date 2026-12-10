@@ -11,6 +11,43 @@ import { replacementOptions, beginReplacement, finishReplacement, completeReplac
 
 const sessions = new Set();
 const stoppedManagers = new WeakSet();
+
+// Exact source permission and native validation for both pool and dropped options.
+// Repeatability is native document metadata; independent 2024 restrictions remain Agent 2's responsibility.
+export async function validateNativeItemChoices(flow, selected, offered, {resolve=uuid=>fromUuid(uuid),user=game.user}={}) {
+  const errors=[], seen=new Set(), allowed=new Set(offered.map(o=>o.uuid));
+  const adv=flow.advancement;
+  for (const uuid of selected) {
+    if (!allowed.has(uuid)) {errors.push("Item is not offered by this choice");continue;}
+    const item=await resolve(uuid);
+    if (!item || item.uuid!==uuid || !item.testUserPermission(user,"OBSERVER")) {errors.push("Native item choice unavailable");continue;}
+    if (seen.has(uuid) && !(item.type==="feat" && item.system.prerequisites?.repeatable===true)) {
+      errors.push("The same non-repeatable item is chosen twice");continue;
+    }
+    seen.add(uuid);
+    try {
+      if (adv._validateItemType(item)===false) throw new Error("Native item type refused");
+      const restriction=adv.configuration.restriction?.level;
+      if (item.type==="spell" && ["available","availableNoCantrips"].includes(restriction)) {
+        const max=flow._maxSpellSlotLevel();
+        if (!Number.isFinite(max) || item.system.level>max || (restriction==="availableNoCantrips" && item.system.level===0))
+          throw new Error("Native spell level not allowed");
+      }
+      const ok=item.system.assertPrerequisites?.(adv.actor,{level:flow.featureLevel,throwError:true});
+      if (ok!==undefined && ok!==true) throw new Error("Native prerequisites not met");
+    } catch(e) {errors.push(e.message);}
+  }
+  return errors;
+}
+async function readableOptions(options) {
+  const result=[];
+  for(const option of options) {
+    const doc=await fromUuid(option.uuid);
+    if(doc?.uuid===option.uuid && doc.testUserPermission(game.user,"OBSERVER"))
+      result.push({...option,...(doc.type==="feat" ? {repeatable:doc.system.prerequisites?.repeatable===true}: {})});
+  }
+  return result;
+}
 let installed = false;
 
 export async function installAdvancementDriver({ timeoutMs = 60000 } = {}) {
@@ -355,16 +392,16 @@ export async function describeStep(step) {
         const context = await flow._prepareContentContext({}, {});
         const sections = [...(context.sections ?? [])];
         const current = sections.find(s => s.isCurrentLevel);
-        d.pool = (current?.items ?? []).filter(i => !i.dropped).map(i => ({ uuid: i.uuid, name: i.name }));
+        d.pool = await readableOptions((current?.items ?? []).filter(i => !i.dropped).map(i => ({ uuid: i.uuid, name: i.name })));
         d.replacement_allowed = !!context.replaceable;
         d.replacement_selected = !context.noReplacement;
-        d.replacement_options = context.replaceable ? replacementOptions(adv, flow.level, sections) : [];
+        d.replacement_options = context.replaceable ? await readableOptions(replacementOptions(adv, flow.level, sections)) : [];
         d.spell_abilities = [...(adv.configuration.spell?.ability ?? [])];
         d.allow_other_compendium_items = !!config.allowDrops;
         if (config.allowDrops) {
           const browse = await captureBrowse(flow);
           const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
-          const found = resolved.kept.map(entry);
+          const found = await readableOptions(resolved.kept.map(entry));
           if (resolved.superseded.length) d.superseded = resolved.superseded;
           d.compendium_limit = browse?.selection?.max ?? null;
           // The browser filters spell lists by identifier, while the advancement's own check (used when an item is
@@ -395,14 +432,15 @@ export async function describeStep(step) {
         break;
       }
       case "ItemGrant":
-        d.items = config.items.map(i => ({ uuid: i.uuid, name: fromUuidSync(i.uuid)?.name ?? i.uuid, optional: !!(config.optional || i.optional) }));
+        d.items = await readableOptions(config.items.map(i => ({ uuid: i.uuid, name: fromUuidSync(i.uuid)?.name ?? i.uuid, optional: !!(config.optional || i.optional) })));
+        if (config.items.some(i=>!(config.optional || i.optional) && !d.items.some(o=>o.uuid===i.uuid))) throw new Error("A mandatory native grant is unavailable");
         d.spell_abilities = config.spell?.ability ?? [];
         d.decision = { selected: "array of UUIDs from items (all mandatory ones)", ability: "spellcasting ability if several" };
         break;
       case "Subclass": {
         const browse = await captureBrowse(flow);
         const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
-        d.options = resolved.kept.map(entry);
+        d.options = await readableOptions(resolved.kept.map(entry));
         if (resolved.superseded.length) d.superseded = resolved.superseded;
         // A subclass document without any ItemGrant gives nothing at subclass levels (importer-only content): say so.
         for (const option of d.options) {
@@ -423,7 +461,7 @@ export async function describeStep(step) {
         if (adv.allowFeat) {
           const browse = await captureBrowse(flow);
           const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
-          d.feats = resolved.kept.map(entry);
+          d.feats = await readableOptions(resolved.kept.map(entry));
           if (resolved.superseded.length) d.superseded = resolved.superseded;
           // Feats the actor already has (same source document or identifier).
           const ownedSources = new Set(adv.actor.items.map(i => i._stats?.compendiumSource).filter(Boolean));
@@ -488,19 +526,7 @@ export async function validateDecision(step, value, d) {
       if (!Array.isArray(selected)) return ["selected must be an array of UUIDs"];
       if (selected.length > d.count) errors.push(`${selected.length} items chosen, ${d.count} allowed`);
       if (selected.length < d.count) errors.push(`${d.count - selected.length} choice(s) missing`);
-      if (new Set(selected).size !== selected.length) errors.push("the same item is chosen twice");
-      const pool = new Set(d.pool.map(p => p.uuid));
-      const compendium = new Set((d.compendium ?? []).map(p => p.uuid));
-      for (const uuid of selected) {
-        if (pool.has(uuid)) continue;
-        if (!compendium.has(uuid)) { errors.push(`${uuid} is not offered by this choice`); continue; }
-        // Same checks as ItemChoiceFlow#_onDrop for an item that is not in the pool.
-        const item = await fromUuid(uuid);
-        try {
-          adv._validateItemType(item);
-          item.system.assertPrerequisites?.(adv.actor, { level: flow.featureLevel, throwError: true });
-        } catch (e) { errors.push(`${item?.name ?? uuid}: ${e.message}`); }
-      }
+      errors.push(...await validateNativeItemChoices(flow,selected,[...d.pool,...(d.compendium ?? [])]));
       if (d.spell_abilities.length > 1 && !value.ability) errors.push("spellcasting ability required");
       if (value.ability !== undefined && !d.spell_abilities.includes(value.ability)) errors.push(`ability must be one of ${d.spell_abilities.join(", ")}`);
       break;
@@ -510,19 +536,20 @@ export async function validateDecision(step, value, d) {
       if (!Array.isArray(selected)) return ["selected must be an array of UUIDs"];
       const items = new Map(d.items.map(i => [i.uuid, i]));
       if (new Set(selected).size !== selected.length) errors.push("the same item is chosen twice");
-      for (const uuid of selected) if (!items.has(uuid)) errors.push(`${uuid} is not granted by this advancement`);
+      for (const uuid of selected) if (!items.has(uuid) || !(await readableOptions([{uuid}])).length) errors.push("Item is not an available native grant");
       for (const i of d.items) if (!i.optional && !selected.includes(i.uuid)) errors.push(`${i.name} is mandatory`);
       if (d.spell_abilities.length > 1 && !d.spell_abilities.includes(value.ability)) errors.push(`ability must be one of ${d.spell_abilities.join(", ")}`);
       break;
     }
     case "Subclass":
-      if (!d.options.some(o => o.uuid === value.uuid)) errors.push(`${value.uuid} is not a subclass offered for ${d.item.name}`);
+      if (!d.options.some(o => o.uuid === value.uuid) || !(await readableOptions([{uuid:value.uuid}])).length) errors.push("Subclass is not an available native option");
       break;
     case "AbilityScoreImprovement": {
       if (value.type === "feat") {
         if (!d.allow_feat) { errors.push("a feat is not allowed here"); break; }
         if (!d.feats.some(f => f.uuid === value.uuid)) { errors.push(`${value.uuid} is not an offered feat`); break; }
         const item = await fromUuid(value.uuid);
+        if (!item || item.uuid!==value.uuid || !item.testUserPermission(game.user,"OBSERVER")) {errors.push("Feat unavailable");break;}
         const ok = item.system.assertPrerequisites?.(adv.actor, { showMessage: false });
         if (ok !== undefined && ok !== true) errors.push(`${item.name}: prerequisites not met`);
       } else if (value.type === "asi") {
