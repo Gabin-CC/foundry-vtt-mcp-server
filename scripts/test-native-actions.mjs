@@ -188,3 +188,39 @@ test("dispatch: the engine parameter is gone and nothing runs without the native
     assert.match(await call(name, args), /disabled/, name);
   }
 });
+
+test("native activity decisions are explicit and fail closed", async () => {
+  const { selectActivity, activitySupported, ownedCachedSpell, withNativeCastChoice } = await import("../native-client/activity-decisions.mjs");
+  const a = { id: "a", name: "Éclair", type: "attack", canUse: true };
+  const b = { id: "b", name: "Eclair", type: "save", canUse: true };
+  const hidden = { id: "c", name: "Hidden", type: "heal", canUse: false };
+  const spell = { id: "spell", name: "Spell", isOwner: true, type: "spell", system: { activities: [a,b,hidden] } };
+  const owner = { items: new Map([[spell.id, spell]]) }; spell.parent = owner;
+  assert.equal(selectActivity(spell).result.status, "decision_required");
+  assert.deepEqual(selectActivity(spell).result.step.options.map(x => x.id), ["a","b"]);
+  assert.equal(selectActivity(spell,"eclair").result.status,"invalid_decision");
+  assert.equal(selectActivity(spell,"c").result.status,"invalid_decision");
+  assert.equal(selectActivity(spell,"a").activity,a);
+  assert.equal(activitySupported({type:"forward"}),false);
+  assert.equal(activitySupported({type:"unknown"}),false);
+  assert.equal(activitySupported({type:"cast"},{linked:true}),false);
+  const parent = { id:"cast", type:"cast", item:{id:"wand"}, cachedSpell:spell };
+  assert.equal(ownedCachedSpell(parent,owner),spell);
+  assert.equal(ownedCachedSpell({},owner),null);
+  assert.equal(ownedCachedSpell(parent,{}),null);
+  assert.equal(selectActivity(spell,undefined,{parent}).result.step.type,"cast_activity");
+  class Dialog { static async create() { throw Error("original"); } }
+  const original = Dialog.create;
+  let calls = 0;
+  await withNativeCastChoice(Dialog,spell,b,async () => {
+    calls++;
+    assert.equal(await Dialog.create(spell),b);
+    await assert.rejects(Dialog.create({}), /Unexpected/);
+  });
+  assert.equal(calls,1);
+  assert.equal(Dialog.create,original);
+  await assert.rejects(withNativeCastChoice(Dialog,spell,b,async () => { b.canUse=false; return Dialog.create(spell); }), /no longer/);
+  assert.equal(Dialog.create,original);
+  assert.equal(validateNativeUse({actor:"a",item:"i",cast_activity:"b"}).castActivityRef,"b");
+  assert.throws(()=>validateNativeUse({actor:"a",item:"i",cast_activity:42}),/cast_activity/);
+});

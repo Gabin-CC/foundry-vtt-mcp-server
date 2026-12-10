@@ -68,7 +68,8 @@ export const TOOL_DEFINITIONS = [
   { name: "use_item", description: "Utilise un objet/sort/aptitude d'un acteur avec Activity#use de dnd5e sans fenêtre : consommation, emplacements, concentration, carte de chat ; puis attaque, dégâts, soins ou jets de sauvegarde des cibles possédées par les méthodes de l'activité. Avec targets, renvoie une proposition à valider avec apply_damage. Les activités enchant, summon, transform, teleport et order sont refusées (canevas ou fenêtre de choix).",
     inputSchema: { type: "object", required: ["actor", "item"], properties: {
       actor: { type: "string" }, item: { type: "string", description: "Nom ou _id de l'objet/sort sur l'acteur" },
-      activity: { type: "string", description: "Nom ou _id de l'activité si l'objet en a plusieurs" },
+      activity: { type: "string", description: "Nom unique ou ID de l’activité ; choix structuré si nécessaire" },
+      cast_activity: { type: "string", description: "ID de l’activité du sort natif lié à Cast (cache existant)" },
       slot_level: { type: "number", description: "Niveau d'emplacement (sort lancé à plus haut niveau, ou activité qui dépense un emplacement de sort)" },
       slot: { type: "string", description: "Clé d'emplacement dnd5e (spell1…spell9, pact) parmi ceux que dnd5e propose pour ce sort ; exclusif avec slot_level" },
       advantage: { type: "boolean" }, disadvantage: { type: "boolean" }, versatile: { type: "boolean", description: "Arme polyvalente à deux mains" },

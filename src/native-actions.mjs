@@ -80,16 +80,17 @@ export function validateNativeRest(a) {
 }
 
 export function validateNativeUse(a) {
-  only(a, ["actor", "item", "activity", "slot_level", "slot", "advantage", "disadvantage", "versatile", "consume", "targets", "mode"], "use_item");
+  only(a, ["actor", "item", "activity", "cast_activity", "slot_level", "slot", "advantage", "disadvantage", "versatile", "consume", "targets", "mode"], "use_item");
   boolean(a, "advantage", "disadvantage", "versatile", "consume");
   if (a.slot_level !== undefined && (!Number.isInteger(a.slot_level) || a.slot_level < 1 || a.slot_level > 9)) throw new Error("slot_level must be an integer from 1 to 9");
   if (a.slot !== undefined && (typeof a.slot !== "string" || !/^[a-z]+\d?$/.test(a.slot) || a.slot.length > 20)) throw new Error("slot must be a dnd5e spell slot key (spell1…spell9, pact)");
   if (a.slot !== undefined && a.slot_level !== undefined) throw new Error("Give slot_level or slot, not both");
   if (a.activity !== undefined) text(a.activity, "activity", 100);
+  if (a.cast_activity !== undefined) text(a.cast_activity, "cast_activity", 100);
   if (a.targets !== undefined && (!Array.isArray(a.targets) || a.targets.length > 20 || a.targets.some(t => typeof t !== "string" || !t.trim() || t.length > 200))) {
     throw new Error("targets must list at most 20 token or actor references");
   }
-  return { action: "use", activityRef: a.activity, ...(a.slot ? { slot: a.slot } : {}), ...(a.slot_level ? { slotLevel: a.slot_level } : {}),
+  return { action: "use", activityRef: a.activity, ...(a.cast_activity !== undefined ? { castActivityRef: a.cast_activity } : {}), ...(a.slot ? { slot: a.slot } : {}), ...(a.slot_level ? { slotLevel: a.slot_level } : {}),
     consume: a.consume !== false, advantage: a.advantage === true, disadvantage: a.disadvantage === true, versatile: a.versatile === true,
     mode: mode(a.mode) };
 }
