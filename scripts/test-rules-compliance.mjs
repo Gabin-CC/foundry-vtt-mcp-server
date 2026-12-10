@@ -4,7 +4,7 @@ import { STATUS as S, checkClassProgress, checkProvenance, checkFeatPrerequisite
   checkFeatAbility, checkFeatRepeat, checkFeatCategory, checkAbilityIncrease, checkMandatoryGrant,
   checkHistoricalChoices, checkPreparedCount, checkSpellAccess, checkSpellReplacement,
   checkEquipmentContext, auditCurrentSheet, report } from "../native-client/rules-compliance.mjs";
-import { classProgressPreflight } from "../native-client/rules-preflight.mjs";
+import { classProgressPreflight, classFacts, CLASS_PRIMARY } from "../native-client/rules-preflight.mjs";
 const uuid = n => "Compendium.dnd5e.classes24.Item." + n.repeat(16);
 const cls = (n, keys, all = true) => ({ uuid: uuid(n), edition: "2024", primary: { keys, all } });
 const fighter = cls("f", ["str","dex"], false), paladin = cls("p", ["str","cha"]),
@@ -97,12 +97,12 @@ test("equipment not trained: no automatic prohibition; aggregate does not certif
 });
 test("native adapter: read-only, scoped canonical lookup, refuses before manager on unknown or illegal", async () => {
   const previousGame = globalThis.game, previousFrom = globalThis.fromUuid;
-  const item = (n, keys, all = true) => ({ uuid: uuid(n), identifier: n, type: "class", pack: "test",
+  const item = (n, keys, all = true) => ({ uuid: uuid(n), identifier: n === "f" ? "fighter" : "paladin", type: "class", pack: "test",
     system: { source: { rules: "2024" }, primaryAbility: { value: new Set(keys), all } },
     _source: { system: { source: { rules: "2024" } } },
     testUserPermission: user => user.id === "owner" });
   const f = item("f", ["str","dex"], false), p = item("p", ["str","cha"]);
-  const actor = { itemTypes: { class: [{ uuid: "Actor.x.Item.y", identifier: "f", _stats: { compendiumSource: f.uuid } }] },
+  const actor = { itemTypes: { class: [{ uuid: "Actor.x.Item.y", identifier: "fighter", _stats: { compendiumSource: f.uuid } }] },
     system: { details: { level: 4 }, abilities: { str: { value: 13 }, cha: { value: 12 }, dex: { value: 10 } } },
     _source: { system: { abilities: { str: { value: 13 }, cha: { value: 12 }, dex: { value: 10 } } } } };
   const before = JSON.stringify(actor);
@@ -185,4 +185,20 @@ test("native evidence: legacy pack, inaccessible source, same UUID mismatch and 
   result = await auditNativeEvidence(actor, { user, resolve: async u => lookup.get(u), limit: 1 });
   assert.ok(result.diagnostics.some(d => d.code === "native_source_identity_mismatch"));
   assert.ok(result.diagnostics.some(d => d.code === "native_evidence_limit_reached"));
+});
+
+test("reviewed primary constraints: thirteen classes, no missing-data waiver and no contradictory native metadata", () => {
+  assert.equal(Object.keys(CLASS_PRIMARY).length,13);
+  for (const [identifier,rule] of Object.entries(CLASS_PRIMARY)) {
+    const doc = { identifier, uuid: uuid("x"), _source: { system: { source: { rules: "2024" } } }, system: {} };
+    const f = classFacts(doc), keys = rule.split(/[|&]/);
+    assert.deepEqual(f.primary.keys,keys);
+    assert.equal(f.primary.all,!rule.includes("|"));
+    const scores = Object.fromEntries(keys.map(k => [k,13]));
+    assert.equal(checkClassProgress({level: 2,classes:[f],incoming:f,abilities:scores,adding:true}).status,S.OK);
+    assert.equal(checkClassProgress({level: 2,classes:[f],incoming:f,abilities:Object.fromEntries(keys.map(k=>[k,12])),adding:true}).status,S.FAIL);
+    doc.system.primaryAbility = {value:new Set(["con"]),all:true};
+    assert.equal(classFacts(doc).primary,null);
+  }
+  assert.equal(classFacts({identifier:"unknown",system:{},_source:{system:{source:{rules:"2024"}}}}).primary,undefined);
 });
