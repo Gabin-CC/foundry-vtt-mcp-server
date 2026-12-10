@@ -1,3 +1,4 @@
+import { observePromises, localLifecycleTargets } from "./world-lifecycle-observation.mjs";
 // Fixed typed worker entry; only invoked through existing nativeOperation, no arbitrary code.
 import { executeWorldCombat } from "./world-combat.mjs";
 import { executeWorldTable, executeWorldCards, executeWorldPlaylist } from "./world-misc.mjs";
@@ -8,6 +9,8 @@ export async function runWorldAction(request){
   const a=request.payload;
   if(!a||typeof a!=="object"||Array.isArray(a))throw new Error("Native world payload required");
   const runtime=globalThis.game;
+  const targets=localLifecycleTargets(runtime,globalThis.CONFIG,request.domain,a);
+  const dispatch=async()=>{
   let result;
   switch(request.domain){
     case "combat":result=await executeWorldCombat(a);break;
@@ -26,9 +29,21 @@ export async function runWorldAction(request){
     }
     default:throw new Error("Unknown native world domain");
   }
+  return result;
+  };
+  const {result,lifecycle}=await observePromises(dispatch,targets);
+  // Re-read the native cachedSpell getter after tracked local promises have settled.
+  if(request.domain==="import"&&a.actorId&&result?.id){
+    const actor=runtime.actors.get(a.actorId),item=actor?.items.get(result.id);
+    if(!item)throw new Error("Native imported item no longer observed");
+    result.cached=[...(item.system?.activities??[])].filter(x=>x.type==="cast").map(x=>{
+      const matches=[...actor.items].filter(i=>i.getFlag?.("dnd5e","cachedFor")===x.relativeUUID);
+      return {activityId:x.id??x._id,observedCacheId:x.cachedSpell?.id??null,matchingCaches:matches.length};
+    });
+  }
   if(["read","evaluated"].includes(result?.status))return result;
   // No completion barrier proved yet. Do not return an apparent successful commit to MCP.
   if(result?.status!=="committed")throw new Error("Native action outcome unrecognized");
   const {status,...observation}=result;
-  return {status:"observed_unqualified",observation};
+  return {status:"observed_unqualified",observation:{...observation,lifecycle}};
 }

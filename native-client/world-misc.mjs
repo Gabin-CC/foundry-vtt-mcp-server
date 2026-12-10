@@ -45,13 +45,14 @@ async function tableReference(uuid,runtime,resolve){
   if(!doc||doc.uuid!==uuid||doc.documentName!=="RollTable"||!doc.testUserPermission?.(runtime.user,"OBSERVER"))throw new Error("Table not available");
   return doc;
 }
-async function authorizeGraph(table,runtime,resolve,{write=false,visited=new Set(),depth=0}={}){
+async function authorizeGraph(table,runtime,resolve,{write=false,visited=new Set(),depth=0,budget={count:0}}={}){
   if(depth>5||visited.has(table.uuid))throw new Error("Nested table cycle or depth limit");
-  if(visited.size>=100)throw new Error("Table graph too large");
+  if(++budget.count>100)throw new Error("Table graph too large");
   visited.add(table.uuid);
   if(write&&!table.pack&&!table.replacement&&!table.canUserModify?.(runtime.user,"update"))throw new Error("Table draw not authorized");
   const player=![3,4].includes(Number(runtime.user?.role));
   for(const result of table.results){
+    if(++budget.count>1000)throw new Error("Table result graph too large");
     const ref=result.documentUuid;
     if(!ref)continue;
     // Player documentary references and enriched inline content need separate confidentiality proof.
@@ -60,7 +61,7 @@ async function authorizeGraph(table,runtime,resolve,{write=false,visited=new Set
     const doc=await resolve(ref);
     if(!doc||doc.uuid!==ref||!doc.testUserPermission?.(runtime.user,"OBSERVER"))throw new Error("Table result reference unavailable");
     if(doc.pack&&!runtime.packs?.get(doc.pack)?.testUserPermission?.(runtime.user,"OBSERVER"))throw new Error("Table result pack unavailable");
-    if(doc.documentName==="RollTable")await authorizeGraph(doc,runtime,resolve,{write,visited,depth:depth+1});
+    if(doc.documentName==="RollTable")await authorizeGraph(doc,runtime,resolve,{write,visited,depth:depth+1,budget});
   }
   visited.delete(table.uuid);
 }
@@ -85,9 +86,10 @@ export async function executeWorldTable(a,runtime=globalThis.game,resolve=global
   const n=count(a.count??1);
   if(a.operation==="roll"&&(n!==1||a.chat!==undefined||a.mode!==undefined))throw new Error("Roll is one non-publishing evaluation");
   if(a.operation==="roll"&&!table.formula)throw new Error("Table formula required for non-persisting evaluation");
-  const options={recursive:true,displayChat:a.chat===true,messageMode:a.mode??"self"};
-  const result=a.operation==="roll"?await call(table,"roll",{recursive:true,normalize:false}):n===1?await call(table,"draw",options):await call(table,"drawMany",n,options);
+  const options={recursive:!player,displayChat:a.chat===true,messageMode:a.mode??"self"};
+  const result=a.operation==="roll"?await call(table,"roll",{recursive:!player,normalize:false}):n===1?await call(table,"draw",options):await call(table,"drawMany",n,options);
   if(!result?.roll||!Array.isArray(result.results))throw new Error("Native draw result unavailable; inspect Foundry before retrying");
+  if(player&&result.results.some(r=>r.documentUuid||/[@<]/.test(String(r.description??r.text??"")+String(r.name??""))))throw new Error("Player table result not safe to disclose");
   return {status:a.operation==="roll"?"evaluated":"committed",tableId:table.id,roll:{total:result.roll.total,formula:result.roll.formula},results:result.results.map(view)};
 }
 
@@ -97,11 +99,12 @@ export async function executeWorldCards(a, runtime = globalThis.game, constants 
   if(![1,2,3,4].includes(Number(runtime?.user?.role)))throw new Error("Authenticated user required");
   if(a.operation==="list"){
     const stacks=a.fromId?[get(runtime.cards,a.fromId,runtime)]:[...runtime.cards].filter(s=>s.testUserPermission?.(runtime.user,"OBSERVER"));
-    return {status:"read",stacks:stacks.map(s=>({id:s.id,name:s.name,type:s.type,...(a.fromId&&(!player||s.isOwner)&&s.type!=="deck"?{cards:[...s.cards].map(c=>c.showFace?{id:c.id,name:c.currentFace?.name??c.name}:{id:c.id,hidden:true})}:{})}))};
+    return {status:"read",stacks:stacks.map(s=>({id:s.id,name:s.name,type:s.type,...(a.fromId&&(!player||s.isOwner)&&s.type!=="deck"?{cards:[...s.cards].map(c=>c.showFace?{id:c.id,name:c.currentFace?.name??c.name}:{...(!player?{id:c.id}:{}),hidden:true})}:{})}))};
   }
-  if(player)throw new Error("Player card mutations pending privacy and native chat qualification");
+  if(player&&!["flip","pass","discard","shuffle"].includes(a.operation))throw new Error("Player card mutation pending privacy and native chat qualification");
   if(a.operation==="flip"){
     const stack=get(runtime.cards,a.fromId,runtime,true);
+    if(player&&(!stack.isOwner||stack.type!=="hand"))throw new Error("Player may flip only cards in own hand");
     const ids=uniqueIds(a.cardIds);
     if(a.face!==undefined&&a.face!==null&&(!Number.isSafeInteger(a.face)||a.face<0))throw new Error("Invalid card face");
     const cards=ids.map(id=>get(stack.cards,id,runtime,true));
@@ -112,6 +115,7 @@ export async function executeWorldCards(a, runtime = globalThis.game, constants 
   if (!["shuffle", "recall", "draw", "deal", "pass", "discard"].includes(a.operation)) throw new Error("Unknown card operation");
   const from = get(runtime.cards, a.fromId, runtime, true);
   const op = a.operation;
+  if(player&&(!from.isOwner||from.type==="deck"))throw new Error("Player may modify only own non-deck stacks");
   const allowed = ["operation", "fromId", ...(["draw", "deal"].includes(op) ? ["toIds", "number", "how"]
     : ["pass", "discard"].includes(op) ? ["toIds", "cardIds"] : [])];
   only(a, [...allowed,"faceDown"]);
@@ -122,6 +126,7 @@ export async function executeWorldCards(a, runtime = globalThis.game, constants 
     ack(await call(from, op, quiet));
   } else {
     const targets = uniqueIds(a.toIds, 20).map(id => get(runtime.cards, id, runtime, true));
+    if(player&&targets.some(t=>!t.isOwner||t.type==="deck"))throw new Error("Player card destination not owned");
     if (targets.some(t => t.id === from.id) || (op !== "deal" && targets.length !== 1)) throw new Error("Invalid card destination");
     if (op === "discard" && targets[0].type !== "pile") throw new Error("Explicit discard pile required");
     if (op === "draw" || op === "deal") {
@@ -136,6 +141,7 @@ export async function executeWorldCards(a, runtime = globalThis.game, constants 
     } else {
       const ids = uniqueIds(a.cardIds);
       if (ids.some(id => !from.cards?.get(id))) throw new Error("Card not in source stack");
+      if(player&&ids.some(id=>{const c=from.cards.get(id);return !c.canUserModify?.(runtime.user,"update")||!c.source?.isOwner||!c.source.canUserModify?.(runtime.user,"update");}))throw new Error("Player card origin not authorized");
       const result = await call(from, "pass", targets[0], ids, { ...quiet, action: op });
       if (!Array.isArray(result) || result.length !== ids.length) throw new Error("Incomplete card transfer; inspect Foundry before retrying");
     }

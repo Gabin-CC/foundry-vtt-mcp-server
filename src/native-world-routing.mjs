@@ -57,6 +57,8 @@ export async function planNativeWorld(fs, name, a) {
     }
     const c = a.combat ? refs(selected,a.combat,"Combat") : (()=>{const active=selected.filter(c=>c.active);return active.length===1?active[0]:selected.length===1?selected[0]:null;})();
     if (!c || !ID.test(c._id)) throw new Error("No unique combat; specify combat ID");
+    const opKeys=["action","scene","combat",...(op==="add"?["tokens"]:["remove","initiative"].includes(op)?["combatants"]:op==="set_initiative"?["combatant","initiative"]:op==="end"?["confirm"]:[])];
+    only(a,opKeys);
     const payload={operation:op,combatId:c._id};
     if(op==="add") {
       if(!c.scene)throw new Error("Scene-linked combat required");
@@ -79,7 +81,7 @@ export async function planNativeWorld(fs, name, a) {
     if(match){const pack=match[1]+"."+match[2];const row=refs(await rows(fs,"RollTable",{pack}),match[3],"Table");uuid="Compendium."+pack+".RollTable."+row._id;}
     else uuid="RollTable."+refs(await rows(fs,"RollTable"),ref.replace(/^RollTable\./,""),"Table")._id;
     const payload={operation:op,tableUuid:uuid};
-    if(op==="draw"){payload.count=a.count??1;payload.chat=a.chat??false;payload.mode=messageMode(a.mode);}
+    if(op==="draw"){payload.count=a.count??1;payload.chat=a.chat??false;payload.mode=messageMode(a.mode);if(!["gm","self"].includes(payload.mode))throw new Error("Native staging permits private table chat only");}
     else if(op==="roll" && (a.count!==undefined||a.chat!==undefined||a.mode!==undefined))throw new Error("Roll evaluation takes no draw options");
     else if(["show","reset"].includes(op)&&(a.count!==undefined||a.chat!==undefined||a.mode!==undefined))throw new Error("Unexpected table options");
     return {domain:"table",payload};
@@ -101,6 +103,7 @@ export async function planNativeWorld(fs, name, a) {
     if(["pass","discard","flip"].includes(op))payload.cardIds=list(a.cards,"card IDs").map(ref=>{if(!ID.test(ref))throw new Error("Exact card IDs required in native staging");return ref;});
     if(a.face_down!==undefined)payload.faceDown=a.face_down;
     if(a.face!==undefined)payload.face=a.face;
+    if(a.chat!==undefined&&typeof a.chat!=="boolean")throw new Error("Invalid chat option");
     if(a.chat===true)throw new Error("Card chat notifications not yet qualified; use chat=false");
     return {domain:"cards",payload};
   }
@@ -146,6 +149,8 @@ export async function planNativeWorld(fs, name, a) {
 }
 // Injectable only in tests; no public argument selects a transport or executes JS.
 export async function executeNativeWorld(fs,session,name,args,{guard,invoke=nativeOperation}={}){
+  const stagingWorld=process.env.FOUNDRY_NATIVE_WORLD_STAGING_WORLD_ID;
+  if(!stagingWorld||session.world?.id!==stagingWorld)throw new Error("Native world staging requires explicit matching disposable world ID; no write sent");
   if(!guard){
     try{guard=await import("./world-transaction.mjs");}
     catch{throw new Error("Native world staging requires transaction PR #178; no write sent");}

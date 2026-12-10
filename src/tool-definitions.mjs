@@ -229,5 +229,31 @@ export const TOOL_DEFINITIONS = [
   ...TABLE_TOOLS, ...CARD_TOOLS,
   ...GM_TOOLS,   // GM-only tools are listed only for GM and assistant GM accounts.
 ];
-export const TOOLS = TOOL_DEFINITIONS.map(englishToolMetadata);
+// Existing legacy schema remains unchanged until explicitly selected at server boot.
+export function stagedWorldMetadata(tool){
+  const name=tool.name;
+  if(!["gm_combat","gm_music","roll_table","cards","add_from_compendium","give_loot","gm_scene"].includes(name))return tool;
+  const t=structuredClone(tool),p=t.inputSchema.properties;
+  const note=" [NATIVE STAGING / RECETTE UNIQUEMENT: every mutation retains a receipt for operator reconciliation; no retry or fallback.]";
+  t.description+=note;
+  if(name==="gm_combat"){
+    p.action.enum=["start","create","activate","status","add","remove","begin","next","previous","next_round","previous_round","initiative","initiative_all","set_initiative","end","delete"];
+    p.combat={type:"string",description:"Exact combat ID"};
+    p.combatants={type:"array",items:{type:"string"},description:"Exact combatant IDs"};
+    p.combatant={type:"string",description:"Exact combatant ID"};
+    p.initiative={type:"number",description:"New initiative"};
+    p.confirm={type:"boolean",description:"Explicit approval of native end-combat confirmation"};
+  }
+  if(name==="gm_music"){
+    p.action.enum=["list","play","stop","stop_all","next","previous","volume","repeat","cycle_mode"];
+    p.repeat={type:"boolean"};
+  }
+  if(name==="roll_table"){p.action.enum=["draw","reset","show","roll"];p.mode.enum=["mj","prive"];p.mode.default="prive";p.chat.default=false;}
+  if(name==="cards"){p.action.enum=[...p.action.enum,"flip"];p.face={type:["integer","null"],minimum:0};p.chat.default=false;p.cards.description="Exact card IDs; hidden faces are not exposed";}
+  if(name==="add_from_compendium")t.description="Native staging: one explicit 2024 Item source UUID or scroll UUID, optional non-character actor; no arbitrary overrides, class grants or container bundles."+note;
+  if(name==="give_loot")t.description+=" Native exact-source commit accepts one validated item at quantity 1; descriptive loot remains unchanged.";
+  if(name==="gm_scene")t.description+=" Scene activation uses native staging; other scene actions are unchanged.";
+  return t;
+}
+export const TOOLS = TOOL_DEFINITIONS.map(englishToolMetadata).map(t=>process.env.FOUNDRY_NATIVE_WORLD_ACTIONS==="staging"?stagedWorldMetadata(t):t);
 
