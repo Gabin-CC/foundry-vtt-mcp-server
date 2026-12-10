@@ -68,16 +68,15 @@ export async function acquireInventory(fs,actor,entries,{apply=false,readActor}=
   try{
     await fs.doc("create","Item",{parentUuid:"Actor."+actor._id,data:plan.map(p=>p.doc),keepId:true,modifiedTime:Date.now()});
     const fresh=await readActor(actor._id);
-    await finalizeActorSnapshot(snapshot,actor._id,captureActorState(fresh));finalized=true;
     for(const p of plan){
       const i=fresh.items.find(i=>i._id===p.doc._id);
       if(!i||i.type!==p.doc.type||i.system?.quantity!==p.quantity||
         i._stats?.compendiumSource!==p.source||i.system?.equipped===true||i.system?.attuned===true)
         throw new Error("Created inventory item failed post-write verification: "+p.source);
     }
-    return {simulation:false,pret:true,a:actor.name,articles:items.map((i,n)=>({...i,id:plan[n].doc._id})),instantane:snapshot};
+    await finalizeActorSnapshot(snapshot,actor._id,captureActorState(fresh));finalized=true;
+    return {simulation:false,pret:true,a:actor.name,articles:items.map((i,n)=>({...i,id:plan[n].doc._id})),instantane:snapshot,automatic_restore:false};
   }catch(e){
-    if(!finalized){try{await finalizeActorSnapshot(snapshot,actor._id,captureActorState(await readActor(actor._id)));finalized=true;}catch{}}
-    return {erreur:e.message,a:actor.name,instantane:snapshot,restauration_disponible:finalized};
+    return {erreur:e.message,a:actor.name,instantane:snapshot,restauration_disponible:false,outcome:"uncertain",snapshot_status:finalized?"observed":"not_finalized"};
   }
 }

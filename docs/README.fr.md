@@ -27,7 +27,7 @@ Claude (CLI / Desktop) ──HTTPS + Basic auth──▶ foundry-vtt-mcp-server 
 | `list_documents` / `get_document` | Lire acteurs, objets, journaux, scènes… (filtres, champs, sous-chemins). `list_documents` est paginé : ordre stable par `_id`, `total`, `next_cursor` / `next_offset` (`cursor` ou `offset` pour la page suivante). Pour `ChatMessage`, `since_timestamp` (ms Unix inclusifs) active l'ordre `timestamp`, puis `_id`, et ajoute `latest_timestamp` ; la classe `FoundrySession` entretient un cache du chat alimenté par les événements socket, avec une resynchronisation complète toutes les 15 s par défaut (`CHAT_CACHE_MAX_AGE_MS`). |
 | `next_page` | Suite d'une réponse trop grosse : au lieu d'être tronquée, elle est découpée en pages JSON valides (`curseur_suivant`) |
 | `create_documents` / `update_documents` / `delete_documents` | CRUD générique, y compris documents embarqués (`parent: "Actor.<id>"`). `dry_run` : aperçu avant/après champ par champ (ou liste de ce qui serait supprimé) |
-| `snapshots` | Instantanés pris automatiquement avant `update_documents`, `delete_documents` et `localize_actor` (valeurs d'origine des champs modifiés, documents supprimés entiers) : `list`, `show`, `restore` (avec `dry_run` ; la restauration est elle-même annulable). Fichiers JSON dans `data/snapshots` (500 derniers, 90 jours) |
+| `snapshots` | Instantanés pris automatiquement avant `update_documents`, `delete_documents` et `localize_actor` (valeurs d'origine des champs modifiés, documents supprimés entiers) : `list`, `show`, `restore` avec `dry_run=true` (aperçu consultatif uniquement ; restauration en ligne refusée). Fichiers JSON dans `data/snapshots` (rétention habituelle 500/90 jours ; preuves non finalisées et témoins en attente préservés) |
 | `search_text` | Recherche plein texte (sans accents) monde + compendiums, versions FR et d'origine : UUID, document, chemin de dossier, champ, extrait. Le corpus est mis en cache 10 min **par session authentifiée et par rôle** : une reconnexion du même utilisateur après modification des droits ne récupère pas le contenu MJ précédemment mémorisé. Le cache reste disponible entre appels de la même session. |
 | `find_references` | Où un document est utilisé : liens `@UUID` dans les textes, objets copiés depuis lui (`compendiumSource`), jetons, notes de carte, résultats de tables, origines d'effets |
 | `audit_translation` | Audit de traduction FR (monde et/ou compendiums, traductions Babele comprises) : champs restés en anglais (nom, description, activités, effets, pages, cartes, résultats de tables, objets des acteurs) avec UUID, champ, extrait, statut et correctif (`localize_actor`) ; `mode: "coverage"` = part des entrées traduites par compendium |
@@ -38,7 +38,7 @@ Claude (CLI / Desktop) ──HTTPS + Basic auth──▶ foundry-vtt-mcp-server 
 | `complete_actor` | Complète le grimoire de classe d'après dnd5e ; décisions du joueur demandées, jamais inventées |
 | `advance` | Un avancement (import de classe, sous-classe, espèce, historique, don, ou niveau suivant) par le gestionnaire d'avancement de dnd5e |
 | `progress_actor` | Un niveau de classe par appel (classe existante ou nouvelle classe, multiclasse comprise) par le gestionnaire d'avancement de dnd5e ; simulation par défaut, instantané avant écriture |
-| `edit_actor` | Équipement porté, quantités et sorts préparés par les documents d'objet de dnd5e : simulation sur un clone, instantané et restauration |
+| `edit_actor` | Équipement porté, quantités et sorts préparés par les documents d'objet de dnd5e : simulation sur un clone, instantané de récupération |
 | `build_actor` | Construit une nouvelle fiche par le gestionnaire d'avancement de dnd5e (espèce, historique, classe, niveaux, grimoire) ; **simulation par défaut** ; `choices_from` reprend les choix d'une autre fiche |
 | `compare_actors` | Compare les données préparées par dnd5e de deux fiches (lecture seule) |
 | `roll` | Jet de dés lancé par Foundry/dnd5e et posté dans le chat (`2d20kh1+5`, `8d6`, `4d6kh3`…) |
@@ -363,7 +363,7 @@ Optional OAuth 2.1 support for ChatGPT is documented above; each player connects
 - `update_documents`, `delete_documents`, `gm_sync_items` and `gm_patch_items` now require a successful recovery snapshot **before** writing to Foundry. If the original documents cannot be retrieved or `SNAPSHOT_DIR` is unavailable, the operation returns an error without starting the requested mutation. Keep this directory writable and back it up independently.
 - `gm_sync_items` and `gm_patch_items` remain dry-run by default. Review the proposed changes before passing `apply: true`, especially for operations that affect multiple characters or compendiums.
 - `gm_check_ids` also prepares a single recovery snapshot covering the full ID repair plan (including advancement references) before the first write.
-- Snapshots are per operation, not database transactions. A Foundry error midway through a multi-document update can still leave a partial application; use `snapshots` to inspect the original values and restore affected documents. Test migrations on a disposable world before applying them to your campaign.
+- Snapshots are per operation, not database transactions. A Foundry error midway through a multi-document update can still leave a partial application; use `snapshots` to inspect the original values; online restore is refused and recovery must be isolated. Test migrations on a disposable world before applying them to your campaign.
 - Run `npm run check` for the security, OAuth, item-synchronization, combat, and snapshot-order regression tests. These unit tests use mock Foundry sessions and do not replace an integration test with a real Foundry server.
 
 ### Rules editions and dice formulas (phase 3)
@@ -375,3 +375,7 @@ Optional OAuth 2.1 support for ChatGPT is documented above; each player connects
 ## Licence
 
 MIT — not affiliated with Foundry Gaming LLC or Anthropic.
+
+## Sécurité transactionnelle Native First
+
+La sérialisation MCP ne verrouille pas Foundry ni les utilisateurs humains. Toute mutation MCP réelle crée un témoin persistant avant envoi ; une écriture incertaine exige un rapprochement opérateur avant toute nouvelle mutation du même monde. Les restaurations en ligne sont refusées faute de CAS atomique vérifié. Voir [NATIVE_FIRST_TRANSACTION_SAFETY.md](NATIVE_FIRST_TRANSACTION_SAFETY.md).

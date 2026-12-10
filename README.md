@@ -28,7 +28,7 @@ Highlights:
 - `list_documents` supports filters, selected fields, stable `_id` ordering, and cursor/offset pagination. Large rule responses use revision-scoped JSON pages retrievable with `next_page`; GM world results can also be paged. Players must use fresh `list_documents` cursors or targeted `get_document` paths for world data, since cached world pages cannot revalidate ownership.
 - For incremental chat, use `list_documents` with `type: "ChatMessage"` and `since_timestamp: <Unix milliseconds>` (inclusive). Results are sorted by `timestamp` (falling back to `_stats.createdTime`), then `_id`; `latest_timestamp` reports the highest observed time. Pass `next_cursor` to fetch subsequent pages. Without the filter, existing full-history and ID-order behavior is unchanged.
 - `FoundrySession.doc("get", "ChatMessage", { query: { timestamp: { $gte: T } } })` supports the same filter without repeating a full Foundry socket read on every call: it caches an initial full read, consumes `modifyDocument` change broadcasts, and refreshes from Foundry periodically (15 seconds by default) in case broadcasts were missed. A new login starts with an empty cache. This optimization is in the MCP session client, not a change to Foundry's database query engine.
-- Write tools support non-mutating previews where indicated; updates and deletions create recoverable snapshots before writing. `snapshots` can inspect and restore earlier values.
+- Write tools support non-mutating previews where indicated; updates and deletions create recovery evidence before writing. `snapshots` can inspect earlier values and preview recovery; online restore is disabled until atomic external-writer protection is verified.
 - **Character and game-action tools run only on the [native engine](#native-engine)**: dnd5e itself, in a headless Foundry client, advances characters, prepares their data, rolls, consumes resources, rests and applies damage. The MCP computes no game mechanics.
 - Compendium lookups can use French or English names when compatible Babele translations are installed. `localize_actor` can apply translations and metric units to an existing actor.
 - `rules_search` queries the already-built BM25 index in short passages (up to eight results, 1,300-character passages); `rules_read_page` reads an exact indexed PDF page in 6,000-character windows. The PDFs are never uploaded to the MCP server or returned in bulk.
@@ -70,9 +70,7 @@ the native client is disabled**.
     UI modules never act as an extra client of the user.
   - The worker runs under the Node permission model: it can read its own directory and the installed
     dependencies only, writes nothing and starts no process.
-- **Recovery:** every native commit (`apply: true`, and every rest) is wrapped in the MCP's recoverable actor
-  snapshot. Inspect it with `snapshots` `show`, preview a rollback with `restore` and `dry_run: true`; a rollback
-  refuses to overwrite later changes.
+- **Recovery:** existing-actor advancement, completion, edits and rests save pre-write actor evidence and observe the post-state inside a process-local transaction. Not every mutation has a full actor snapshot (notably build, use, damage and world tools). Native and raw MCP mutation transports create a durable pending receipt before sending a write; uncertainty blocks further mutations until operator reconciliation. Online restore is disabled; `snapshots restore` requires `dry_run: true` and is advisory. See [transaction safety](docs/NATIVE_FIRST_TRANSACTION_SAFETY.md).
 - **Content:** sources without native advancements (importer-only content, such as Plutonium classes) are not
   reconstructed by the MCP: fix them in data (see [NATIVE_FIRST_ARCHITECTURE.md](docs/NATIVE_FIRST_ARCHITECTURE.md) §5).
 
@@ -422,7 +420,7 @@ The server implements OAuth discovery, dynamic client registration, authorizatio
 - The listener binds to loopback by default. Always use HTTPS externally.
 - Remote `upload_file` URLs are disabled until explicitly allowlisted. Redirects must also be allowed; private/reserved IP targets, SVG files, unsupported file signatures and oversized downloads are rejected. This does not replace malware scanning.
 - The server saves a recovery snapshot **before** supported destructive updates, imports or repairs. If snapshot creation fails, the guarded write is rejected.
-- A snapshot is **not** a database transaction: a partial Foundry-side failure can still require manual restore. Review dry runs and test risky operations on a disposable world first.
+- A snapshot is **not** a database transaction: a partial Foundry-side failure can require offline operator recovery. The MCP lock does not exclude other Foundry clients. Review dry runs and test risky operations on a disposable world first.
 - Back up Foundry itself and the MCP `SNAPSHOT_DIR`. The latter is not a substitute for normal world backups.
 
 ## Development and tests

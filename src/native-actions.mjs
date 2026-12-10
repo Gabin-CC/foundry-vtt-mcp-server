@@ -196,7 +196,7 @@ export async function nativeUse(session, a, actor, item, resolveTarget) {
   const id = `n${crypto.randomBytes(5).toString("hex")}`;
   const now = Date.now();
   for (const [key, p] of proposals) if (now - p.at > PROPOSAL_TTL) proposals.delete(key);
-  proposals.set(id, { owner: session.userId, at: now, ...proposal });
+  proposals.set(id, { ...proposal, owner: session.userId, world: session.world?.id ?? null, at: now });
   return { ...rest, proposal: id,
     validation: proposal.self
       ? message(`Self effects not applied yet: apply_damage {proposal: "${id}"} applies them.`,
@@ -214,10 +214,11 @@ export async function nativeApplyDamage(session, a, resolveTarget) {
   let stored = null, entries = [];
   if (request.proposal) {
     stored = proposals.get(request.proposal);
-    if (!stored || stored.owner !== session.userId || Date.now() - stored.at > PROPOSAL_TTL) {
+    if (!stored || stored.owner !== session.userId || (stored.world ?? null) !== (session.world?.id ?? null) || Date.now() - stored.at > PROPOSAL_TTL) {
       throw new Error(message("Unknown or expired native proposal (1 hour): run use_item with targets again",
         "Proposition native inconnue ou expirée (1 h) : relancer use_item avec targets"));
     }
+    if (stored.uncertain || stored.inFlight) throw new Error("Proposal outcome uncertain or in flight; inspect Foundry. This proposal cannot be replayed, even with force.");
     if (stored.applied && !request.force) throw new Error(message("Proposal already applied (use force=true to apply again)", "Proposition déjà appliquée (force=true pour recommencer)"));
     entries = stored.entries.map(e => ({ ...e }));
     if (request.targets) entries = entries.filter(e => request.targets.some(t => t === e.uuid || norm(t) === norm(e.target)));
@@ -234,10 +235,24 @@ export async function nativeApplyDamage(session, a, resolveTarget) {
     const t = await resolveTarget(m.target);
     manual.push({ ...m, uuid: t.uuid, target: t.label });
   }
-  const result = await nativeOperation(session, { action: "damage", usage: stored?.usage ?? null, damage: stored?.damage ?? null,
-    entries, manual, mode: "public" });
-  if (stored) stored.applied = true;
-  return result;
+  if (stored) {
+    // Recheck after asynchronous target resolution, also for internal/direct callers.
+    if (stored.uncertain || stored.inFlight || (stored.applied && !request.force))
+      throw new Error("Proposal already applied, uncertain or in flight; no write started.");
+    stored.inFlight = true;
+  }
+  try {
+    const result = await nativeOperation(session, { action: "damage", usage: stored?.usage ?? null, damage: stored?.damage ?? null,
+      entries, manual, mode: "public" });
+    if (stored) {
+      if (result.outcome === "uncertain" || result.applied?.some(row => row.error)) stored.uncertain = true;
+      else stored.applied = true;
+    }
+    return result;
+  } catch (error) {
+    if (stored && error.outcome !== "not_started") stored.uncertain = true;
+    throw error;
+  } finally { if (stored) stored.inFlight = false; }
 }
 
 /* -------------------------------------------- */
