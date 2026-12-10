@@ -803,7 +803,7 @@ async function editItems({ actorId, equipment = {}, prepared = {}, quantities = 
 const ACTIONS = { sheet: readSheet, roll: rollFormula, check: rollCheck, rest, use: useActivity, damage: applyDamage, edit: editItems };
 
 export async function runAction(request) {
-  const action = ACTIONS[request.action];
+  const action = Object.hasOwn(ACTIONS, request.action) ? ACTIONS[request.action] : null;
   if (!action) throw new ActionError(`Unknown native action: ${request.action}`);
   if (request.action === "sheet") {
     const sheet = action(request);

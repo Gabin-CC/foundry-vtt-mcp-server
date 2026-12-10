@@ -45,7 +45,7 @@ test("staging route requires exact disposable world, explicit consent and full G
  assert.equal(stagingWorldEnabled({world:{...world,id:"production"},user:{role:4}},env),false);
  assert.equal(stagingWorldEnabled({world,user:{role:4}},{...env,FOUNDRY_TEST_WRITE:"no"}),false);
  await assert.rejects(runWorld({kind:"world",domain:"combat",request:{}},{runtime:{user:{role:1}}}),/Full GM/);
- await assert.rejects(runWorld({kind:"world",domain:"import_item",request:{actorId:"x",sourceUuid:"x"}},{runtime:{user:{role:4}}}),/not approved/);
+ await assert.rejects(runWorld({kind:"world",domain:"import",request:{actorId:"x",sourceUuid:"x"}},{runtime:{user:{role:4}}}),/not approved/);
  await assert.rejects(runWorld({kind:"world",domain:"arbitrary",request:{}},{runtime:{user:{role:4}}}),/Unknown native world/);
 });
 

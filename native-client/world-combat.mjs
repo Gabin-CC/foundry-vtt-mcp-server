@@ -5,7 +5,7 @@ const OPS = Object.freeze({
   status: [], create: ["sceneId", "tokenIds", "activate"], activate: [], add: ["tokenIds"],
   remove: ["combatantIds"], begin: [], next: [], previous: [], next_round: [], previous_round: [],
   initiative: ["combatantIds"], initiative_all: [], set_initiative: ["combatantId", "value"],
-  delete: [], end: []
+  delete: [], end: ["confirm"]
 });
 function id(value, label) {
   if (typeof value !== "string" || !ID.test(value)) throw new Error("Invalid " + label);
@@ -79,7 +79,7 @@ function acknowledgedBatch(result, count, label) {
 export async function executeWorldCombat(request, { runtime = globalThis.game, config = globalThis.CONFIG } = {}) {
   const a = validateWorldCombat(request);
   requireGM(runtime);
-  if (a.operation === "end") throw new Error("Native endCombat requires a confirmation dialog; headless completion not qualified");
+  if (a.operation === "end" && a.confirm !== true) throw new Error("Native endCombat requires explicit confirmation of dialog");
   if (a.operation === "create") {
     const scene = sceneFor(runtime, a.sceneId);
     const data = tokenData(scene, a.tokenIds ?? []);
@@ -98,7 +98,7 @@ export async function executeWorldCombat(request, { runtime = globalThis.game, c
   const sceneId = typeof combat.scene === "string" ? combat.scene : combat.scene?.id;
   if (sceneId) sceneFor(runtime, sceneId);
   if (a.operation === "status") return { status: "read", ...state(combat) };
-  writable(combat, runtime.user, a.operation === "delete" ? "delete" : "update");
+  writable(combat, runtime.user, ["delete","end"].includes(a.operation) ? "delete" : "update");
   switch (a.operation) {
     case "add": {
       if (!sceneId) throw new Error("Explicit scene-linked encounter required for token addition");
@@ -127,9 +127,34 @@ export async function executeWorldCombat(request, { runtime = globalThis.game, c
       await method(combat, "setInitiative")(a.combatantId, a.value);
       if (combat.combatants.get(a.combatantId)?.initiative !== a.value) throw new Error("Initiative state not observed; inspect Foundry before retrying");
       break;
+    case "end":
+      await confirmedEnd(combat,runtime);
+      if(runtime.combats.get(a.combatId))throw new Error("End combat deletion not observed; inspect Foundry before retrying");
+      return {status:"committed",combatId:a.combatId,deleted:true};
     case "delete":
       acknowledged(await method(combat, "delete")(), "Combat deletion");
       return { status: "committed", combatId: a.combatId, deleted: true };
   }
   return { status: "committed", ...state(combat) };
+}
+
+// Version-pinned, one-shot decision adapter. Only the exact native end-combat confirmation callback is
+// accepted; other dialogs fail closed. Native Combat5e.endCombat still owns the lifecycle.
+export async function confirmedEnd(combat,runtime,Dialog=globalThis.foundry?.applications?.api?.DialogV2){
+  if(runtime.version!=="14.371"||runtime.system?.version!=="6.1.0"||typeof Dialog?.confirm!=="function")
+    throw new Error("Native end-combat dialog adapter not qualified for this version");
+  const original=Dialog.confirm;
+  let accepted=false;
+  const title=runtime.i18n.localize("COMBAT.EndTitle");
+  const content="<p>"+runtime.i18n.localize("COMBAT.EndConfirmation")+"</p>";
+  Dialog.confirm=async function(options){
+    if(accepted||!["COMBAT.EndTitle",title].includes(options?.window?.title)||options?.content!==content||typeof options?.yes?.callback!=="function")
+      throw new Error("Unexpected native combat confirmation dialog");
+    accepted=true;
+    return options.yes.callback();
+  };
+  try{
+    await method(combat,"endCombat")();
+    if(!accepted)throw new Error("Expected native combat confirmation was not observed");
+  }finally{Dialog.confirm=original;}
 }
