@@ -10,6 +10,7 @@
 import { replacementOptions, beginReplacement, finishReplacement, completeReplacement } from "./advancement-replacements.mjs";
 
 const sessions = new Set();
+const stoppedManagers = new WeakSet();
 let installed = false;
 
 export async function installAdvancementDriver({ timeoutMs = 60000 } = {}) {
@@ -31,9 +32,11 @@ export async function installAdvancementDriver({ timeoutMs = 60000 } = {}) {
   }
   enableClientAdvancements(game.settings);
   Hooks.on("dnd5e.preAdvancementManagerRender", manager => {
+    if (stoppedManagers.has(manager)) return false;
     for (const s of sessions) if (s.onPreRender(manager) === false) return false;
   });
   Hooks.on("dnd5e.preAdvancementManagerComplete", (manager, updates, toCreate, toUpdate, toDelete) => {
+    if (stoppedManagers.has(manager)) return false;
     for (const s of sessions) if (s.onPreComplete(manager, { updates, toCreate, toUpdate, toDelete }) === false) return false;
   });
   Hooks.on("dnd5e.advancementManagerComplete", manager => { for (const s of sessions) s.onComplete(manager); });
@@ -72,6 +75,8 @@ export class AdvancementSession {
     this.decisions = new Map(Object.entries(decisions));
     this.manager = null;
     this.allowed = new WeakSet();
+    this.evaluating = new WeakSet();
+    this.closed = false;
     this.applied = [];
     this.notifications = [];
     let resolve; this.done = new Promise(r => { resolve = r; }); this.resolve = resolve;
@@ -82,10 +87,12 @@ export class AdvancementSession {
   onPreRender(manager) {
     if (!this.claims(manager)) return;
     this.manager ??= manager;
-    if (this.failed) return false;
+    if (this.failed || this.closed) return false;
     const step = manager.step;
     if (!step || step.automatic || !step.flow || this.allowed.has(step)) return;
-    queueMicrotask(() => this.#evaluate(manager, step).catch(e => this.resolve({ status: "error", error: e.message })));
+    if (this.evaluating.has(step)) return false;
+    this.evaluating.add(step);
+    queueMicrotask(() => this.#evaluate(manager, step).catch(e => { this.failed=true; this.resolve({ status: "error", error: e.message }); }).finally(()=>this.evaluating.delete(step)));
     return false;   // never show a UI: evaluate the step first
   }
 
@@ -168,6 +175,7 @@ export class AdvancementSession {
         }
       }
     }
+    if (this.closed || this.failed) return;
     flow.getAutomaticApplicationValue = async () => value;   // this flow instance only
     this.applied.push({ key, type: flow.advancement.constructor.typeName, level: flow.level,
       item: flow.item?.name, source, value });
@@ -177,6 +185,7 @@ export class AdvancementSession {
 
   onPreComplete(manager, changes) {
     if (!this.claims(manager)) return;
+    if (this.closed || this.failed || (this.commit && !this.actor.canUserModify(game.user,"update"))) return false;
     const used = new Set(this.applied.filter(a => a.source === "decision").map(a => a.key));
     if (!this.allowUnused && [...this.decisions.keys()].some(key => !used.has(key))) {
       this.resolve({ status: "invalid_decision", errors: ["A decision did not match a step in this advancement"] });
@@ -202,10 +211,13 @@ export class AdvancementSession {
         Promise.resolve(started).then(() => new Promise(r => setTimeout(() => r(this.manager ? null : { status: "no_advancement" }), 2000))).then(r => r ?? this.done),
         new Promise(r => { timer = setTimeout(() => r({ status: "timeout" }), this.timeoutMs); })]);
       this.status = result?.status;
+      if (this.status === "timeout") throw Object.assign(new Error("Native advancement timed out; inspect Foundry before retrying"),{recycle:true});
       return { ...result, notifications: this.notifications };
     } finally {
       clearTimeout(timer);
       ui.notifications.notify = notify;
+      this.closed = true;
+      if (this.manager && this.status !== "committed") stoppedManagers.add(this.manager);
       sessions.delete(this);
       // A persistent client must not keep managers (and their actor clones) open after a preview or a pending decision.
       if (this.manager && this.status !== "committed") await this.manager.close({ skipConfirmation: true }).catch(() => {});

@@ -134,3 +134,18 @@ test("starting equipment selects native groups, exact quantities, wealth and nat
   assert.equal(actor.system.currency.gp,5);assert.equal(actor.items.size,5);
   await assert.rejects(acquireStartingEquipment(actor,plan,nativeOptions),/already attempted/);
 });
+
+test("spell shortages never reduce native required choice counts", async()=>{
+  const {exactSpellDecision}=await import("../native-client/spellbook.mjs");
+  const plan={incomplete:[],required:[],errors:[]};
+  const d={key:"spellbook:cleric:prepared",count:2,options:[{identifier:"a"}]};
+  assert.equal(exactSpellDecision(plan,d,["a"]),null);
+  assert.equal(plan.incomplete[0].required,2);
+  assert.equal(plan.incomplete[0].available,1);
+  assert.equal(plan.required.length,0);
+  d.options.push({identifier:"b"});
+  assert.equal(exactSpellDecision(plan,d,undefined),null);
+  assert.equal(plan.required[0].count,2);
+  assert.deepEqual(exactSpellDecision(plan,d,["a","b"]),d.options);
+  assert.equal(exactSpellDecision(plan,d,["a","a"]),null);
+});
