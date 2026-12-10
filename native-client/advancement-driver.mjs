@@ -1,3 +1,4 @@
+import { operationHistory } from "./rules-history.mjs";
 import { choiceAdmission } from "./rules-choice.mjs";
 import { report } from "./rules-compliance.mjs";
 // Drive dnd5e's own AdvancementManager without a user interface.
@@ -127,7 +128,7 @@ export class AdvancementSession {
     }
     flow.getAutomaticApplicationValue = async () => value;   // this flow instance only
     this.applied.push({ key, type: flow.advancement.constructor.typeName, level: flow.level,
-      item: flow.item?.name, source, value, ...(findings.length ? {compliance:report(findings)} : {}) });
+      item: flow.item?.name, source, value, history:operationHistory(source), ...(findings.length ? {compliance:report(findings)} : {}) });
     this.allowed.add(step);
     manager.render(true);
   }
