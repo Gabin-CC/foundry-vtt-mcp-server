@@ -1,6 +1,6 @@
 import { restEligibility } from "./rules-context.mjs";
 import { preparationContext } from "./rules-spells.mjs";
-import { refusal } from "./rules-admission.mjs";
+import { refusal, admitOwned, admitDocument } from "./rules-admission.mjs";
 import { report } from "./rules-compliance.mjs";
 import { auditNativeEvidence } from "./rules-evidence.mjs";
 // Game actions run by dnd5e inside the headless client, with the caller's own Foundry session: the prepared-data read
@@ -426,6 +426,11 @@ async function useActivity({ actorId, itemId, activityRef, slot, slotLevel, cons
   const actor = ownedActor(actorId);
   const item = actor.items.get(itemId);
   if (!item) fail("Item not found on this actor");
+  if(actor.type==="character" && item.type==="spell") {
+    const admission=await admitOwned(item,game.user,fromUuid);
+    if(admission.blocking) return refusal(admission);
+  }
+  if(!consume && !game.user.isGM) fail("Only the GM may adjudicate use without consumption");
   const notes = [];
   const activities = [...(item.system.activities ?? [])].filter(a => a.canUse);
   if (!item.system.activities?.size) {
@@ -443,6 +448,10 @@ async function useActivity({ actorId, itemId, activityRef, slot, slotLevel, cons
   if (UNSUPPORTED_ACTIVITIES[activity.type]) fail(`The ${activity.type} activity is not headless-safe: ${UNSUPPORTED_ACTIVITIES[activity.type]}`);
   if (activity.type === "cast") {
     const spell = activity.cachedSpell ?? await fromUuid(activity.spell.uuid);
+    if(actor.type==="character") {
+      const admission=admitDocument(await fromUuid(activity.spell.uuid),activity.spell.uuid,game.user,"spell");
+      if(admission.blocking) return refusal(admission);
+    }
     const usable = [...(spell?.system.activities ?? [])].filter(a => a.canUse);
     if (usable.length > 1) fail("This Cast activity's spell has several activities: dnd5e asks which one in a dialog");
   }
