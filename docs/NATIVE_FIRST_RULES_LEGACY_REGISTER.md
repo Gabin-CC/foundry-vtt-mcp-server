@@ -127,3 +127,8 @@ Baseline: `a050b76083a50d1e37cd6dcdb5e3b0041fa8ace4` (pre-retirement). This regi
 | [advancement-audit.mjs:456](https://github.com/Gabin-CC/foundry-vtt-mcp-server/blob/a050b76083a50d1e37cd6dcdb5e3b0041fa8ace4/src/advancement-audit.mjs#L456) `checkAdvancement` | `feat_choice_feature_source_mismatch` | VALIDATION_REQUIRED | Exact identity, lineage and edition | Native UUID/source data, correction metadata; reviewed catalogue still needed | P0 | P01–P06 |
 
 References: [compliance contract](NATIVE_FIRST_RULES_COMPLIANCE.md), [test matrix](NATIVE_FIRST_RULES_TEST_MATRIX.md), [P7 review from #178](https://github.com/Gabin-CC/foundry-vtt-mcp-server/pull/178). The test family points to the planned scenario family, not a claim each old assertion has an automated equivalent. Do not copy the legacy engine or its hard-coded tables.
+
+
+## Second increment update
+
+See [current implementation, test matrix, catalogue and integration gates](NATIVE_FIRST_RULES_SECOND_INCREMENT.md) and [additional legacy guard review](NATIVE_FIRST_RULES_GUARDS.md). These supplement and supersede outdated first-increment implementation status; no live-server certification is implied.

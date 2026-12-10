@@ -1,3 +1,7 @@
+import {operationHistory} from "./rules-history.mjs";
+import {spellBookDeclaration,refusal} from "./rules-admission.mjs";
+import {spellPlanAdmission,preparationContext,nativeSpellClassFacts,checkWizardAcquisition} from "./rules-spells.mjs";
+import {report,STATUS} from "./rules-compliance.mjs";
 // Class spellbook completion with dnd5e's own data: the registered class spell lists, the spellcasting model's slot
 // progression (each class counted as single-classed), the class preparation formula and dnd5e's prepared-spell
 // count, and native spell creation (SpellData#_preCreate). Decisions that belong to the player (cantrips, prepared
@@ -12,41 +16,30 @@ import {reviewedSpellCandidate,checkReviewedSpell,nativeCatalogueRevision,source
 
 const FULL_LIST = new Set(["cleric", "druid", "paladin", "ranger"]);
 const rank = uuid => uuid.startsWith("Compendium.world.") ? 0 : uuid.startsWith("Compendium.dnd5e.") ? 2 : 1;
-const ident = entry => entry.system?.identifier || dnd5e.utils.formatIdentifier(entry.name);
+const ident = entry => entry.system?.identifier;
 const brief = entry => ({ identifier: ident(entry), name: entry.name, level: entry.system?.level, uuid: entry.uuid });
 
 async function planClass(actor, identifier, cls, choices) {
   // dnd5e's own view of the class's spellcasting (Item5e#spellcasting): the subclass's when the subclass casts
   // (Eldritch Knight, Arcane Trickster). Its spell list and cantrip scale are then the subclass's.
-  const sc = cls.spellcasting ?? cls.system.spellcasting;
-  const sub = cls.subclass;
-  const viaSubclass = Boolean(sub && (sub.system.spellcasting?.progression ?? "none") !== "none");
-  const listType = viaSubclass ? "subclass" : "class", listId = viaSubclass ? sub.identifier : identifier;
-  const plan = { class: identifier, ...(viaSubclass ? { subclass: listId } : {}), name: cls.name, type: sc.type,
-    add: [], prepare: [], required: [], errors: [], unverified: [], notes: [] };
-  const model = CONFIG.DND5E.spellcasting[sc.type];
-  // Leveled ("spell") and Pact Magic ("pact") casting, with dnd5e's own slot models.
-  if (!["spell", "pact"].includes(sc.type) || !model?.slots) { plan.notes.push(`Spellcasting type "${sc.type}" is not handled by the native spellbook yet.`); return plan; }
-  const list = dnd5e.registry.spellLists.forType(listType, listId);
-  if (!list) { plan.errors.push(`dnd5e has no registered spell list for the ${listType} "${listId}".`); return plan; }
-
-  // Highest spell level this class reaches on its own (multiclass rule), from dnd5e's own progression.
-  const progression = { [model.key]: 0 };
-  model.computeProgression(progression, actor, cls, sc, 1);
-  const slots = model.calculateSlots(progression[model.key]);
-  const maxLevel = Math.max(0, ...Object.entries(slots).filter(([, n]) => n > 0).map(([l]) => Number(l)));
-  plan.max_spell_level = maxLevel;
+  const fact=nativeSpellClassFacts(actor,identifier,cls,{registry:dnd5e.registry.spellLists,models:CONFIG.DND5E.spellcasting});
+  const {sc,listType,listId,list,maxLevel}=fact;
+  const plan={class:identifier,...(listType==="subclass"?{subclass:listId}:{}),name:cls.name,type:sc?.type,add:[],prepare:[],required:[],errors:[],unverified:[],notes:[]};
+  if(!list||maxLevel===null){plan.errors.push("Native spell list or class-specific progression unavailable: "+identifier);return plan;}
+  plan.max_spell_level=maxLevel;
 
   // The registry indexes packs with default fields: add the ones read here (dnd5e's own pack index API).
   const packs = new Set([...list.uuids].map(u => foundry.utils.parseUuid(u)?.collection).filter(Boolean));
-  for (const pack of packs) await pack.getIndex?.({ fields: ["system.level", "system.identifier", "system.school"] });
+  for (const pack of packs) await pack.getIndex?.({ fields: ["system.level", "system.identifier", "system.school", "system.source", "flags.plutonium.source"] });
   const candidates = new Map();
   for (const uuid of list.uuids) {
     if(!reviewedSpellCandidate(uuid))continue;
     const pack=game.packs.get(uuid.split(".").slice(1,3).join("."));
     if(!pack?.testUserPermission?.(game.user,"OBSERVER"))continue;
     const entry=fromUuidSync(uuid);
-    if (!entry || entry.uuid!==uuid || entry.type !== "spell") continue;
+    if (!entry || entry.uuid!==uuid || entry.type !== "spell" || !ident(entry)) continue;
+    const declared=spellBookDeclaration({pack:typeof entry.pack==="string"?entry.pack:uuid.split(".").slice(1,3).join("."),_source:entry._source??{system:entry.system},flags:entry.flags});
+    if(declared.status!==STATUS.OK)continue;
     const id = ident(entry);
     const previous = candidates.get(id);
     if (!previous || rank(entry.uuid) < rank(previous.uuid)) candidates.set(id, entry);
@@ -62,7 +55,9 @@ async function planClass(actor, identifier, cls, choices) {
   }
 
   // Cantrips: the "cantrips-known" scale value of the item that casts (the class, or its casting subclass).
-  const cantripsTarget = Number(actor.getRollData().scale?.[listId]?.["cantrips-known"]?.value ?? 0);
+  const rawCantrips=actor.getRollData().scale?.[listId]?.["cantrips-known"]?.value;
+  const cantripsTarget=Number.isInteger(rawCantrips)?rawCantrips:0;
+  if(rawCantrips===undefined)plan.notes.push("Native cantrip scale absent; entitlement not verified.");
   const cantripsOwned = [...owned.values()].filter(s => s.system.level === 0).length;
   const missingCantrips = cantripsTarget - cantripsOwned;
   if (missingCantrips > 0) {
@@ -136,7 +131,7 @@ export async function runSpellbook({ actorId, choices = {}, apply = false, recov
  * Spellbook for an actor document: a persisted actor, or an in-memory clone for a preview (never applied).
  * record: another character's recorded spells (native-client/recovery.mjs) answering the decisions it designates.
  */
-export async function spellbookFor(actor, choices = {}, apply = false, record = null) {
+export async function spellbookFor(actor, choices = {}, apply = false, record = null, {initialBuild=false,wizardCeilings=null}={}) {
   if (actor.type !== "character") throw new Error("The native spellbook applies to characters");
   await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
   if(Object.keys(actor.spellcastingClasses).length&&!nativeCatalogueRevision())return sourceRefusal({code:"approved_spell_catalogue_missing",status:"NON_VERIFIABLE",blocking:true});
@@ -155,7 +150,7 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   for (let round = 0; record && round < 4; round++) {
     const found = plans.flatMap(p => p.required).map(d => [d, recoverSpellbook(d, record)]).filter(([, picks]) => picks);
     if (!found.length) break;
-    for (const [d, picks] of found) { current[d.key] = picks; recovered.push({ key: d.key, value: picks }); }
+    for (const [d, picks] of found) { current[d.key] = picks; recovered.push({ key: d.key, value: picks,history:operationHistory("recovered") }); }
     plans = await planAll(current);
   }
   const extra = recovered.length ? { recovered } : {};
@@ -167,7 +162,14 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   if (errors.length) return { status: "invalid_decision", errors, plan: summary, ...extra };
   const required = plans.flatMap(p => p.required);
   if (required.length) return { status: "decision_required", decisions: required, plan: summary, ...extra };
-  if (!apply) return { status: "preview", plan: plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level,
+  const checked=await spellPlanAdmission(actor,plans,{user:game.user,resolve:fromUuid,listFor:p=>dnd5e.registry.spellLists.forType(p.subclass?"subclass":"class",p.subclass??p.class)});
+  if(checked.diagnostics.some(d=>d.blocking))return {...refusal(report(checked.diagnostics)),plan:summary,...extra};
+  if(initialBuild){const wizard=plans.find(p=>p.class==="wizard");if(wizard){const existing=Array.from(actor.itemTypes.spell??[]).filter(s=>s.system.sourceItem==="class:wizard"&&s.system.level>0&&!s.flags?.dnd5e?.advancementOrigin).map(s=>s.system.level);const check=checkWizardAcquisition({levels:[...existing,...wizard.add.filter(s=>s.level>0).map(s=>s.level)],ceilings:wizardCeilings});if(check.blocking)return {...refusal(check),plan:summary,...extra};}}
+  const selective=plans.some(p=>p.prepare.length||p.add.some(s=>s.level===0||!FULL_LIST.has(p.class)));
+  const context=preparationContext({changes:selective,initialBuild});
+  if(apply&&context.blocking)return {...refusal(report([context])),plan:summary,...extra};
+  for(const p of plans)for(const e of p.add){const evidence=checkReviewedSpell(checked.sources.get(e.uuid),e.uuid,game.user);if(evidence.blocking)return sourceRefusal(evidence);}
+  if (!apply) return { status: "preview", compliance:report([context]), plan: plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level,
     add: p.add.map(s => `${s.name} (${s.level})`), prepare: p.prepare.map(s => s.name), notes: p.notes })), ...extra };
 
   // Commit with dnd5e's own document workflow.

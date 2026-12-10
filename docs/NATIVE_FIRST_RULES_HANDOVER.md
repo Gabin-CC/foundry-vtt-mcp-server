@@ -26,3 +26,8 @@ Draft Agent 2 increment, target integration/native-first-p7 only. No merge/deplo
 
 ## Outstanding
 The first increment wires declared multiclass/level cap, exact source lookup on advancement and independent read-only audit including actual native source/record consistency. A reviewed official catalogue, acquisition-time feat checks, full advancement coverage, spell and rest event evidence, and explicit history provenance in choices_from still require wiring. The register lists 121 literal call sites in the two deleted audits; exhaustive review of other legacy guards and all official-rule checks remains open. Native server staging, actual permissions, all 8 historical reconstructions and Artificer remain unverified. AGENTS.md at the MCP baseline returned 404; CONTRIBUTING.md applies. The environment could not resolve github.com for git clone; commits were written through the authorized GitHub connector. No Foundry/SSH access. No proprietary content copied.
+
+
+## Second increment update
+
+See [current implementation, test matrix, catalogue and integration gates](NATIVE_FIRST_RULES_SECOND_INCREMENT.md) and [additional legacy guard review](NATIVE_FIRST_RULES_GUARDS.md). These supplement and supersede outdated first-increment implementation status; no live-server certification is implied.

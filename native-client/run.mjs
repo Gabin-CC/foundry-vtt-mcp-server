@@ -1,3 +1,5 @@
+import {admitDocument,admitOwned,refusal,issue} from "./rules-admission.mjs";
+import {report,STATUS} from "./rules-compliance.mjs";
 import { AdvancementSession, installAdvancementDriver } from "./advancement-driver.mjs";
 import { recoverDecision, recoverySource } from "./recovery.mjs";
 import { classProgressPreflight } from "./rules-preflight.mjs";
@@ -24,8 +26,10 @@ export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level,
     const declaration=sourceDeclaration(canonical,uuid,user);
     if(declaration.blocking)return sourceRefusal(declaration);
     if(canonical.type!=="class"||canonical.identifier!==item.identifier||item._source?.system?.source?.rules!=="2024")return sourceRefusal({code:"owned_class_source_unverified",status:"NON_VERIFIABLE",blocking:true});
-    const refusal = await classProgressPreflight(actor);
-    if (refusal) return refusal;
+    const sourceCheck=await admitOwned(item,user,fromUuid);
+    if(sourceCheck.blocking)return refusal(sourceCheck);
+    const denied = await classProgressPreflight(actor);
+    if (denied) return denied;
     manager = Manager.forLevelChange(actor, item.id, 1, options);
   } else {
     const source = await fromUuid(sourceUuid);
@@ -35,6 +39,9 @@ export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level,
     }
     const declaration=sourceDeclaration(source,sourceUuid,user);
     if(declaration.blocking)return sourceRefusal(declaration);
+    const sourceCheck=admitDocument(source,sourceUuid,user);
+    if(sourceCheck.blocking)return refusal(sourceCheck);
+    if(source.type==="feat"&&source.system?.type?.value==="feat")return refusal(report([issue("feat_acquisition_context_missing",STATUS.UNKNOWN,"D&D 2024 feat acquisition")]));
     const owned = actor.itemTypes[source.type];
     if (source.system.constructor.metadata?.singleton && owned.length) throw new Error("Actor already has this origin");
     if (owned.some(doc => doc._stats.compendiumSource === sourceUuid || (source.identifier && doc.identifier === source.identifier))) {
@@ -42,8 +49,8 @@ export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level,
     }
     if (level !== undefined && (source.type !== "class" || level !== 1)) throw new Error("New classes start at level one");
     if (source.type === "class") {
-      const refusal = await classProgressPreflight(actor, source);
-      if (refusal) return refusal;
+      const denied = await classProgressPreflight(actor, source);
+      if (denied) return denied;
     }
     const data = game.items.fromCompendium(source);
     if (source.type === "class") data.system.levels = 1;
