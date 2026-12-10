@@ -7,6 +7,8 @@
 //   check these, and some apply methods silently clamp: an invalid decision is refused, never adjusted.
 // - "dnd5e.preAdvancementManagerComplete" gives the exact native change set; returning false makes it a preview.
 
+import { replacementOptions, beginReplacement, finishReplacement } from "./advancement-replacements.mjs";
+
 const sessions = new Set();
 let installed = false;
 
@@ -80,6 +82,7 @@ export class AdvancementSession {
   onPreRender(manager) {
     if (!this.claims(manager)) return;
     this.manager ??= manager;
+    if (this.failed) return false;
     const step = manager.step;
     if (!step || step.automatic || !step.flow || this.allowed.has(step)) return;
     queueMicrotask(() => this.#evaluate(manager, step).catch(e => this.resolve({ status: "error", error: e.message })));
@@ -94,7 +97,56 @@ export class AdvancementSession {
     if (hasDecision) {
       value = this.decisions.get(key);
       const description = { ...(await describeStep(step)), key };
-      const errors = await validateDecision(step, value, description);
+      let errors;
+      if (description.type === "ItemChoice" && value?.replace !== undefined && value.replace !== null) {
+        try {
+          if (game.system.version !== "6.1.0" || !description.replacement_allowed ||
+              flow.advancement.getCounts(flow.level).replacement || flow.advancement.getCounts(flow.level).current)
+            throw new Error("Replacement adapter supports a fresh native ItemChoice step in dnd5e 6.1.0 only");
+          if (!description.replacement_options.some(o => o.level === value.replace.level && o.uuid === value.replace.uuid))
+            throw new Error("Original choice is not offered or is ambiguous");
+          // Never mutate the manager clone before its native #forward captures the before-item list.
+          const copy = flow.advancement.actor.clone({}, { keepId: true });
+          const copyAdv = copy.items.get(flow.item.id)?.system.advancement.get(flow.advancement.id);
+          if (!copyAdv || copyAdv.actor !== copy || copy === flow.advancement.actor)
+            throw new Error("Native replacement preview clone unavailable");
+          const copyFlow = new flow.constructor({ document: copyAdv, level: flow.level });
+          try {
+            await copyFlow._prepareContentContext({}, {});
+            await beginReplacement(copyFlow, value.replace);
+            const next = { ...(await describeStep({ ...step, flow: copyFlow })), key,
+              replacement: value.replace, decision: { replace: "same level and UUID", selected: "offered UUIDs", ability: "if required" } };
+            if (next.describe_error) throw new Error(next.describe_error);
+            if (value.selected === undefined) {
+              this.resolve({ status: "decision_required", step: next, applied: this.applied });
+              return;
+            }
+            const { replace, ...answer } = value;
+            errors = await validateDecision({ ...step, flow: copyFlow }, answer, next);
+            if (!errors.length) {
+              // Invoke the same two native calls only after the manager has captured #preEmbeddedItems.
+              const adv = flow.advancement, original = adv.apply;
+              const descriptor = Object.getOwnPropertyDescriptor(adv, "apply");
+              const restore = () => descriptor ? Object.defineProperty(adv, "apply", descriptor) : delete adv.apply;
+              Object.defineProperty(adv, "apply", { configurable: true, writable: true, value: async (level, data, options) => {
+                restore();
+                try {
+                  if (level !== flow.level) throw new Error("Unexpected native replacement step");
+                  await finishReplacement(flow, replace, answer, options, original.bind(adv));
+                } catch (e) {
+                  this.failed = true;
+                  this.resolve({ status: "invalid_decision", step: next, decision: value, errors: [e.message], applied: this.applied });
+                  throw new adv.constructor.ERROR(e.message);
+                }
+              } });
+            }
+          } finally { await copyFlow.close({ skipConfirmation: true }); }
+        } catch (e) { errors = [e.message]; }
+      } else {
+        const answer = description.type === "ItemChoice" && value?.replace === null
+          ? Object.fromEntries(Object.entries(value).filter(([k]) => k !== "replace")) : value;
+        errors = await validateDecision(step, answer, description);
+      }
       if (errors.length) {
         this.resolve({ status: "invalid_decision", step: description, decision: value, errors, applied: this.applied });
         return;
@@ -288,9 +340,12 @@ export async function describeStep(step) {
         d.count = counts.max - counts.current;
         // The flow's own list for this level (pool entries that pass dnd5e's prerequisite and spell-level checks).
         const context = await flow._prepareContentContext({}, {});
-        const current = [...(context.sections ?? [])].find(s => s.isCurrentLevel);
+        const sections = [...(context.sections ?? [])];
+        const current = sections.find(s => s.isCurrentLevel);
         d.pool = (current?.items ?? []).filter(i => !i.dropped).map(i => ({ uuid: i.uuid, name: i.name }));
-        d.replacement_allowed = !!context.replaceable && !context.noReplacement;
+        d.replacement_allowed = !!context.replaceable;
+        d.replacement_selected = !context.noReplacement;
+        d.replacement_options = context.replaceable ? replacementOptions(adv, flow.level, sections) : [];
         d.spell_abilities = [...(adv.configuration.spell?.ability ?? [])];
         d.allow_other_compendium_items = !!config.allowDrops;
         if (config.allowDrops) {
@@ -322,7 +377,8 @@ export async function describeStep(step) {
         d.restriction = { type: config.type, ...config.restriction };
         // Whether this advancement asks again at a later level (e.g. invocations): a surplus can be chosen then.
         d.more_later = Object.keys(config.choices ?? {}).some(level => Number(level) > flow.level);
-        d.decision = { selected: `array of ${d.count} UUID(s) from pool or compendium`, ability: "spellcasting ability if several" };
+        d.decision = { selected: `array of ${d.count} UUID(s) from pool or compendium`, ability: "spellcasting ability if several",
+          ...(d.replacement_options.length ? { replace: "optional prior choice {level, uuid}; omit selected first to discover new options" } : {}) };
         break;
       }
       case "ItemGrant":

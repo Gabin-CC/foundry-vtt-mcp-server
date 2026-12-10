@@ -56,3 +56,26 @@ test("step keys: a document granted twice (repeatable feat) gets numbered keys, 
   assert.equal(stepKey(step("other", "AAAAAAAAAAAAAAAA"), keys), "AAAAAAAAAAAAAAAA@0");
   assert.equal(stepKey(step("second")), "Mm4MAeZK89zGqmyH@0");             // without a registry: the plain key
 });
+
+test("replacement options and the native two-step application preserve stable source identity", async () => {
+  const { replacementOptions, beginReplacement, finishReplacement } = await import("../native-client/advancement-replacements.mjs");
+  const items = new Map([["old",{}],["keep",{}]]);
+  const adv = { actor:{items}, value:{added:{1:{old:"Compendium.a.Item.x",keep:"Compendium.a.Item.y"}},replaced:{}},
+    getCounts:()=>({replacement:!!adv.value.replaced[2],full:!!adv.value.replaced[2]?.replacement}),
+    async apply(level,data,options) {
+      calls.push({level,data,options});
+      if(data.replace) { items.delete(data.replace);adv.value.replaced[2]={original:data.replace,level:1}; }
+      else { items.set("new",{});adv.value.added[2]={new:data.selected[0]};adv.value.replaced[2].replacement="new"; }
+    }};
+  const calls = [], flow={level:2,advancement:adv,retained:{1:{old:items.get("old")}}};
+  const sections=[{items:[{id:"old",uuid:"Compendium.a.Item.x",name:"Original"},
+    {id:"keep",uuid:"Compendium.a.Item.y",previouslyReplaced:true}]},{isCurrentLevel:true,items:[]}];
+  assert.deepEqual(replacementOptions(adv,2,sections),[{level:1,uuid:"Compendium.a.Item.x",name:"Original"}]);
+  await assert.rejects(beginReplacement(flow,{level:1,uuid:"missing"}),/missing or ambiguous/);
+  assert.equal(calls.length,0);
+  await finishReplacement(flow,{level:1,uuid:"Compendium.a.Item.x"},{selected:["Compendium.a.Item.z"]},{});
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls[0].data,{replace:"old",previousItems:flow.retained});
+  assert.deepEqual(calls[1].data,{selected:["Compendium.a.Item.z"]});
+  assert.ok(items.has("keep"));assert.ok(!items.has("old"));assert.ok(items.has("new"));
+});
