@@ -304,3 +304,28 @@ test("historical contract: explicit decisions, native automatic, recovered and c
   assert.equal(historicalEvidence({values:[1]}).provenance,"INFERRED");
   assert.equal(historicalEvidence({values:[1],exactSource:true,exactAdvancement:true,exactLevel:true,verifiedValue:true}).provenance,"RECORDED");
 });
+
+test("Wizard level-up learning uses native stage ceilings, not final spell slots",async()=>{
+  const {checkWizardAcquisition}=await import("../native-client/rules-spells.mjs");
+  const ceilings=[1,1,2];
+  assert.equal(checkWizardAcquisition({levels:[1,1,1,1,1,1,1,1,2,2],ceilings}).status,S.OK);
+  assert.equal(checkWizardAcquisition({levels:[1,1,1,1,1,1,1,2,2,2],ceilings}).status,S.FAIL);
+  assert.equal(checkWizardAcquisition({levels:[1,2],ceilings:[1,null,2]}).status,S.UNKNOWN);
+  assert.equal(checkWizardAcquisition({levels:Array(7).fill(1),ceilings:[1]}).status,S.FAIL);
+});
+test("rest eligibility uses prepared HP and hit dice, no mutation or self-certified timing",async()=>{
+  const {restEligibility}=await import("../native-client/rules-context.mjs");
+  const cls=(id,denomination,value)=>({id,system:{hd:{denomination,value}}});
+  const actor={system:{attributes:{hp:{value:1},hd:{classes:[cls("a","d8",2),cls("b","d10",1)]}}}};
+  const before=JSON.stringify(actor);
+  assert.equal(restEligibility(actor,{type:"short",hitDice:["a"],gm:true}).status,S.GM);
+  assert.equal(restEligibility(actor,{type:"short",hitDice:["a"],gm:true}).blocking,false);
+  assert.equal(restEligibility(actor,{type:"short",hitDice:["a"],gm:false}).blocking,true);
+  assert.equal(restEligibility(actor,{type:"short",hitDice:["a","a","a"],gm:true}).status,S.FAIL);
+  assert.equal(restEligibility(actor,{type:"long",hitDice:["a"],gm:true}).status,S.FAIL);
+  assert.equal(JSON.stringify(actor),before);
+  actor.system.attributes.hd.classes.push(cls("c","d8",1));
+  assert.equal(restEligibility(actor,{type:"short",hitDice:["a"],gm:true}).status,S.UNKNOWN);
+  actor.system.attributes.hp.value=0;
+  assert.equal(restEligibility(actor,{type:"long",gm:true}).status,S.FAIL);
+});
