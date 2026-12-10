@@ -448,6 +448,10 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, slot
   let effective = activity, spell;
   if (activity.type === "cast") {
     if (game.system.version !== "6.1.0") fail("Linked activity adapter requires dnd5e 6.1.0");
+    if (actor.type === "character") {
+      const admission = admitDocument(await fromUuid(activity.spell.uuid), activity.spell.uuid, game.user, "spell");
+      if (admission.blocking) return refusal(admission);
+    }
     spell = ownedCachedSpell(activity, actor);
     if (!spell) fail("Cast requires an existing owned native cached spell; import or prepare it through Foundry first");
     const linked = selectActivity(spell, castActivityRef, { parent: activity });
