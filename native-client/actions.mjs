@@ -1,3 +1,4 @@
+import { restEligibility } from "./rules-context.mjs";
 import { preparationContext } from "./rules-spells.mjs";
 import { refusal } from "./rules-admission.mjs";
 import { report } from "./rules-compliance.mjs";
@@ -263,6 +264,8 @@ async function rollInitiative(actor, { advantage, disadvantage }, { fail }) {
 async function rest({ actorId, type, hitDice = [], apply = true }, { fail }) {
   const actor = ownedActor(actorId);
   if (!["short", "long"].includes(type)) fail(`Unknown rest type: ${type}`);
+  const eligibility=restEligibility(actor,{type,hitDice,gm:game.user.isGM});
+  if(eligibility.diagnostics.some(d=>d.blocking && (apply || d.code!=="rest_context_unverified"))) return refusal(eligibility);
   const denominations = hitDice.map(id => {
     const cls = actor.items.get(id);
     if (cls?.type !== "class") fail(`Not a class of this actor: ${id}`);
@@ -303,7 +306,7 @@ async function rest({ actorId, type, hitDice = [], apply = true }, { fail }) {
     .map(([k, v]) => ({ key: k.split(".")[2], value: v }));
   const name = id => actor.items.get(id)?.name ?? id;
   return {
-    status: apply ? "rested" : "preview", rest: type, new_day: !!result.newDay,
+    status: apply ? "rested" : "preview", compliance:eligibility, rest: type, new_day: !!result.newDay,
     hp: { before: before.hp, after: apply ? hp() : { ...before.hp, value: data["system.attributes.hp.value"] ?? before.hp.value,
       temp: data["system.attributes.hp.temp"] ?? before.hp.temp } },
     hit_dice: { before: before.hit_dice, after: apply ? actor.system.attributes?.hd?.value ?? null : null,
