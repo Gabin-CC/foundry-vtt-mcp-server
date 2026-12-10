@@ -1,3 +1,4 @@
+import { executeNativeWorld, nativeWorldSelected } from "./native-world-routing.mjs";
 /**
  * Outils de MJ (comptes MJ et assistant MJ uniquement) : scènes, musique, images, journaux, jetons, combat, pause.
  * Tout passe par les documents Foundry (modifyDocument) ou par les événements socket que le serveur Foundry relaie
@@ -146,6 +147,7 @@ export async function combatantLabels(fs, combat, combatants) {
 }
 
 export async function handleGm(fs, name, a) {
+  if ((["gm_combat","gm_music"].includes(name) || (name === "gm_scene" && a.action === "activate")) && nativeWorldSelected()) return executeNativeWorld(fs, fs, name, a);
   switch (name) {
     case "gm_check_ids": return scanAndRepair(fs, { apply: !!a.apply, packs: a.packs !== false, items: a.items !== false, actors: a.actors !== false });
     case "gm_sync_items": {

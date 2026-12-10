@@ -1,3 +1,4 @@
+import { runWorldAction } from "./world-action-entry.mjs";
 // Game actions run by dnd5e inside the headless client, with the caller's own Foundry session: the prepared-data read
 // model, rolls and checks, rests, activity use, damage application and item state (equipment, quantities, spell
 // preparation). Nothing about the rules is computed here: dnd5e prepares the data, builds and evaluates the rolls,
@@ -710,10 +711,10 @@ async function editItems({ actorId, equipment = {}, prepared = {}, quantities = 
 
 /* -------------------------------------------- */
 
-const ACTIONS = { sheet: readSheet, roll: rollFormula, check: rollCheck, rest, use: useActivity, damage: applyDamage, edit: editItems };
+const ACTIONS = { world: runWorldAction, sheet: readSheet, roll: rollFormula, check: rollCheck, rest, use: useActivity, damage: applyDamage, edit: editItems };
 
 export async function runAction(request) {
-  const action = ACTIONS[request.action];
+  const action = Object.hasOwn(ACTIONS, request.action) ? ACTIONS[request.action] : null;
   if (!action) throw new ActionError(`Unknown native action: ${request.action}`);
   if (request.action === "sheet") return action(request);
   const mode = request.mode ?? "public";

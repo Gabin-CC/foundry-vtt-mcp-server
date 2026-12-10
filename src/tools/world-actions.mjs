@@ -1,3 +1,4 @@
+import { executeNativeWorld, nativeWorldSelected } from "../native-world-routing.mjs";
 import { assertCharacterWriteBoundary, enforceCharacterBoundary } from "../character-write-boundary.mjs";
 import { GM_ROLE } from "../gm.mjs";
 import { assertBridgeReplyBoundary } from "../chat-privacy.mjs";
@@ -17,8 +18,8 @@ export async function runWorldActions({ fs, session, params, a, rulesAudience, r
       const viewer = { _id: session.userId, role: session.user?.role };
       return out(await nativeApplyDamage(session, a, ref => resolveTarget(session, ref, { viewer })));
     }
-    case "roll_table": return out(await handleTable(fs, a, { postChat }));
-    case "cards": return out(await handleCards(fs, a, { postChat }));
+    case "roll_table": return out(nativeWorldSelected() ? await executeNativeWorld(fs, session, params.name, a) : await handleTable(fs, a, { postChat }));
+    case "cards": return out(nativeWorldSelected() ? await executeNativeWorld(fs, session, params.name, a) : await handleCards(fs, a, { postChat }));
     case "audit_translation": return out(await auditTranslation(fs, a, { packsOf, packIndex }));
     case "search_text": return out(await searchText(fs, a, { packsOf }));
     case "find_references": return out(await findReferences(fs, a, { packsOf }));
