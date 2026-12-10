@@ -88,7 +88,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     const r = await session.run(() => step.start(actor).render(true));
     for (const a of r.applied ?? []) if (a.source === "recovered") {
       advancementChoices[a.key] = a.value;
-      recovered.push({ stage: step.stage, key: a.key, type: a.type, item: a.item, level: a.level, value: a.value });
+      recovered.push({ stage: step.stage, key: a.key, type: a.type, item: a.item, level: a.level, value: a.value, history:a.history });
     }
     if (r.status === "decision_required" || r.status === "invalid_decision") return withRecovered({ ...r, stage: step.stage, notifications: undefined });
     if (r.status !== "preview" || !session.finalClone) return { status: r.status, stage: step.stage, error: r.error ?? null };
