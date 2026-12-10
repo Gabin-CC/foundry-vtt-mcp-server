@@ -70,3 +70,33 @@ export async function planOrder(activity, size, quote, config=CONFIG.DND5E.facil
   }
   return {usage};
 }
+
+// Native form-mode transform uses the card's original callback, including #transformToForm and modifyBatch.
+// No token geometry or transformation data reconstruction. Scope to the owned world actor, without canvas targets.
+export async function planForm(activity, actor, profileRef, user) {
+  if (activity.transform.mode!=="form" || !activity.canTransform || !actor.isOwner || actor.isToken ||
+      activity.actor!==actor || actor.getActiveTokens().length)
+    throw new Error("Transform requires native form mode on the owned actor without active canvas targets");
+  const profiles=[];
+  for(const p of activity.availableProfiles) {
+    const effect=activity.item.effects.get(p._id);
+    if(effect?.testUserPermission(user,"OBSERVER")) profiles.push({id:p._id,name:effect.name});
+  }
+  if(!profiles.some(p=>p.id===profileRef)) return result(activity,"transform_profile",profiles,profileRef);
+  return {profile:profileRef};
+}
+export async function applyNativeForm(activity, actor, plan, message, user, relative=(uuid,parent)=>foundry.utils.buildRelativeUuid(uuid,parent)) {
+  const current=await planForm(activity,actor,plan.profile,user);
+  if(current.result || message.getFlag("dnd5e","transform.profile")!==plan.profile)
+    throw new Error("Native transform changed after usage; inspect Foundry before retrying");
+  const action=activity.metadata.usage.actions?.transformActor;
+  if(typeof action!=="function") throw new Error("Native form action unavailable after usage; inspect Foundry before retrying");
+  // The actual card callback awaits the private native workflow, unlike fire-and-forget use().
+  await action.call(activity,undefined,undefined,message);
+  const origin=relative(activity.uuid,actor.uuid);
+  const effects=[...actor.effects].filter(e=>e.system.origin?.activity===origin);
+  const active=effects.filter(e=>e.system.origin.profile===plan.profile && !e.disabled);
+  if(active.length!==1 || effects.some(e=>e.system.origin.profile!==plan.profile))
+    throw new Error("Native form outcome uncertain; inspect Foundry before retrying");
+  return {profile:plan.profile,effect:active[0].id,actor:actor.id};
+}

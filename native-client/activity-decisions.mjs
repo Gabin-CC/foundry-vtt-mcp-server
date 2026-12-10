@@ -16,7 +16,7 @@ export function selectActivity(item, ref, { parent, cached = true } = {}) {
     ...(available.length ? {} : { errors: ["No usable activity"] }) } };
 }
 export function activitySupported(activity, { linked = false } = {}) {
-  return SIMPLE.has(activity.type) || (!linked && ["cast", "enchant", "forward", "order"].includes(activity.type));
+  return SIMPLE.has(activity.type) || (!linked && ["cast", "enchant", "forward", "order", "transform"].includes(activity.type));
 }
 // Native Cast.use may persist an Item before showing a choice. Prepare native cache data on a detached actor first.
 export function ownedCachedSpell(activity, actor) {

@@ -10,7 +10,7 @@
 
 import { selectActivity, activitySupported, activityOption, ownedCachedSpell, withNativeCastChoice, planCastSpell } from "./activity-decisions.mjs";
 
-import { resolveForward, planEnchantment, applyNativeEnchantment, planOrder } from "./complex-activities.mjs";
+import { resolveForward, planEnchantment, applyNativeEnchantment, planOrder, planForm, applyNativeForm } from "./complex-activities.mjs";
 
 const ACTION_TIMEOUT_MS = 45_000;
 const MESSAGE_MODES = new Set(["public", "gm", "blind", "self"]);
@@ -420,14 +420,14 @@ async function rollTargetTests(used, usageMessage, docs, kind) {
  * for the targets the caller owns (others are rolled by their owner, as on the card), and the damage tray gives the
  * default damage application per target. Nothing is applied to targets: the MCP stores a proposal.
  */
-async function useActivity({ actorId, itemId, activityRef, castActivityRef, enchantmentProfile, enchantmentItem, orderSize, orderQuote, slot, slotLevel, consume = true, advantage = false,
+async function useActivity({ actorId, itemId, activityRef, castActivityRef, enchantmentProfile, enchantmentItem, orderSize, orderQuote, transformProfile, slot, slotLevel, consume = true, advantage = false,
   disadvantage = false, versatile = false, targets = [] }, { fail, registerCleanup }) {
   const actor = ownedActor(actorId);
   const item = actor.items.get(itemId);
   if (!item) fail("Item not found on this actor");
   const notes = [];
   if (!item.system.activities?.size) {
-    if (targets.length || slot || slotLevel || activityRef !== undefined || castActivityRef !== undefined || enchantmentProfile !== undefined || enchantmentItem !== undefined || orderSize !== undefined || orderQuote !== undefined) fail("This item has no activity: dnd5e only posts its card");
+    if (targets.length || slot || slotLevel || activityRef !== undefined || castActivityRef !== undefined || enchantmentProfile !== undefined || enchantmentItem !== undefined || orderSize !== undefined || orderQuote !== undefined || transformProfile !== undefined) fail("This item has no activity: dnd5e only posts its card");
     const card = await item.displayCard({});
     return { status: "card", item: item.name, message: card?.id ?? null };
   }
@@ -435,10 +435,17 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
   if (selection.result) return selection.result;
   const activity = selection.activity;
   if (!activitySupported(activity)) fail(`The ${activity.type} activity is not headless-safe: ${UNSUPPORTED_ACTIVITIES[activity.type] ?? "unsupported native type"}`);
-  let effective = activity, spell, castPlan, enchantPlan;
+  let effective = activity, spell, castPlan, enchantPlan, formPlan;
   if ((enchantmentProfile !== undefined || enchantmentItem !== undefined) && activity.type !== "enchant") fail("Enchantment decisions require an Enchant activity");
-  if (["enchant","forward","order"].includes(activity.type) && game.system.version !== "6.1.0") fail("Complex activity adapter requires dnd5e 6.1.0");
+  if (["enchant","forward","order","transform"].includes(activity.type) && game.system.version !== "6.1.0") fail("Complex activity adapter requires dnd5e 6.1.0");
   if ((orderSize!==undefined || orderQuote!==undefined) && activity.type!=="order") fail("Order decisions require a native facility order");
+  if (transformProfile!==undefined && activity.type!=="transform") fail("Transform profile requires a native Transform activity");
+  if (activity.type!=="cast" && castActivityRef!==undefined) fail("cast_activity requires a Cast activity");
+  if (activity.type==="transform") {
+    if(targets.length || slot || slotLevel || advantage || disadvantage || versatile || activity.canScale || activity.requiresSpellSlot) fail("Only unscaled self-form transformation is supported");
+    formPlan=await planForm(activity,actor,transformProfile,game.user);
+    if(formPlan.result) return formPlan.result;
+  }
   if (activity.type==="order") {
     if (targets.length || slot || slotLevel || advantage || disadvantage || versatile || !consume) fail("Facility order accepts only its native order decisions");
     const plan=await planOrder(activity,orderSize,orderQuote);
@@ -490,12 +497,14 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
   // Force the native choice callback even if exactly one linked activity is currently usable.
   if (spell) usage.chooseActivity = true;
   if (enchantPlan) usage.enchantmentProfile = enchantPlan.profile;
+  if (formPlan) usage.transform={profile:formPlan.profile};
   if (!actor.isOwner || !item.isOwner || !activity.canUse) fail("Native activity permission or availability changed");
   if (activity.type === "forward" && resolveForward(activity) !== effective) fail("Native forwarding changed before use");
   if (enchantPlan) {
     const current = await planEnchantment(activity,actor,enchantmentProfile,enchantmentItem,game.user);
     if (current.result || current.target !== enchantPlan.target) fail("Native enchantment changed before use");
   }
+  if(formPlan && (await planForm(activity,actor,transformProfile,game.user)).result) fail("Native form changed before use");
   const invoke = () => activity.use(usage, { configure: false }, { create: true, data: { system: { targets: descriptors } } });
   if (spell && (castPlan.cached ? ownedCachedSpell(activity, actor) !== spell : !!activity.cachedSpell)) fail("Native cached spell changed before use");
   const actual = () => ownedCachedSpell(activity, actor);
@@ -513,7 +522,7 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
   const associated = usageMessage.getAssociatedActivity?.();
   const cardActivity = associated ?? effective;
   if (spell && (!associated || cardActivity.item?.id !== spell.id || cardActivity.id !== effective.id || cardActivity.type !== effective.type)) fail("Unexpected linked activity result; inspect Foundry before retrying");
-  if ((activity.type === "forward" || enchantPlan) && (!associated || cardActivity.item?.id !== item.id || cardActivity.id !== effective.id || cardActivity.type !== effective.type)) fail("Unexpected native activity result; inspect Foundry before retrying");
+  if ((activity.type === "forward" || enchantPlan || formPlan) && (!associated || cardActivity.item?.id !== item.id || cardActivity.id !== effective.id || cardActivity.type !== effective.type)) fail("Unexpected native activity result; inspect Foundry before retrying");
   const { deltas, scaling } = usageMessage.system;
   const consumedFlag = cardActivity.createConsumedFlag?.(actor, deltas);
   const used = consumedFlag || scaling
@@ -531,6 +540,11 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
   if (enchantPlan) {
     out.enchantment = await applyNativeEnchantment(cardActivity,actor,enchantPlan,usageMessage,game.user);
     return { ...out, targets: [], proposal: null };
+  }
+
+  if(formPlan) {
+    out.transformation=await applyNativeForm(cardActivity,actor,formPlan,usageMessage,game.user);
+    return {...out,targets:[],proposal:null};
   }
 
   // The activity's own rolls, as its card buttons trigger them, without dialogs.

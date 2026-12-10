@@ -291,3 +291,17 @@ test("native order dialog supplies building costs and stale quotes do not execut
   a.order="trade";await assert.rejects(planOrder(a,undefined,undefined,config),/separate qualified/);
   assert.throws(()=>validateNativeUse({actor:"a",item:"i",order_quote:{days:1,gold:-1}}),/order_quote/);
 });
+
+test("native self-form transformation uses original card callback, not constructed effects",async()=>{
+  const {planForm,applyNativeForm}=await import("../native-client/complex-activities.mjs");
+  const actor={id:"actor",uuid:"Actor.actor",isOwner:true,isToken:false,getActiveTokens:()=>[],effects:[]};
+  const source={id:"item",effects:new Map([["p",{name:"Form",testUserPermission:()=>true}]])};
+  const a={id:"a",uuid:"Actor.actor.Item.item.Activity.a",item:source,actor,transform:{mode:"form"},canTransform:true,availableProfiles:[{_id:"p"}],
+    metadata:{usage:{actions:{async transformActor(event,target,message){assert.equal(this,a);assert.equal(message.getFlag(),"p");actor.effects.push({id:"e",system:{origin:{activity:"relative",profile:"p"}}});}}}}};
+  assert.equal((await planForm(a,actor,undefined,{})).result.step.type,"transform_profile");
+  const plan=await planForm(a,actor,"p",{});
+  assert.equal(actor.effects.length,0);
+  assert.deepEqual(await applyNativeForm(a,actor,plan,{getFlag:()=>"p"},{},()=>"relative"),{profile:"p",effect:"e",actor:"actor"});
+  a.canTransform=false;await assert.rejects(planForm(a,actor,"p",{}),/requires native form/);
+  assert.equal(validateNativeUse({actor:"a",item:"i",transform_profile:"p"}).transformProfile,"p");
+});
