@@ -87,8 +87,10 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     if (!stage.startsWith("class ")) return;
     const cls=actor.spellcastingClasses?.wizard;
     if (!cls) return;
-    const fact=nativeSpellClassFacts(actor,"wizard",cls,{registry:dnd5e.registry.spellLists,models:CONFIG.DND5E.spellcasting});
-    target.push(fact.maxLevel);
+    try {
+      const fact=nativeSpellClassFacts(actor,"wizard",cls,{registry:dnd5e.registry.spellLists,models:CONFIG.DND5E.spellcasting});
+      target.push(fact.maxLevel);
+    } catch { target.push(null); }
   };
   const previewKeys = new Map();   // step keys of repeated documents, numbered across the whole build (stepKey)
   for (const step of plan) {
