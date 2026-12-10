@@ -8,7 +8,7 @@ At each pinned MCP and Agent HEAD: npm ci; npm run check (or repository-defined 
 
 ## World staging
 
-Explicitly opt in only on a disposable [MCP TEST] world, with FOUNDRY_NATIVE_ADVANCEMENT=1, FOUNDRY_NATIVE_WORLD_STAGING=1 and exact server-side ID/title/write confirmation required by src/native-world.mjs. Use dedicated role-4 operator, approved item fixture list FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS and reviewed catalogue path. Normal focused client must not see the staged tool unless all guards pass. No agent conversational fallback. Compare to manual native UI on equivalent isolated copy, never rerun an uncertain request blindly.
+Explicitly opt in only on a disposable [MCP TEST] world, with FOUNDRY_NATIVE_ADVANCEMENT=1, FOUNDRY_NATIVE_WORLD_STAGING=1 and exact server-side ID/title/write confirmation required by src/native-world.mjs. Use dedicated role-4 operator, approved item fixture list FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS and reviewed catalogue path. The existing public tools are the only staged routes; gm_native_world is retired. Staged mutation schemas are selected at service startup, and invocation requires all exact world/version/role guards. No generic world transport is discoverable. See NATIVE_FIRST_WORLD_SERVER_RECIPE.md and NATIVE_FIRST_POST185_MATRIX.md. The workspace #34 evidence consumer remains a separate release gate: do not load an offline_only preview. No agent conversational fallback. Compare to manual native UI on equivalent isolated copy, never rerun an uncertain request blindly.
 
 ## Matrix (every row requires expected native UI result, MCP actual before/after, operation ID, permissions, outcome, snapshot/receipt IDs, timing, PASS/FAIL/BLOCKED/NOT RUN)
 
@@ -20,9 +20,9 @@ Explicitly opt in only on a disposable [MCP TEST] world, with FOUNDRY_NATIVE_ADV
 | R04 | ASI, feats, repeated feats, prerequisites, source IDs, automatic/selected grants, weapon mastery | exact source and current permission before write; no invented acquisition history |
 | R05 | four approved spell books PHB2024, FR, AU, EFA; unknown, 2014, WOW, duplicate names, incorrect edition | approved exact UUIDs only; missing reviewed manifest refuses; test learned/prepared/cached/use paths, replacements, wizard/pact/subclass |
 | R06 | choice preview, absent/stale/changed option, cancellation, restart, permission change, re-order | zero persistent writes before confirmation; obsolete decision refused; no history invention |
-| W01 | combat creation/start/next/previous/end, initiative, combatants | compare native UI, explicit unsupported end paths; pending recoverUses observed |
+| W01 | combat creation/start/next/previous/end, initiative, combatants | compare native UI, exact end confirmation and pending recoverUses observed |
 | W02 | roll tables, cards, playlists | compare documents/chat/permissions to native UI; no fallback |
-| W03 | item/scroll prepare, ordinary import, cache-bearing item/Cast | prepare is read-only; exact approved import; unqualified paths refused |
+| W03 | world Actor, Item/container, scroll import; cache-bearing item/Cast | exact approved fixture roots, character acquisition policy and snapshots; staged writes retain uncertain receipts |
 | A01 | complex attack/save/heal, Cast, consumption, damage, resource recovery | native results and effects, target visibility; unknown activity refused |
 | S01 | owner/non-owner, player, assistant GM, full GM, shared rule-only, focused/maintenance/legacy, direct tool call | same visibility and execution authorization; no generic player bypass, no private result replay |
 | S02 | role/ownership revoked mid-request, inaccessible source, world mismatch | refuse or mark uncertain; no claim of atomic role check |
