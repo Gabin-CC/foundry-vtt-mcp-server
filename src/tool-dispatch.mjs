@@ -24,7 +24,7 @@ import { runWorldMisc } from "./tools/world-misc.mjs";
 import { runCharacterProgress } from "./tools/character-progress.mjs";
 import { runAdvancement } from "./tools/advancement.mjs";
 import { assertNativeEnabled } from "./native-advancement.mjs";
-import { withWorldTransaction, transactionSnapshots, markTransactionUncertain } from "./world-transaction.mjs";
+import { withWorldTransaction, transactionSnapshots, markTransactionUncertain, bindOperation } from "./world-transaction.mjs";
 const handlers = new Map([
   ["rules_list_sources", runRules],
   ["rules_search", runRules],
@@ -78,7 +78,7 @@ export function makeServer(fs, rulesAudience, profile = DEFAULT_TOOL_PROFILE, {b
   parseToolProfile(profile);
   const server = new Server({ name: "foundry-vtt", version: SERVER_VERSION },
     { capabilities: { tools: {} }, instructions: serverInstructions() });
-  server.setRequestHandler(ListToolsRequestSchema, async () => { await assertCurrentRole(fs); return { tools: TOOLS.filter(t => toolVisible(t, fs, rulesAudience, profile) && (!replyOnly || t.name !== "send_chat")).map(({ gm, ...t }) => t) }; });
+  server.setRequestHandler(ListToolsRequestSchema, async () => { await assertCurrentRole(fs); return { tools: TOOLS.filter(t => toolVisible(t, fs, rulesAudience, profile) && (!replyOnly || t.name !== "send_chat")).map(({ gm, ...t }) => rulesOnlyTool(t.name) ? t : ({ ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, operation_id: { type:"string", minLength:8, maxLength:128, description:"Optional stable operation ID; use a new ID for a new authorized mutation, never retry uncertain execution." } } } })) }; });
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => observeToolCall(metrics, params.name, () => handleTool(fs, params, { rulesAudience, profile, bridgeReplies:replyOnly, signal:extra?.signal })));
   return server;
 }
@@ -119,6 +119,11 @@ async function handleToolLocked(fs, params, context) {
     const tool = TOOLS.find(t => t.name === params.name);
     if (!tool || !toolVisible(tool, fs, context.rulesAudience, profile))
       return { isError: true, content: [{ type: "text", text: message("Tool unavailable in this profile.", "Outil indisponible dans ce profil.") }] };
+  }
+  if (!sharedRulesOnly(fs, context.rulesAudience) && !rulesOnlyTool(params.name)) {
+    const {operation_id, ...args}=params.arguments??{};
+    await bindOperation(fs,operation_id,{name:params.name,arguments:args,profile,audience:context.rulesAudience??null,bridgeReplies:replyOnly});
+    params={...params,arguments:args};
   }
   if (!sharedRulesOnly(fs, context.rulesAudience)) {
     try { await assertCharacterWriteBoundary(restrictedSession(fs), params.name, params.arguments || {}, profile); }

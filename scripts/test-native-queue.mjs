@@ -186,3 +186,27 @@ test("partial raw batch acknowledgement is not treated as a successful transacti
   await assert.rejects(withWorldTransaction(()=>session.doc("update","Actor",{updates:[{_id:"a",name:"new"},{_id:"b",name:"new"}]})),/acknowledgement count differs/);
   assert.equal((await receipts(dir)).length,1);
 }));
+
+test("operation identity survives successful response loss and coordinator restart",async()=>withReceiptDir(async dir=>{
+  const {bindOperation}=await import("../src/world-transaction.mjs");
+  const session={world:{id:"world"},userId:"owner"};
+  let writes=0;
+  const request={name:"edit_actor",arguments:{a:1,b:2}};
+  const run=(r)=>withWorldTransaction(async()=>{await bindOperation(session,"request-123",r);return withMutationTransport(session,"native:edit",async()=>{writes++;return {content:[{type:"text",text:"success"}]};});});
+  const result=await run(request);
+  assert.equal(result._meta["foundry/operation"].status,"acknowledged");
+  assert.equal(result._meta["foundry/operation"].id,"request-123");
+  await assert.rejects(run({arguments:{b:2,a:1},name:"edit_actor"}),/already recorded \(acknowledged\)/);
+  await assert.rejects(run({name:"edit_actor",arguments:{a:3,b:2}}),/different request/);
+  const reopened=await import("../src/world-transaction.mjs?operation-restart");
+  await assert.rejects(reopened.withWorldTransaction(()=>reopened.bindOperation(session,"request-123",request)),/already recorded/);
+  assert.equal(writes,1);
+  assert.deepEqual(await receipts(dir),[]);
+  // Other accounts have a different identity namespace; never retrieve previous result.
+  await withWorldTransaction(()=>bindOperation({...session,userId:"other"},"request-123",request));
+}));
+test("pre-mutation cancellation does not transmit a write or bind a receipt",async()=>withReceiptDir(async dir=>{
+  const controller=new AbortController();let writes=0;
+  await assert.rejects(withWorldTransaction(async()=>{controller.abort();return withMutationTransport({world:{id:"world"}},"mock",async()=>{writes++;});},{signal:controller.signal}),/cancelled before mutation/);
+  assert.equal(writes,0);assert.deepEqual(await receipts(dir),[]);
+}));

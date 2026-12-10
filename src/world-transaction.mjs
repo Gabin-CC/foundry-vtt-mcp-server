@@ -23,7 +23,7 @@ export async function withWorldTransaction(operation, { signal } = {}) {
       new Promise(resolve => { cancel = () => resolve("cancelled"); signal?.addEventListener("abort", cancel, { once: true }); })
     ]);
     if (turn !== "ready" || signal?.aborted) throw new Error("MCP transaction not started: " + (signal?.aborted ? "cancelled" : turn));
-    const state = { active: true, snapshots: [], acknowledged: false, uncertain: false };
+    const state = { active: true, snapshots: [], acknowledged: false, uncertain: false, signal };
     let result, failure;
     try { result = await scope.run(state, operation); }
     catch (error) { failure = error; }
@@ -33,11 +33,18 @@ export async function withWorldTransaction(operation, { signal } = {}) {
       // is not permission to replay. Keep the durable receipt until an operator reconciles it.
       const retain = state.uncertain || (state.acknowledged && (failure || result?.isError || signal?.aborted));
       let warning;
+      const status = retain ? "uncertain" : state.acknowledged ? "acknowledged" : "not_started";
+      // Persist a terminal receipt before retiring the pending world marker. A crash between
+      // the two writes leaves the conservative quarantine, not permission to replay.
+      try { await finishOperation(state, status); }
+      catch { warning = "Mutation outcome requires reconciliation; write receipt retained: " + state.intent.id + ". Operation journal finalization failed."; }
       if (retain) warning = "Mutation outcome requires reconciliation; write receipt retained: " + state.intent.id + ". No further MCP mutations for this world until operator review.";
-      else {
+      else if (!warning) {
         try { await fsp.unlink(state.intent.file); await syncDir(state.intent.dir); }
         catch { warning = "Mutation receipt cleanup failed; inspect Foundry and receipt: " + state.intent.id; }
       }
+      if (Array.isArray(result?.content)) result = { ...result, _meta: { ...result._meta,
+        "foundry/operation": { id: state.intent.id, status: warning ? "uncertain" : status } } };
       if (warning) {
         if (failure) failure = new Error(failure.message + " " + warning, { cause: failure });
         else if (Array.isArray(result?.content)) result = { ...result, isError: true, content: [...result.content, { type: "text", text: warning }] };
@@ -68,6 +75,64 @@ async function syncDir(dir) {
   const handle = await fsp.open(dir, "r");
   try { await handle.sync(); } finally { await handle.close(); }
 }
+const hash = value => createHash("sha256").update(value).digest("hex");
+const canonical = value => {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map(k => [k, canonical(value[k])]));
+  return value;
+};
+const operationDir = () => path.join(receiptDir(), ".operations");
+const operationFile = (session,id) => path.join(operationDir(), hash(JSON.stringify([session.world?.id, session.userId, id])) + ".json");
+async function readOperation(file) {
+  try { return JSON.parse(await fsp.readFile(file,"utf8")); }
+  catch (e) { if (e.code === "ENOENT") return null; throw notStarted("Operation journal unreadable; no mutation started."); }
+}
+function checkRecorded(record, digest) {
+  if (!record) return;
+  if (record.digest !== digest) throw notStarted("Operation ID already recorded for a different request; no mutation started.");
+  // Never replay cached data: permission and document visibility may have changed.
+  throw notStarted("Operation ID already recorded (" + record.status + "); no replay. Inspect current Foundry state; if pending or uncertain, operator reconciliation required.");
+}
+export async function bindOperation(session, id, request) {
+  const state = scope.getStore();
+  if (!state?.active) throw notStarted("Operation binding requires an active transaction.");
+  if (id !== undefined && (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{7,127}$/.test(id)))
+    throw notStarted("operation_id must contain 8–128 safe characters.");
+  if (!session.world?.id || !session.userId) {
+    if (id !== undefined) throw notStarted("Authenticated world and user required for operation_id.");
+    return;
+  }
+  const key = id ?? randomUUID();
+  const digest = hash(JSON.stringify(canonical(request)));
+  const file = operationFile(session,key);
+  checkRecorded(await readOperation(file),digest);
+  state.operation = { id:key, file, digest, user:session.userId, world:session.world.id };
+}
+async function createOperation(state, session, label) {
+  // For internal callers, still persist a generated correlation ID.
+  const op = state.operation ?? { id:state.intent.id, file:operationFile(session,state.intent.id),
+    digest:hash(label), user:session.userId ?? null, world:session.world.id };
+  if (op.world !== session.world.id || op.user !== (session.userId ?? null)) throw notStarted("Operation identity changed.");
+  await fsp.mkdir(operationDir(), {recursive:true,mode:0o700});
+  const handle = await fsp.open(op.file,"wx",0o600);
+  try { await handle.writeFile(JSON.stringify({version:1,id:op.id,digest:op.digest,status:"pending",label,started:new Date().toISOString()})); await handle.sync(); }
+  finally { await handle.close(); }
+  await syncDir(operationDir());
+  await syncDir(receiptDir());
+  state.operationRecord=op;
+}
+async function finishOperation(state,status) {
+  const op=state.operationRecord;
+  if (!op) return;
+  const tmp=op.file+"."+randomUUID()+".tmp";
+  try {
+    const h=await fsp.open(tmp,"wx",0o600);
+    try { await h.writeFile(JSON.stringify({version:1,id:op.id,digest:op.digest,status,finished:new Date().toISOString()})); await h.sync(); }
+    finally { await h.close(); }
+    await fsp.rename(tmp,op.file);
+    await syncDir(operationDir());
+  } finally { await fsp.unlink(tmp).catch(()=>{}); }
+}
 export function notStarted(message) { return Object.assign(new Error(message), { outcome: "not_started" }); }
 export function hasWorldTransaction() { return scope.getStore()?.active === true; }
 export function markTransactionUncertain() {
@@ -78,6 +143,7 @@ export function markTransactionUncertain() {
 async function beginMutation(state, session, label) {
   const world = session.world?.id;
   if (typeof world !== "string" || !world) throw notStarted("Authenticated world identity required for MCP mutation.");
+  if (state.signal?.aborted) throw notStarted("MCP operation cancelled before mutation.");
   if (state.uncertain) throw notStarted("Previous mutation outcome uncertain; no further writes in this operation.");
   if (state.intent) {
     if (state.intent.world !== world) throw notStarted("MCP transaction cannot span worlds.");
@@ -85,7 +151,7 @@ async function beginMutation(state, session, label) {
   }
   const dir = receiptDir();
   const file = path.join(dir, ".mutation-" + createHash("sha256").update(world).digest("hex") + ".pending");
-  const id = randomUUID();
+  const id = state.operation?.id ?? randomUUID();
   await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
   let handle;
   try { handle = await fsp.open(file, "wx", 0o600); }
@@ -101,6 +167,15 @@ async function beginMutation(state, session, label) {
   try { await syncDir(dir); }
   catch { throw notStarted("Could not sync MCP mutation receipt; no write sent. Inspect receipt storage."); }
   state.intent = { id, world, dir, file };
+  // Recheck under the exclusive pending marker, including another MCP sharing this directory.
+  try {
+    if(state.operation) checkRecorded(await readOperation(state.operation.file),state.operation.digest);
+    await createOperation(state,session,label);
+  } catch(error) {
+    if(error.outcome==="not_started") throw error;
+    state.uncertain=true;
+    throw notStarted("Operation journal could not be persisted; no write sent. Operator reconciliation required.");
+  }
 }
 
 /** Call immediately before an actual remote mutation, not at discovery or preview time.
