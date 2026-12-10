@@ -44,6 +44,9 @@ const policy=side=>({version:1,origin:m.origin,worldId:m.world_id,title:m.title,
 process.env.FOUNDRY_CHARACTER_QUALIFICATION_POLICY=JSON.stringify(policy("mcp"));
 process.env.NO_LISTEN="1";process.env.MCP_LOCALE="fr";process.env.MAX_OUT="20000000";
 process.env.SNAPSHOT_DIR=join(out,"receipts");
+const approved=m.approved_items.join(",");
+if(process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS!==undefined&&process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS!==approved)throw Error("Gear allowlist mismatch");
+process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS=approved;
 await persist("manifest",m);
 const {FoundrySession}=await import("../src/foundry.mjs");
 const {handleTool}=await import("../src/server.mjs");
@@ -81,7 +84,7 @@ try{
   for(const n of [...names("ui"),...names("mcp")])if((await find(n)).length)throw Error("Fixture name already exists; no resume");
   const readTools=new Set(["world_info","get_document","actor_sheet","validate_actor","compare_actors"]);
   async function call(tool,a,mutating=false){
-    if(!readTools.has(tool)&&!["build_actor","progress_actor","complete_actor","edit_actor"].includes(tool))throw Error("Tool not allowlisted");
+    if(!readTools.has(tool)&&!["build_actor","progress_actor","complete_actor","edit_actor","give_loot"].includes(tool))throw Error("Tool not allowlisted");
     await identity();
     await persist(mutating?"mutation-intent":"public-call",{tool,args:a});
     const response=await handleTool(session,{name:tool,arguments:a},{profile:"focused"});
@@ -146,11 +149,14 @@ try{
           if(!target)throw Error("Target missing");a.actor=target;
           const d=await raw(target);
           const resolveItem=u=>{const ids=d.items.filter(i=>i._stats?.compendiumSource===u).map(i=>i._id);if(ids.length!==1)throw Error("Ambiguous exact owned item");return ids[0];};
-          if(c.tool==="progress_actor")a.item=resolveItem(a.item);
+          if(c.tool==="progress_actor"&&a.item)a.item=resolveItem(a.item);
           if(c.tool==="edit_actor")for(const k of ["equipment","prepared_spells","quantities"])if(a[k])a[k]=Object.fromEntries(Object.entries(a[k]).map(([u,v])=>[resolveItem(u),v]));
         }
         const preview=await call(c.tool,{...a,apply:false});
-        if(preview.status!=="preview")throw Error("Preview incomplete; no inferred decisions");
+        if(c.tool==="give_loot"){
+          if(preview.simulation!==true||preview.pret!==true||preview.articles?.length!==1||preview.articles[0].uuid!==a.compendium_items[0].uuid||
+             preview.articles[0].quantity!==1)throw Error("Exact gear preview not acknowledged");
+        }else if(preview.status!=="preview")throw Error("Preview incomplete; no inferred decisions");
         const operation_id="char-"+m.run_id+"-"+active+"-"+index;
         const v=await call(c.tool,{...a,apply:true,operation_id},true);
         if(c.tool==="build_actor"){target=await identify(a.name);if(v.actor?.id!==target)throw Error("Committed actor ID mismatch");}

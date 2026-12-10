@@ -38,8 +38,9 @@ process.on("message", async ({ id, connection, request }) => {
     if(qualification&&!qualificationFence)qualificationFence=installQualificationSocket(qualification,globalThis.game);
     if(qualificationFence){
       const read=request.kind==="action"&&request.action==="sheet"||request.apply===false;
-      const name=request.kind==="build"?request.name:globalThis.game.actors.get(request.actorId)?.name;
-      if(!read&&(!["build","advancement","spellbook","action"].includes(request.kind)||request.kind==="action"&&request.action!=="edit"||request.apply!==true))
+      const importGear=request.kind==="world"&&request.domain==="import_item"&&connection.approvedItems?.includes(request.request?.sourceUuid);
+      const name=request.kind==="build"?request.name:globalThis.game.actors.get(importGear?request.request.actorId:request.actorId)?.name;
+      if(!read&&!importGear&&(!["build","advancement","spellbook","action"].includes(request.kind)||request.kind==="action"&&request.action!=="edit"||request.apply!==true))
         throw Error("Qualification request kind refused");
       qualificationFence.scope(read?null:name);
       if(!read&&!name)throw Error("Qualification target missing");
