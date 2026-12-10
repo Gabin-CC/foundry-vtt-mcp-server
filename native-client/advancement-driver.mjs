@@ -7,7 +7,47 @@
 //   check these, and some apply methods silently clamp: an invalid decision is refused, never adjusted.
 // - "dnd5e.preAdvancementManagerComplete" gives the exact native change set; returning false makes it a preview.
 
+import { replacementOptions, beginReplacement, finishReplacement, completeReplacement } from "./advancement-replacements.mjs";
+
 const sessions = new Set();
+const stoppedManagers = new WeakSet();
+
+// Exact source permission and native validation for both pool and dropped options.
+// Repeatability is native document metadata; independent 2024 restrictions remain Agent 2's responsibility.
+export async function validateNativeItemChoices(flow, selected, offered, {resolve=uuid=>fromUuid(uuid),user=game.user}={}) {
+  const errors=[], seen=new Set(), allowed=new Set(offered.map(o=>o.uuid));
+  const adv=flow.advancement;
+  for (const uuid of selected) {
+    if (!allowed.has(uuid)) {errors.push("Item is not offered by this choice");continue;}
+    const item=await resolve(uuid);
+    if (!item || item.uuid!==uuid || !item.testUserPermission(user,"OBSERVER")) {errors.push("Native item choice unavailable");continue;}
+    if (seen.has(uuid) && !(item.type==="feat" && item.system.prerequisites?.repeatable===true)) {
+      errors.push("The same non-repeatable item is chosen twice");continue;
+    }
+    seen.add(uuid);
+    try {
+      if (adv._validateItemType(item)===false) throw new Error("Native item type refused");
+      const restriction=adv.configuration.restriction?.level;
+      if (item.type==="spell" && ["available","availableNoCantrips"].includes(restriction)) {
+        const max=flow._maxSpellSlotLevel();
+        if (!Number.isFinite(max) || item.system.level>max || (restriction==="availableNoCantrips" && item.system.level===0))
+          throw new Error("Native spell level not allowed");
+      }
+      const ok=item.system.assertPrerequisites?.(adv.actor,{level:flow.featureLevel,throwError:true});
+      if (ok!==undefined && ok!==true) throw new Error("Native prerequisites not met");
+    } catch(e) {errors.push(e.message);}
+  }
+  return errors;
+}
+async function readableOptions(options) {
+  const result=[];
+  for(const option of options) {
+    const doc=await fromUuid(option.uuid);
+    if(doc?.uuid===option.uuid && doc.testUserPermission(game.user,"OBSERVER"))
+      result.push({...option,...(doc.type==="feat" ? {repeatable:doc.system.prerequisites?.repeatable===true}: {})});
+  }
+  return result;
+}
 let installed = false;
 
 export async function installAdvancementDriver({ timeoutMs = 60000 } = {}) {
@@ -29,9 +69,11 @@ export async function installAdvancementDriver({ timeoutMs = 60000 } = {}) {
   }
   enableClientAdvancements(game.settings);
   Hooks.on("dnd5e.preAdvancementManagerRender", manager => {
+    if (stoppedManagers.has(manager)) return false;
     for (const s of sessions) if (s.onPreRender(manager) === false) return false;
   });
   Hooks.on("dnd5e.preAdvancementManagerComplete", (manager, updates, toCreate, toUpdate, toDelete) => {
+    if (stoppedManagers.has(manager)) return false;
     for (const s of sessions) if (s.onPreComplete(manager, { updates, toCreate, toUpdate, toDelete }) === false) return false;
   });
   Hooks.on("dnd5e.advancementManagerComplete", manager => { for (const s of sessions) s.onComplete(manager); });
@@ -70,6 +112,8 @@ export class AdvancementSession {
     this.decisions = new Map(Object.entries(decisions));
     this.manager = null;
     this.allowed = new WeakSet();
+    this.evaluating = new WeakSet();
+    this.closed = false;
     this.applied = [];
     this.notifications = [];
     let resolve; this.done = new Promise(r => { resolve = r; }); this.resolve = resolve;
@@ -80,9 +124,12 @@ export class AdvancementSession {
   onPreRender(manager) {
     if (!this.claims(manager)) return;
     this.manager ??= manager;
+    if (this.failed || this.closed) return false;
     const step = manager.step;
     if (!step || step.automatic || !step.flow || this.allowed.has(step)) return;
-    queueMicrotask(() => this.#evaluate(manager, step).catch(e => this.resolve({ status: "error", error: e.message })));
+    if (this.evaluating.has(step)) return false;
+    this.evaluating.add(step);
+    queueMicrotask(() => this.#evaluate(manager, step).catch(e => { this.failed=true; this.resolve({ status: "error", error: e.message }); }).finally(()=>this.evaluating.delete(step)));
     return false;   // never show a UI: evaluate the step first
   }
 
@@ -94,7 +141,57 @@ export class AdvancementSession {
     if (hasDecision) {
       value = this.decisions.get(key);
       const description = { ...(await describeStep(step)), key };
-      const errors = await validateDecision(step, value, description);
+      let errors;
+      if (description.type === "ItemChoice" && value?.replace !== undefined && value.replace !== null) {
+        try {
+          if (game.system.version !== "6.1.0" || !description.replacement_allowed ||
+              flow.advancement.getCounts(flow.level).replacement || flow.advancement.getCounts(flow.level).current)
+            throw new Error("Replacement adapter supports a fresh native ItemChoice step in dnd5e 6.1.0 only");
+          if (!description.replacement_options.some(o => o.level === value.replace.level && o.uuid === value.replace.uuid))
+            throw new Error("Original choice is not offered or is ambiguous");
+          // Never mutate the manager clone before its native #forward captures the before-item list.
+          const copy = flow.advancement.actor.clone({}, { keepId: true });
+          const copyAdv = copy.items.get(flow.item.id)?.system.advancement.get(flow.advancement.id);
+          if (!copyAdv || copyAdv.actor !== copy || copy === flow.advancement.actor)
+            throw new Error("Native replacement preview clone unavailable");
+          const copyFlow = new flow.constructor({ document: copyAdv, level: flow.level });
+          try {
+            await copyFlow._prepareContentContext({}, {});
+            const old = await beginReplacement(copyFlow, value.replace);
+            const next = { ...(await describeStep({ ...step, flow: copyFlow })), key,
+              replacement: value.replace, decision: { replace: "same level and UUID", selected: "offered UUIDs", ability: "if required" } };
+            if (next.describe_error) throw new Error(next.describe_error);
+            if (value.selected === undefined) {
+              this.resolve({ status: "decision_required", step: next, applied: this.applied });
+              return;
+            }
+            const { replace, ...answer } = value;
+            errors = await validateDecision({ ...step, flow: copyFlow }, answer, next);
+            if (!errors.length) {
+              await completeReplacement(copyFlow, old, answer);
+              // Invoke the same two native calls only after the manager has captured #preEmbeddedItems.
+              const adv = flow.advancement, original = adv.apply;
+              const descriptor = Object.getOwnPropertyDescriptor(adv, "apply");
+              const restore = () => descriptor ? Object.defineProperty(adv, "apply", descriptor) : delete adv.apply;
+              Object.defineProperty(adv, "apply", { configurable: true, writable: true, value: async (level, data, options) => {
+                restore();
+                try {
+                  if (level !== flow.level) throw new Error("Unexpected native replacement step");
+                  await finishReplacement(flow, replace, answer, options, original.bind(adv));
+                } catch (e) {
+                  this.failed = true;
+                  this.resolve({ status: "invalid_decision", step: next, decision: value, errors: [e.message], applied: this.applied });
+                  throw new adv.constructor.ERROR(e.message);
+                }
+              } });
+            }
+          } finally { await copyFlow.close({ skipConfirmation: true }); }
+        } catch (e) { errors = [e.message]; }
+      } else {
+        const answer = description.type === "ItemChoice" && value?.replace === null
+          ? Object.fromEntries(Object.entries(value).filter(([k]) => k !== "replace")) : value;
+        errors = await validateDecision(step, answer, description);
+      }
       if (errors.length) {
         this.resolve({ status: "invalid_decision", step: description, decision: value, errors, applied: this.applied });
         return;
@@ -115,6 +212,7 @@ export class AdvancementSession {
         }
       }
     }
+    if (this.closed || this.failed) return;
     flow.getAutomaticApplicationValue = async () => value;   // this flow instance only
     this.applied.push({ key, type: flow.advancement.constructor.typeName, level: flow.level,
       item: flow.item?.name, source, value });
@@ -124,6 +222,7 @@ export class AdvancementSession {
 
   onPreComplete(manager, changes) {
     if (!this.claims(manager)) return;
+    if (this.closed || this.failed || (this.commit && !this.actor.canUserModify(game.user,"update"))) return false;
     const used = new Set(this.applied.filter(a => a.source === "decision").map(a => a.key));
     if (!this.allowUnused && [...this.decisions.keys()].some(key => !used.has(key))) {
       this.resolve({ status: "invalid_decision", errors: ["A decision did not match a step in this advancement"] });
@@ -149,10 +248,13 @@ export class AdvancementSession {
         Promise.resolve(started).then(() => new Promise(r => setTimeout(() => r(this.manager ? null : { status: "no_advancement" }), 2000))).then(r => r ?? this.done),
         new Promise(r => { timer = setTimeout(() => r({ status: "timeout" }), this.timeoutMs); })]);
       this.status = result?.status;
+      if (this.status === "timeout") throw Object.assign(new Error("Native advancement timed out; inspect Foundry before retrying"),{recycle:true});
       return { ...result, notifications: this.notifications };
     } finally {
       clearTimeout(timer);
       ui.notifications.notify = notify;
+      this.closed = true;
+      if (this.manager && this.status !== "committed") stoppedManagers.add(this.manager);
       sessions.delete(this);
       // A persistent client must not keep managers (and their actor clones) open after a preview or a pending decision.
       if (this.manager && this.status !== "committed") await this.manager.close({ skipConfirmation: true }).catch(() => {});
@@ -288,15 +390,18 @@ export async function describeStep(step) {
         d.count = counts.max - counts.current;
         // The flow's own list for this level (pool entries that pass dnd5e's prerequisite and spell-level checks).
         const context = await flow._prepareContentContext({}, {});
-        const current = [...(context.sections ?? [])].find(s => s.isCurrentLevel);
-        d.pool = (current?.items ?? []).filter(i => !i.dropped).map(i => ({ uuid: i.uuid, name: i.name }));
-        d.replacement_allowed = !!context.replaceable && !context.noReplacement;
+        const sections = [...(context.sections ?? [])];
+        const current = sections.find(s => s.isCurrentLevel);
+        d.pool = await readableOptions((current?.items ?? []).filter(i => !i.dropped).map(i => ({ uuid: i.uuid, name: i.name })));
+        d.replacement_allowed = !!context.replaceable;
+        d.replacement_selected = !context.noReplacement;
+        d.replacement_options = context.replaceable ? await readableOptions(replacementOptions(adv, flow.level, sections)) : [];
         d.spell_abilities = [...(adv.configuration.spell?.ability ?? [])];
         d.allow_other_compendium_items = !!config.allowDrops;
         if (config.allowDrops) {
           const browse = await captureBrowse(flow);
           const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
-          const found = resolved.kept.map(entry);
+          const found = await readableOptions(resolved.kept.map(entry));
           if (resolved.superseded.length) d.superseded = resolved.superseded;
           d.compendium_limit = browse?.selection?.max ?? null;
           // The browser filters spell lists by identifier, while the advancement's own check (used when an item is
@@ -322,18 +427,20 @@ export async function describeStep(step) {
         d.restriction = { type: config.type, ...config.restriction };
         // Whether this advancement asks again at a later level (e.g. invocations): a surplus can be chosen then.
         d.more_later = Object.keys(config.choices ?? {}).some(level => Number(level) > flow.level);
-        d.decision = { selected: `array of ${d.count} UUID(s) from pool or compendium`, ability: "spellcasting ability if several" };
+        d.decision = { selected: `array of ${d.count} UUID(s) from pool or compendium`, ability: "spellcasting ability if several",
+          ...(d.replacement_options.length ? { replace: "optional prior choice {level, uuid}; omit selected first to discover new options" } : {}) };
         break;
       }
       case "ItemGrant":
-        d.items = config.items.map(i => ({ uuid: i.uuid, name: fromUuidSync(i.uuid)?.name ?? i.uuid, optional: !!(config.optional || i.optional) }));
+        d.items = await readableOptions(config.items.map(i => ({ uuid: i.uuid, name: fromUuidSync(i.uuid)?.name ?? i.uuid, optional: !!(config.optional || i.optional) })));
+        if (config.items.some(i=>!(config.optional || i.optional) && !d.items.some(o=>o.uuid===i.uuid))) throw new Error("A mandatory native grant is unavailable");
         d.spell_abilities = config.spell?.ability ?? [];
         d.decision = { selected: "array of UUIDs from items (all mandatory ones)", ability: "spellcasting ability if several" };
         break;
       case "Subclass": {
         const browse = await captureBrowse(flow);
         const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
-        d.options = resolved.kept.map(entry);
+        d.options = await readableOptions(resolved.kept.map(entry));
         if (resolved.superseded.length) d.superseded = resolved.superseded;
         // A subclass document without any ItemGrant gives nothing at subclass levels (importer-only content): say so.
         for (const option of d.options) {
@@ -354,7 +461,7 @@ export async function describeStep(step) {
         if (adv.allowFeat) {
           const browse = await captureBrowse(flow);
           const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
-          d.feats = resolved.kept.map(entry);
+          d.feats = await readableOptions(resolved.kept.map(entry));
           if (resolved.superseded.length) d.superseded = resolved.superseded;
           // Feats the actor already has (same source document or identifier).
           const ownedSources = new Set(adv.actor.items.map(i => i._stats?.compendiumSource).filter(Boolean));
@@ -419,19 +526,7 @@ export async function validateDecision(step, value, d) {
       if (!Array.isArray(selected)) return ["selected must be an array of UUIDs"];
       if (selected.length > d.count) errors.push(`${selected.length} items chosen, ${d.count} allowed`);
       if (selected.length < d.count) errors.push(`${d.count - selected.length} choice(s) missing`);
-      if (new Set(selected).size !== selected.length) errors.push("the same item is chosen twice");
-      const pool = new Set(d.pool.map(p => p.uuid));
-      const compendium = new Set((d.compendium ?? []).map(p => p.uuid));
-      for (const uuid of selected) {
-        if (pool.has(uuid)) continue;
-        if (!compendium.has(uuid)) { errors.push(`${uuid} is not offered by this choice`); continue; }
-        // Same checks as ItemChoiceFlow#_onDrop for an item that is not in the pool.
-        const item = await fromUuid(uuid);
-        try {
-          adv._validateItemType(item);
-          item.system.assertPrerequisites?.(adv.actor, { level: flow.featureLevel, throwError: true });
-        } catch (e) { errors.push(`${item?.name ?? uuid}: ${e.message}`); }
-      }
+      errors.push(...await validateNativeItemChoices(flow,selected,[...d.pool,...(d.compendium ?? [])]));
       if (d.spell_abilities.length > 1 && !value.ability) errors.push("spellcasting ability required");
       if (value.ability !== undefined && !d.spell_abilities.includes(value.ability)) errors.push(`ability must be one of ${d.spell_abilities.join(", ")}`);
       break;
@@ -441,19 +536,20 @@ export async function validateDecision(step, value, d) {
       if (!Array.isArray(selected)) return ["selected must be an array of UUIDs"];
       const items = new Map(d.items.map(i => [i.uuid, i]));
       if (new Set(selected).size !== selected.length) errors.push("the same item is chosen twice");
-      for (const uuid of selected) if (!items.has(uuid)) errors.push(`${uuid} is not granted by this advancement`);
+      for (const uuid of selected) if (!items.has(uuid) || !(await readableOptions([{uuid}])).length) errors.push("Item is not an available native grant");
       for (const i of d.items) if (!i.optional && !selected.includes(i.uuid)) errors.push(`${i.name} is mandatory`);
       if (d.spell_abilities.length > 1 && !d.spell_abilities.includes(value.ability)) errors.push(`ability must be one of ${d.spell_abilities.join(", ")}`);
       break;
     }
     case "Subclass":
-      if (!d.options.some(o => o.uuid === value.uuid)) errors.push(`${value.uuid} is not a subclass offered for ${d.item.name}`);
+      if (!d.options.some(o => o.uuid === value.uuid) || !(await readableOptions([{uuid:value.uuid}])).length) errors.push("Subclass is not an available native option");
       break;
     case "AbilityScoreImprovement": {
       if (value.type === "feat") {
         if (!d.allow_feat) { errors.push("a feat is not allowed here"); break; }
         if (!d.feats.some(f => f.uuid === value.uuid)) { errors.push(`${value.uuid} is not an offered feat`); break; }
         const item = await fromUuid(value.uuid);
+        if (!item || item.uuid!==value.uuid || !item.testUserPermission(game.user,"OBSERVER")) {errors.push("Feat unavailable");break;}
         const ok = item.system.assertPrerequisites?.(adv.actor, { showMessage: false });
         if (ok !== undefined && ok !== true) errors.push(`${item.name}: prerequisites not met`);
       } else if (value.type === "asi") {

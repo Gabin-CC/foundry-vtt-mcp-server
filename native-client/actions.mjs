@@ -8,6 +8,10 @@
 // window a step would wait on, then stops the action with an explicit error, and gives up after ACTION_TIMEOUT_MS
 // (below the MCP's 120 s request timeout). The client is recycled after such a failure.
 
+import { selectActivity, activitySupported, activityOption, ownedCachedSpell, withNativeCastChoice, planCastSpell } from "./activity-decisions.mjs";
+
+import { resolveForward, planEnchantment, applyNativeEnchantment, planOrder, planForm, applyNativeForm } from "./complex-activities.mjs";
+
 const ACTION_TIMEOUT_MS = 45_000;
 const MESSAGE_MODES = new Set(["public", "gm", "blind", "self"]);
 // Activities whose use needs the canvas or a choice window that has no headless answer.
@@ -16,7 +20,8 @@ const UNSUPPORTED_ACTIVITIES = {
   summon: "it places the summoned tokens on the canvas",
   transform: "it replaces the actor through dnd5e's transformation workflow",
   teleport: "it plans token movement on the canvas",
-  order: "it drives bastion facilities"
+  order: "it drives bastion facilities",
+  forward: "it delegates to another activity and its full native decision chain is not yet supported"
 };
 
 class ActionError extends Error {
@@ -69,6 +74,7 @@ export async function headless(run, { mode = "public", timeoutMs = ACTION_TIMEOU
   });
   const context = {
     notifications,
+    registerCleanup: undo => restore.push(undo),
     fail: text => {
       const said = notifications.filter(n => n.type === "error" || n.type === "warning").map(n => n.message);
       throw new ActionError(said.length ? `${text}: ${said.join(" ")}` : text);
@@ -414,31 +420,63 @@ async function rollTargetTests(used, usageMessage, docs, kind) {
  * for the targets the caller owns (others are rolled by their owner, as on the card), and the damage tray gives the
  * default damage application per target. Nothing is applied to targets: the MCP stores a proposal.
  */
-async function useActivity({ actorId, itemId, activityRef, slot, slotLevel, consume = true, advantage = false,
-  disadvantage = false, versatile = false, targets = [] }, { fail }) {
+async function useActivity({ actorId, itemId, activityRef, castActivityRef, enchantmentProfile, enchantmentItem, orderSize, orderQuote, transformProfile, slot, slotLevel, consume = true, advantage = false,
+  disadvantage = false, versatile = false, targets = [] }, { fail, registerCleanup }) {
   const actor = ownedActor(actorId);
   const item = actor.items.get(itemId);
   if (!item) fail("Item not found on this actor");
   const notes = [];
-  const activities = [...(item.system.activities ?? [])].filter(a => a.canUse);
   if (!item.system.activities?.size) {
-    if (targets.length || slot || slotLevel) fail("This item has no activity: dnd5e only posts its card");
+    if (targets.length || slot || slotLevel || activityRef !== undefined || castActivityRef !== undefined || enchantmentProfile !== undefined || enchantmentItem !== undefined || orderSize !== undefined || orderQuote !== undefined || transformProfile !== undefined) fail("This item has no activity: dnd5e only posts its card");
     const card = await item.displayCard({});
     return { status: "card", item: item.name, message: card?.id ?? null };
   }
-  const norm = t => String(t ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  let activity = activityRef ? activities.find(a => a.id === activityRef) ?? activities.find(a => norm(a.name) === norm(activityRef))
-    : activities.length === 1 ? activities[0] : null;
-  if (!activity) {
-    fail(activities.length ? `Choose the activity (dnd5e would ask in a dialog): ${activities.map(a => `${a.name || a.type} (${a.id})`).join(", ")}`
-      : "No activity of this item can be used");
+  const selection = selectActivity(item, activityRef);
+  if (selection.result) return selection.result;
+  const activity = selection.activity;
+  if (!activitySupported(activity)) fail(`The ${activity.type} activity is not headless-safe: ${UNSUPPORTED_ACTIVITIES[activity.type] ?? "unsupported native type"}`);
+  let effective = activity, spell, castPlan, enchantPlan, formPlan;
+  if ((enchantmentProfile !== undefined || enchantmentItem !== undefined) && activity.type !== "enchant") fail("Enchantment decisions require an Enchant activity");
+  if (["enchant","forward","order","transform"].includes(activity.type) && game.system.version !== "6.1.0") fail("Complex activity adapter requires dnd5e 6.1.0");
+  if ((orderSize!==undefined || orderQuote!==undefined) && activity.type!=="order") fail("Order decisions require a native facility order");
+  if (transformProfile!==undefined && activity.type!=="transform") fail("Transform profile requires a native Transform activity");
+  if (activity.type!=="cast" && castActivityRef!==undefined) fail("cast_activity requires a Cast activity");
+  if (activity.type==="transform") {
+    if(targets.length || slot || slotLevel || advantage || disadvantage || versatile || activity.canScale || activity.requiresSpellSlot) fail("Only unscaled self-form transformation is supported");
+    formPlan=await planForm(activity,actor,transformProfile,game.user);
+    if(formPlan.result) return formPlan.result;
   }
-  if (UNSUPPORTED_ACTIVITIES[activity.type]) fail(`The ${activity.type} activity is not headless-safe: ${UNSUPPORTED_ACTIVITIES[activity.type]}`);
+  if (activity.type==="order") {
+    if (targets.length || slot || slotLevel || advantage || disadvantage || versatile || !consume) fail("Facility order accepts only its native order decisions");
+    const plan=await planOrder(activity,orderSize,orderQuote);
+    if(plan.result) return plan.result;
+    if(!actor.isOwner || !item.isOwner || !activity.canUse) fail("Facility order changed before use");
+    const usage={...plan.usage,subsequentActions:false,create:{measuredTemplate:false}};
+    const outcome=await activity.use(usage,{configure:false},{create:true});
+    const message=outcome?.message;
+    if(!message?.id || message.system.order!==activity.order || message.system.costs?.days!==plan.usage.costs.days || message.system.costs?.gold!==plan.usage.costs.gold) fail("Native order outcome uncertain; inspect Foundry before retrying");
+    const current=actor.items.get(item.id);
+    if(!current || (plan.usage.costs.days && (current.system.progress?.max!==plan.usage.costs.days || current.system.progress?.order!==activity.order))) fail("Native facility update uncertain; inspect Foundry before retrying");
+    return {status:"used",item:item.name,activity:activityOption(activity),message:message.id,order:activity.order,costs:plan.usage.costs,progress:current.system.progress?.toObject?.() ?? current.system.progress,notes:["Native order issued; payment and bastion turn remain separate native workflows."]};
+  }
+  if (activity.type === "enchant") {
+    if (targets.length || slot || slotLevel || advantage || disadvantage || versatile) fail("Enchant accepts only the native profile and owned item decisions");
+    enchantPlan = await planEnchantment(activity,actor,enchantmentProfile,enchantmentItem,game.user);
+    if (enchantPlan.result) return enchantPlan.result;
+  }
+  if (activity.type === "forward") {
+    if (slot || slotLevel) fail("Forward uses its own native consumption configuration");
+    effective = resolveForward(activity);
+  }
   if (activity.type === "cast") {
-    const spell = activity.cachedSpell ?? await fromUuid(activity.spell.uuid);
-    const usable = [...(spell?.system.activities ?? [])].filter(a => a.canUse);
-    if (usable.length > 1) fail("This Cast activity's spell has several activities: dnd5e asks which one in a dialog");
-  }
+    if (game.system.version !== "6.1.0") fail("Linked activity adapter requires dnd5e 6.1.0");
+    castPlan = await planCastSpell(activity, actor);
+    spell = castPlan.spell;
+    const linked = selectActivity(spell, castActivityRef, { parent: activity, cached: castPlan.cached });
+    if (linked.result) return linked.result;
+    effective = linked.activity;
+    if (!activitySupported(effective, { linked: true })) fail("Unsupported linked activity type: " + effective.type);
+  } else if (castActivityRef !== undefined) fail("cast_activity requires a Cast activity");
   const docs = await targetDocuments(targets);
   const descriptors = descriptorsOf(docs);
 
@@ -446,22 +484,45 @@ async function useActivity({ actorId, itemId, activityRef, slot, slotLevel, cons
   // the roll dialogs); dnd5e's own defaults for consumption and concentration.
   const usage = { create: { measuredTemplate: false }, subsequentActions: false, ...(consume ? {} : { consume: false }) };
   if (slot || slotLevel) {
-    if (!activity.requiresSpellSlot) fail("This activity does not use a spell slot");
-    const key = slot ?? CONFIG.DND5E.spellcasting[item.system.method]?.getSpellSlotKey(slotLevel) ?? `spell${slotLevel}`;
+    if (!effective.requiresSpellSlot) fail("This activity does not use a spell slot");
+    const key = slot ?? CONFIG.DND5E.spellcasting[(spell ?? item).system.method]?.getSpellSlotKey(slotLevel) ?? `spell${slotLevel}`;
     if (slotLevel && actor.system.spells?.[key]?.level !== slotLevel) fail(`No spell slot of level ${slotLevel} for this spell's casting method (${key})`);
-    const offered = await slotOptions(activity, { ...usage, spell: { slot: key } });
+    const offered = await slotOptions(effective, { ...usage, spell: { slot: key } });
     if (!offered.includes(key)) fail(`dnd5e does not offer the slot "${key}" for this spell: ${offered.join(", ") || "no slot available"}`);
     usage.spell = { slot: key };
   }
-  if (activity.target?.template?.type) notes.push("Area template not placed (no canvas headless): list the affected tokens in targets.");
-  if (versatile && !item.system.attackModes?.some(m => m.value === "twoHanded")) fail("This weapon has no two-handed (versatile) attack mode");
+  if (effective.target?.template?.type) notes.push("Area template not placed (no canvas headless): list the affected tokens in targets.");
+  if (versatile && !(spell ?? item).system.attackModes?.some(m => m.value === "twoHanded")) fail("This weapon has no two-handed (versatile) attack mode");
 
-  const results = await activity.use(usage, { configure: false }, { create: true, data: { system: { targets: descriptors } } });
+  // Force the native choice callback even if exactly one linked activity is currently usable.
+  if (spell) usage.chooseActivity = true;
+  if (enchantPlan) usage.enchantmentProfile = enchantPlan.profile;
+  if (formPlan) usage.transform={profile:formPlan.profile};
+  if (!actor.isOwner || !item.isOwner || !activity.canUse) fail("Native activity permission or availability changed");
+  if (activity.type === "forward" && resolveForward(activity) !== effective) fail("Native forwarding changed before use");
+  if (enchantPlan) {
+    const current = await planEnchantment(activity,actor,enchantmentProfile,enchantmentItem,game.user);
+    if (current.result || current.target !== enchantPlan.target) fail("Native enchantment changed before use");
+  }
+  if(formPlan && (await planForm(activity,actor,transformProfile,game.user)).result) fail("Native form changed before use");
+  const invoke = () => activity.use(usage, { configure: false }, { create: true, data: { system: { targets: descriptors } } });
+  if (spell && (castPlan.cached ? ownedCachedSpell(activity, actor) !== spell : !!activity.cachedSpell)) fail("Native cached spell changed before use");
+  const actual = () => ownedCachedSpell(activity, actor);
+  const results = spell ? await withNativeCastChoice(dnd5e.applications.activity.ActivityChoiceDialog, spell, effective, invoke, registerCleanup, {
+    resolveActual: actual, validate: async current => {
+      if (!actor.isOwner || !item.isOwner || !activity.canUse) fail("Native Cast permission or availability changed");
+      if (usage.spell?.slot && (!current.requiresSpellSlot || !(await slotOptions(current, usage)).includes(usage.spell.slot))) fail("Native linked spell slot changed before use");
+    }
+  }) : await invoke();
+  if (spell) { spell = actual(); if (!spell) fail("Native linked cache outcome uncertain; inspect Foundry before retrying"); }
   if (!results?.message) fail("dnd5e did not use the activity");
   const usageMessage = results.message;
   // The card's buttons roll with the activity rebuilt from the card (Activity#onChatAction): scaling (upcast spells)
   // and consumed Hit Point Dice are flags of an item clone. Same construction here, from dnd5e's public helpers.
-  const cardActivity = usageMessage.getAssociatedActivity?.() ?? activity;
+  const associated = usageMessage.getAssociatedActivity?.();
+  const cardActivity = associated ?? effective;
+  if (spell && (!associated || cardActivity.item?.id !== spell.id || cardActivity.id !== effective.id || cardActivity.type !== effective.type)) fail("Unexpected linked activity result; inspect Foundry before retrying");
+  if ((activity.type === "forward" || enchantPlan || formPlan) && (!associated || cardActivity.item?.id !== item.id || cardActivity.id !== effective.id || cardActivity.type !== effective.type)) fail("Unexpected native activity result; inspect Foundry before retrying");
   const { deltas, scaling } = usageMessage.system;
   const consumedFlag = cardActivity.createConsumedFlag?.(actor, deltas);
   const used = consumedFlag || scaling
@@ -473,7 +534,18 @@ async function useActivity({ actorId, itemId, activityRef, slot, slotLevel, cons
     message: usageMessage.id, slot: usage.spell?.slot ?? null, scaling: usageMessage.system.scaling ?? 0,
     consumed: describeDeltas(actor, usageMessage.system.deltas),
     concentration: concentrationOf(results.effects, usageMessage),
+    ...(spell ? { source_activity: activityOption(activity), linked_spell: { id: spell.id, name: spell.name } } : {}),
     rolls: {}, notes };
+  if (activity.type === "forward") out.source_activity = activityOption(activity);
+  if (enchantPlan) {
+    out.enchantment = await applyNativeEnchantment(cardActivity,actor,enchantPlan,usageMessage,game.user);
+    return { ...out, targets: [], proposal: null };
+  }
+
+  if(formPlan) {
+    out.transformation=await applyNativeForm(cardActivity,actor,formPlan,usageMessage,game.user);
+    return {...out,targets:[],proposal:null};
+  }
 
   // The activity's own rolls, as its card buttons trigger them, without dialogs.
   let attackMessage = null, damageMessage = null, tests = null;

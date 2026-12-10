@@ -25,9 +25,10 @@ export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level,
     }
     const owned = actor.itemTypes[source.type];
     if (source.system.constructor.metadata?.singleton && owned.length) throw new Error("Actor already has this origin");
-    if (owned.some(doc => doc._stats.compendiumSource === sourceUuid || (source.identifier && doc.identifier === source.identifier))) {
+    if (owned.some(doc => doc._stats.compendiumSource === sourceUuid || (source.identifier && doc.identifier === source.identifier)) && !(source.type === "feat" && source.system.prerequisites?.repeatable === true)) {
       throw new Error("Source already present on actor");
     }
+    if (source.type==="feat") source.system.assertPrerequisites?.(actor,{throwError:true});
     if (level !== undefined && (source.type !== "class" || level !== 1)) throw new Error("New classes start at level one");
     const data = game.items.fromCompendium(source);
     if (source.type === "class") data.system.levels = 1;
