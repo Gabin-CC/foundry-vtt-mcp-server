@@ -63,3 +63,7 @@ No certification or deployment from this handover alone. CI green means code pas
 - Contract for D: `snapshots.restore` requires `dry_run=true` (advisory only); do not suggest generic writes as rollback. An uncertain receipt is a stop condition; operator reconciliation is required. Do not retry mutating requests automatically.
 - A/C/E: retain explicit rule/provenance/historical diagnostics as described in the review register; native UI acceptance alone is not certification.
 - B: all new mutation transports must execute within the dispatcher transaction and durable receipt envelope. Do not add detached writes or parallel raw writes inside one request; native lifecycle still belongs to Foundry.
+
+
+## Combined candidate (2026-12-10)
+See [consolidated candidate handover](NATIVE_FIRST_CANDIDATE_HANDOVER.md) and [consolidated server recipe](NATIVE_FIRST_CANDIDATE_SERVER_RECIPE.md). Draft MCP #182 and Agent #56; no live qualification.

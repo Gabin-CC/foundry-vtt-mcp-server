@@ -50,3 +50,6 @@ Run actual OpenCode V2 with selected real model for both personal player and GM:
 ## 7. Release gate
 
 Report each case with ID, exact versions and SHA, manual oracle evidence, actual evidence, discrepancy, status and owner. PASS requires complete evidence; FAIL is a discrepancy; BLOCKED means missing content/decision/capability; NOT RUN means no execution. All security, data integrity, no-fallback and strict-2024 gates must pass; required functionality not covered remains a release blocker. Historic exactness cannot be certified without source evidence. Review all cross-repo PRs, pin tested artifacts, retain rollback bundle, request explicit authorization before merging or deploying. No production action from this plan.
+
+
+For combined candidate #182/#56, apply the additional [consolidated recipe](NATIVE_FIRST_CANDIDATE_SERVER_RECIPE.md). All new cases are NOT RUN until real evidence exists.
