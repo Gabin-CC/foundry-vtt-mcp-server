@@ -64,6 +64,15 @@ jobs:
               print(r['pr'],r['source_sha'],r['status'],r['subject'])
           print('Matrix is an inventory only: no row is accepted without semantic review and tests.')
           PY
+      - name: Export pinned Git object history for local conflict resolution
+        shell: bash
+        run: |
+          set -euo pipefail
+          git branch audit-base 7c0c5150d21767b5f3000f427772677488de9bb9
+          git branch audit-rules 565422f3f4dd10063afe7c17df4b9097776c7aff
+          git branch audit-world 5061d061fd0bd9c70190467a922551ee99635c14
+          git branch audit-decisions 5ddab6b8942e7035af8e335c9f4b5f0cb24fa9be
+          git bundle create "$RUNNER_TEMP/native-audit/pinned-history.bundle" audit-base audit-rules audit-world audit-decisions
       - name: Combined baseline and candidate scratch merge (no push)
         shell: bash
         run: |
