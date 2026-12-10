@@ -10,7 +10,7 @@ import { operationHistory } from "./rules-history.mjs";
 import { installAdvancementDriver } from "./advancement-driver.mjs";
 import { recoverSpellbook, recoverySource } from "./recovery.mjs";
 import { spellBookDeclaration, refusal } from "./rules-admission.mjs";
-import { spellPlanAdmission, preparationContext, nativeSpellClassFacts } from "./rules-spells.mjs";
+import { spellPlanAdmission, preparationContext, nativeSpellClassFacts, checkWizardAcquisition } from "./rules-spells.mjs";
 import { report, STATUS } from "./rules-compliance.mjs";
 
 const FULL_LIST = new Set(["cleric", "druid", "paladin", "ranger"]);
@@ -135,7 +135,7 @@ export async function runSpellbook({ actorId, choices = {}, apply = false, recov
  * Spellbook for an actor document: a persisted actor, or an in-memory clone for a preview (never applied).
  * record: another character's recorded spells (native-client/recovery.mjs) answering the decisions it designates.
  */
-export async function spellbookFor(actor, choices = {}, apply = false, record = null, { initialBuild = false } = {}) {
+export async function spellbookFor(actor, choices = {}, apply = false, record = null, { initialBuild = false, wizardCeilings = null } = {}) {
   if (actor.type !== "character") throw new Error("The native spellbook applies to characters");
   await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
   const known = new Set(Object.entries(actor.spellcastingClasses).map(([id]) => `spellbook:${id}:`));
@@ -167,6 +167,14 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   const checked = await spellPlanAdmission(actor,plans,{user:game.user,resolve:fromUuid,
     listFor:p=>dnd5e.registry.spellLists.forType(p.subclass?"subclass":"class",p.subclass??p.class)});
   if (checked.diagnostics.some(d=>d.blocking)) return {...refusal(report(checked.diagnostics)),plan:summary,...extra};
+  if(initialBuild) {
+    const wizard=plans.find(p=>p.class==="wizard");
+    if(wizard) {
+      const existing=Array.from(actor.itemTypes.spell??[]).filter(s=>s.system.sourceItem==="class:wizard"&&s.system.level>0&&!s.flags?.dnd5e?.advancementOrigin).map(s=>s.system.level);
+      const check=checkWizardAcquisition({levels:[...existing,...wizard.add.filter(s=>s.level>0).map(s=>s.level)],ceilings:wizardCeilings});
+      if(check.blocking) return {...refusal(check),plan:summary,...extra};
+    }
+  }
   const selective = plans.some(p=>p.prepare.length || p.add.some(s=>s.level===0 || !FULL_LIST.has(p.class)));
   const context = preparationContext({changes:selective,initialBuild});
   if (apply && context.blocking) return {...refusal(report([context])),plan:summary,...extra};
