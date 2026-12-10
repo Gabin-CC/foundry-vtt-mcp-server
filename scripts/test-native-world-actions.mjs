@@ -62,7 +62,7 @@ test("creation uses native document lifecycle, preserves hidden token, never ret
   assert.equal(calls, 1);
 });
 function sourceFixture() {
-  const source = { uuid, documentName: "Item", type: "spell", system: { activities: [] } };
+  const source = { uuid, documentName: "Item", type: "spell", testUserPermission: allowed, system: { activities: [], source: { rules: "2024" } } };
   const pack = { documentName: "Item", testUserPermission: allowed };
   const runtime = { user: { role: 4 }, packs: new Map([["world.spells", pack]]) };
   const env = { runtime, resolve: async () => source };
@@ -104,4 +104,41 @@ test("ordinary import uses native conversion and embedded creation; Cast refused
   assert.equal(writes, 1);
   runtime.user.role = 1;
   await assert.rejects(importOrdinaryItem(args, env), /GM/);
+});
+
+import { executeWorldTable, executeWorldCards, executeWorldPlaylist } from "../native-client/world-misc.mjs";
+const doc = c => ({ id: id(c), testUserPermission: allowed, canUserModify: allowed });
+test("table separates evaluation from drawMany; refuses nested and player access before writes", async () => {
+  const table = { ...doc("t"), results: [], calls: [] };
+  const result = { roll: { total: 1, formula: "1d1" }, results: [] };
+  table.roll = async (...a) => { table.calls.push(["roll", ...a]); return result; };
+  table.drawMany = async (...a) => { table.calls.push(["drawMany", ...a]); return result; };
+  const runtime = { user: { role: 4 }, tables: new Map([[table.id, table]]) };
+  await executeWorldTable({ operation: "roll", tableId: table.id }, runtime);
+  await executeWorldTable({ operation: "draw", tableId: table.id, count: 2, chat: true, mode: "gm" }, runtime);
+  assert.deepEqual(table.calls, [["roll", { recursive: false, normalize: false }], ["drawMany", 2, { recursive: false, displayChat: true, messageMode: "gm" }]]);
+  table.results.push({ documentUuid: "RollTable." + id("n") });
+  await assert.rejects(executeWorldTable({ operation: "draw", tableId: table.id }, runtime), /Nested/);
+  runtime.user.role = 1;
+  await assert.rejects(executeWorldTable({ operation: "draw", tableId: table.id }, runtime), /GM/);
+  assert.equal(table.calls.length, 2);
+});
+test("cards draw is destination.draw(source), not source.draw(destination); never returns faces", async () => {
+  const from = doc("f"), to = doc("h");
+  to.draw = async (...a) => { assert.deepEqual(a, [from, 1, { how: 7 }]); return [{ face: "secret" }]; };
+  const runtime = { user: { role: 4 }, cards: new Map([[from.id, from], [to.id, to]]) };
+  const args = { operation: "draw", fromId: from.id, toIds: [to.id] };
+  assert.deepEqual(await executeWorldCards(args, runtime, { CARD_DRAW_MODES: { TOP: 7 } }), { status: "committed", source: from.id });
+  to.canUserModify = () => false;
+  await assert.rejects(executeWorldCards(args, runtime, { CARD_DRAW_MODES: { TOP: 7 } }), /authorized/);
+});
+test("playlist delegates playback, does not update playing flags manually", async () => {
+  const p = doc("p"), sound = doc("s");
+  p.sounds = new Map([[sound.id, sound]]);
+  p.playSound = async s => { assert.equal(s, sound); return p; };
+  p.update = () => { throw new Error("raw write"); };
+  const runtime = { user: { role: 4 }, playlists: new Map([[p.id, p]]) };
+  assert.deepEqual(await executeWorldPlaylist({ operation: "play", playlistId: p.id, soundId: sound.id }, runtime), { status: "committed", playlistId: p.id });
+  delete p.playSound;
+  await assert.rejects(executeWorldPlaylist({ operation: "play", playlistId: p.id, soundId: sound.id }, runtime), /unavailable/);
 });
