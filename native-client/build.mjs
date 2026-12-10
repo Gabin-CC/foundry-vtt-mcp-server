@@ -81,7 +81,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
 
   // Preview on in-memory clones.
   let actor = new Actor.implementation(data);
-  const used = new Set(), stages = [];
+  const used = new Set(), stages = [], compliance = [];
   const previewKeys = new Map();   // step keys of repeated documents, numbered across the whole build (stepKey)
   for (const step of plan) {
     const session = new AdvancementSession({ actor, decisions: advancementChoices, allowUnused: true, recover: answer, keys: previewKeys });
@@ -92,14 +92,17 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     }
     if (r.status === "decision_required" || r.status === "invalid_decision") return withRecovered({ ...r, stage: step.stage, notifications: undefined });
     if (r.status !== "preview" || !session.finalClone) return { status: r.status, stage: step.stage, error: r.error ?? null };
-    for (const a of r.applied) if (a.source === "decision") used.add(a.key);
+    for (const a of r.applied) {
+      if (a.source === "decision") used.add(a.key);
+      if (a.compliance) compliance.push({stage:step.stage,key:a.key,...a.compliance});
+    }
     stages.push({ stage: step.stage, steps: r.applied.length, decided: r.applied.filter(a => a.source === "decision").length });
     actor = session.finalClone;
     await linkSpecies(actor, { persisted: false });
   }
   const unused = Object.keys(explicit).filter(k => !used.has(k));
   if (unused.length) return { status: "invalid_decision", errors: [`Decision key(s) matching no step of this build: ${unused.join(", ")}`] };
-  const book = await spellbookFor(actor, spellChoices, false, record);
+  const book = await spellbookFor(actor, spellChoices, false, record, { initialBuild: true });
   for (const r of book.recovered ?? []) { spellChoices[r.key] = r.value; recovered.push({ stage: "spellbook", ...r }); }
   if (book.status !== "preview") return withRecovered({ ...book, stage: "spellbook" });
   const summary = {
@@ -109,7 +112,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     skills: Object.entries(actor.system.skills).filter(([, s]) => s.value > 0).map(([k]) => k),
     features: actor.itemTypes.feat.map(i => i.name)
   };
-  if (!apply) return withRecovered({ status: "preview", stages, sheet: summary, spellbook: book.plan, ...(warnings.length ? { warnings } : {}) });
+  if (!apply) return withRecovered({ status: "preview", stages, sheet: summary, spellbook: book.plan, compliance, ...(warnings.length ? { warnings } : {}) });
 
   // Commit: the real actor, the same decisions, through dnd5e.
   const created = await Actor.implementation.create(data);
@@ -123,7 +126,9 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     }
     await linkSpecies(created, { persisted: true });
   }
-  const committedBook = await spellbookFor(created, spellChoices, true);
-  return withRecovered({ status: "committed", actor: { id: created.id, name: created.name }, stages, sheet: summary, ...(warnings.length ? { warnings } : {}),
+  const committedBook = await spellbookFor(created, spellChoices, true, null, { initialBuild: true });
+  if (committedBook.status !== "committed") return { status:"error", stage:"spellbook",
+    actor:{id:created.id,name:created.name,partial:true}, spellbook:committedBook };
+  return withRecovered({ status: "committed", compliance, actor: { id: created.id, name: created.name }, stages, sheet: summary, ...(warnings.length ? { warnings } : {}),
     spellbook: { created: committedBook.created, preparation: committedBook.preparation, notes: committedBook.notes } });
 }
