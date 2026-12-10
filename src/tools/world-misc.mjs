@@ -1,3 +1,4 @@
+import { executeNativeWorld, nativeWorldSelected } from "../native-world-routing.mjs";
 import { acquireInventory } from "../inventory-acquisition.mjs";
 import { resolveWhisperRecipients } from "../chat-privacy.mjs";
 import { message } from "../i18n.mjs";
@@ -9,6 +10,7 @@ const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/+$/, ""); // ex. ht
 export async function runWorldMisc({ fs, session, params, a, rulesAudience, runTool }) {
   switch (params.name) {
     case "give_loot": {
+      if (a.compendium_items !== undefined && a.apply === true && nativeWorldSelected()) return out(await executeNativeWorld(fs, session, params.name, a));
       const actor = await findActor(fs, a.actor);
       if (a.compendium_items !== undefined) {
         if (a.currency !== undefined || a.items !== undefined)

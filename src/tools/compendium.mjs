@@ -1,3 +1,4 @@
+import { executeNativeWorld, nativeWorldSelected } from "../native-world-routing.mjs";
 import { searchCompendium } from "../compendium-search.mjs";
 import { assertCharacterWriteBoundary } from "../character-write-boundary.mjs";
 import { assertBridgeReplyBoundary } from "../chat-privacy.mjs";
@@ -62,6 +63,7 @@ export async function runCompendium({ fs, session, params, a, rulesAudience, run
       return out({ acteur: act.name, objets_modifies: updates.length, effets_modifies: effUps.reduce((n, [, e]) => n + e.length, 0), acteur_modifie: Object.keys(aup), detail: noms, simulation: !!a.dry_run, instantane: snap || undefined });
     }
     case "add_from_compendium": {
+      if (nativeWorldSelected()) return out(await executeNativeWorld(fs, session, params.name, a));
       const actor = a.actor ? await findActor(fs, a.actor) : null;
       const packs = await packsOf(fs);
       const byType = {};
