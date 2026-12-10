@@ -99,6 +99,7 @@ test("native adapter: read-only, scoped canonical lookup, refuses before manager
   const previousGame = globalThis.game, previousFrom = globalThis.fromUuid;
   const item = (n, keys, all = true) => ({ uuid: uuid(n), identifier: n, type: "class", pack: "test",
     system: { source: { rules: "2024" }, primaryAbility: { value: new Set(keys), all } },
+    _source: { system: { source: { rules: "2024" } } },
     testUserPermission: user => user.id === "owner" });
   const f = item("f", ["str","dex"], false), p = item("p", ["str","cha"]);
   const actor = { itemTypes: { class: [{ uuid: "Actor.x.Item.y", identifier: "f", _stats: { compendiumSource: f.uuid } }] },
@@ -111,6 +112,8 @@ test("native adapter: read-only, scoped canonical lookup, refuses before manager
     assert.equal(refusal.status, "invalid_decision");
     assert.equal(refusal.compliance.status, S.FAIL);
     assert.equal(JSON.stringify(actor), before);
+    p._source.system.source = {};
+    assert.ok((await classProgressPreflight(actor, p)).compliance.diagnostics.some(d => d.status === S.UNKNOWN));
     globalThis.game.user.id = "observer";
     assert.equal((await classProgressPreflight(actor, p)).compliance.diagnostics.some(d => d.status === S.UNKNOWN), true);
     assert.equal(JSON.stringify(actor), before);
