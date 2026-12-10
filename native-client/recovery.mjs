@@ -9,12 +9,9 @@
 //   item has none of its own (the source may model the same choice on the species itself);
 // - a trait choice without a record takes what the source's sheet has (skills, expertise, tools, languages, weapon
 //   masteries…) when exactly as many of the offered options are on it; a group with a single possible answer is filled;
-// - an ability score improvement step without a record takes a feat that the source has and the new character does not
-//   (feats are only gained at such steps or by grants, which the new character replays first), its general feats before
-//   its origin feats; the order in which they fill the steps is dnd5e's listing order. Ability increases are never
-//   deduced from scores;
-// - an item choice designated by more of the source's items than it asks is left to the player, unless the same
-//   advancement asks again at later levels (the surplus is chosen there).
+// - an ability score improvement without a record is inferred only if a unique offered feat matches;
+// - surplus item choices and recorded replacements are left to the player, never assigned by listing order.
+//   The existing recovered marker does not itself certify the historical provenance of an inferred choice.
 
 const slug = s => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
   .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -164,6 +161,9 @@ function trait(step, recorded, record) {
 }
 
 function itemChoice(step, recorded, record) {
+  // Replaying a historical replacement requires the original and new selection, not just the final sheet.
+  if (recorded.some(a => a.value?.replaced?.[step.level])) return undefined;
+  if (step.replacement_allowed && !recorded.some(a => Object.hasOwn(a.value?.added ?? {}, step.level))) return undefined;
   const options = [...(step.pool ?? []), ...(step.compendium ?? [])].filter(o => !o.unavailable && !o.owned);
   const pick = test => [...new Set(options.filter(test).map(o => o.uuid))];
   // The items the source added at this very level (dnd5e records them per level), else any item it has.

@@ -7,7 +7,7 @@
 //   check these, and some apply methods silently clamp: an invalid decision is refused, never adjusted.
 // - "dnd5e.preAdvancementManagerComplete" gives the exact native change set; returning false makes it a preview.
 
-import { replacementOptions, beginReplacement, finishReplacement } from "./advancement-replacements.mjs";
+import { replacementOptions, beginReplacement, finishReplacement, completeReplacement } from "./advancement-replacements.mjs";
 
 const sessions = new Set();
 let installed = false;
@@ -113,7 +113,7 @@ export class AdvancementSession {
           const copyFlow = new flow.constructor({ document: copyAdv, level: flow.level });
           try {
             await copyFlow._prepareContentContext({}, {});
-            await beginReplacement(copyFlow, value.replace);
+            const old = await beginReplacement(copyFlow, value.replace);
             const next = { ...(await describeStep({ ...step, flow: copyFlow })), key,
               replacement: value.replace, decision: { replace: "same level and UUID", selected: "offered UUIDs", ability: "if required" } };
             if (next.describe_error) throw new Error(next.describe_error);
@@ -124,6 +124,7 @@ export class AdvancementSession {
             const { replace, ...answer } = value;
             errors = await validateDecision({ ...step, flow: copyFlow }, answer, next);
             if (!errors.length) {
+              await completeReplacement(copyFlow, old, answer);
               // Invoke the same two native calls only after the manager has captured #preEmbeddedItems.
               const adv = flow.advancement, original = adv.apply;
               const descriptor = Object.getOwnPropertyDescriptor(adv, "apply");

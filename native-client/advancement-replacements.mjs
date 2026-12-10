@@ -27,8 +27,11 @@ export async function beginReplacement(flow, replace, apply = flow.advancement.a
   return id;
 }
 export async function finishReplacement(flow, replace, value, options, apply = flow.advancement.apply.bind(flow.advancement)) {
-  const adv = flow.advancement;
   const old = await beginReplacement(flow, replace, apply);
+  return completeReplacement(flow, old, value, options, apply);
+}
+export async function completeReplacement(flow, old, value, options = {}, apply = flow.advancement.apply.bind(flow.advancement)) {
+  const adv = flow.advancement;
   // The native apply implementation records firstCreatedItem as the replacement.
   await apply(flow.level, value, options);
   const record = adv.value.replaced?.[flow.level];

@@ -460,6 +460,8 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, slot
   if (effective.target?.template?.type) notes.push("Area template not placed (no canvas headless): list the affected tokens in targets.");
   if (versatile && !(spell ?? item).system.attackModes?.some(m => m.value === "twoHanded")) fail("This weapon has no two-handed (versatile) attack mode");
 
+  // Force the native choice callback even if exactly one linked activity is currently usable.
+  if (spell) usage.chooseActivity = true;
   const invoke = () => activity.use(usage, { configure: false }, { create: true, data: { system: { targets: descriptors } } });
   if (spell && ownedCachedSpell(activity, actor) !== spell) fail("Native cached spell changed before use");
   const results = spell ? await withNativeCastChoice(dnd5e.applications.activity.ActivityChoiceDialog, spell, effective, invoke, registerCleanup)
@@ -468,8 +470,9 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, slot
   const usageMessage = results.message;
   // The card's buttons roll with the activity rebuilt from the card (Activity#onChatAction): scaling (upcast spells)
   // and consumed Hit Point Dice are flags of an item clone. Same construction here, from dnd5e's public helpers.
-  const cardActivity = usageMessage.getAssociatedActivity?.() ?? effective;
-  if (spell && (cardActivity.id !== effective.id || cardActivity.type !== effective.type)) fail("Unexpected linked activity result; inspect Foundry before retrying");
+  const associated = usageMessage.getAssociatedActivity?.();
+  const cardActivity = associated ?? effective;
+  if (spell && (!associated || cardActivity.item?.id !== spell.id || cardActivity.id !== effective.id || cardActivity.type !== effective.type)) fail("Unexpected linked activity result; inspect Foundry before retrying");
   const { deltas, scaling } = usageMessage.system;
   const consumedFlag = cardActivity.createConsumedFlag?.(actor, deltas);
   const used = consumedFlag || scaling
