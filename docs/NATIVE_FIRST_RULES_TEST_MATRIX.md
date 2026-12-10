@@ -12,7 +12,7 @@ Status: automated fixtures in scripts/test-rules-compliance.mjs, included by scr
 | M06 | initial class no prerequisite; existing-class gain | predicate | blank actor, initial vs secondary grants, class level/subclass timing |
 | P01 | exact UUID and reviewed book/edition | predicate | approved native document and import |
 | P02 | same ID in wrong pack; malformed UUID; ambiguous source | predicate/adapter | no fallback, caller scope |
-| P03 | 2014 item passed off as 2024 | predicate for declared legacy | compare canonical source not just self-declaration |
+| P03 | 2014 item passed off as 2024 | predicate + old-pack native evidence fixture | compare canonical source not just self-declaration |
 | P04 | unknown edition or unreviewed content | predicate | 2024 technical conversion without evidence |
 | P05 | reviewed correction vs unverified lineage | predicate | exact original UUID, version, maintained correction, content review |
 | P06 | allowed spell books, WoW excluded, no policy leakage to feats | predicate | agent 6 canonical mapping and catalogue audit |
@@ -22,8 +22,8 @@ Status: automated fixtures in scripts/test-rules-compliance.mjs, included by scr
 | F04 | legal increase, exceeds cap, epic exception | predicate (per-ability only) | native ASI points/pool, historic values and feat increments |
 | F05 | origin/general/style/epic category restriction | predicate | native allowed category plus reviewed rule |
 | F06 | unknown prerequisites | predicate | no certification; official source query |
-| A01 | required feature present vs missing | predicate | canonical native ItemGrant and embedded lineage |
-| A02 | incomplete recorded advancement vs absent proof | predicate | Trait, ASI, ItemChoice and Subclass step at actual level |
+| A01 | required feature present vs missing | predicate + native evidence fixture (recorded, missing, stale) | canonical native ItemGrant and embedded lineage |
+| A02 | incomplete recorded advancement vs absent proof | predicate + native record-presence fixture | Trait, ASI, ItemChoice and Subclass step at actual level |
 | A03 | importer-only content lacks expected grant | not wired | mark source defect, Agent 6, no synthesized feature |
 | A04 | missing/forged/future record, optional vs mandatory | not wired | compare canonical config and actual advancement values |
 | H01 | RECORDED/DETERMINISTIC versus missing | predicate | source actor exact value references |
@@ -42,7 +42,7 @@ Status: automated fixtures in scripts/test-rules-compliance.mjs, included by scr
 | E03 | rest timing/resource unavailable | not wired | compare native manual result and eligibility |
 | N01 | HP, AC, proficiency, slots, effects, rest calculations | existing native tests; no compliance recalculation | manual native parity, all classes |
 | X01 | validation read-only and refusals do not mutate | mock adapter | compare actor/embedded docs, chat/resources before/after |
-| X02 | owner vs observer, inaccessible canonical source | mock adapter | user identity; no disclosure; direct calls and revocation |
+| X02 | owner vs observer, inaccessible canonical source | mock adapters (preflight and evidence) | user identity; no disclosure; direct calls and revocation |
 | X03 | combined #178 transactions and concurrent browser edit | not run | inspect receipts/snapshots, refusal and race behavior |
 
 Run on disposable world with Foundry 14.371, dnd5e 6.1.0, installed module versions, exact Git SHA. Use individual GM/player credentials; no production endpoint. Capture native UI oracle, canonical UUID/version, exact data before/after, request/diagnostics and source evidence. Report PASS/FAIL/BLOCKED/NOT RUN for each row; no blanket pass. A missing canonical source, rest proof or choice history is BLOCKED, never inferred. For official checks unavailable publicly, use server rules_search and rules_read_page for PHB 2024 Creating a Character/Feats/individual class, Forge of the Artificer class introduction/multiclass, Arcana Unleashed and Forgotten Realms spell entries, record book/page and evidence without publishing text. Extend server recipe rather than overwrite integration docs.
