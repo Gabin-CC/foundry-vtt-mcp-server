@@ -3,7 +3,7 @@ const SIMPLE = new Set(["attack", "save", "damage", "heal", "utility", "check"])
 const norm = t => String(t ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 export const activityOption = a => ({ id: a.id, name: a.name || a.type, type: a.type });
 export const usableActivities = item => [...(item.system.activities ?? [])].filter(a => a.canUse);
-export function selectActivity(item, ref, { parent } = {}) {
+export function selectActivity(item, ref, { parent, cached = true } = {}) {
   const available = usableActivities(item);
   const field = parent ? "cast_activity" : "activity";
   const exact = available.find(a => a.id === ref);
@@ -11,12 +11,12 @@ export function selectActivity(item, ref, { parent } = {}) {
   if (matches.length === 1) return { activity: matches[0] };
   return { result: { status: ref === undefined && available.length > 1 ? "decision_required" : "invalid_decision",
     step: { key: parent ? `activity:${parent.item.id}:${parent.id}:linked` : `activity:${item.id}`,
-      type: field, item: { id: item.id, name: item.name }, ...(parent ? { source_activity: activityOption(parent) } : {}),
+      type: field, item: { ...(cached ? { id: item.id } : { source_uuid: parent.spell.uuid, cached: false }), name: item.name }, ...(parent ? { source_activity: activityOption(parent) } : {}),
       options: available.map(activityOption), decision: { [field]: "activity ID" } },
     ...(available.length ? {} : { errors: ["No usable activity"] }) } };
 }
 export function activitySupported(activity, { linked = false } = {}) {
-  return SIMPLE.has(activity.type) || (!linked && activity.type === "cast");
+  return SIMPLE.has(activity.type) || (!linked && ["cast", "enchant", "forward"].includes(activity.type));
 }
 // Native Cast.use may persist an Item before showing a choice. Prepare native cache data on a detached actor first.
 export function ownedCachedSpell(activity, actor) {
@@ -45,7 +45,7 @@ export async function withNativeCastChoice(Dialog, spell, selected, run, registe
     active = false;
     Object.defineProperty(Dialog, "create", descriptor);
   };
-  try { registerCleanup(restore); return await run(); } finally { restore(); }
+  try { registerCleanup(restore); const result = await run(); if (!answered) throw new Error("Native linked choice not acknowledged; inspect Foundry before retrying"); return result; } finally { restore(); }
 }
 
 // D&D5e 6.1.0 CastActivity#getCachedSpellData is the same native data builder called by Cast.use.

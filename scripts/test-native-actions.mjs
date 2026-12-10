@@ -201,7 +201,8 @@ test("native activity decisions are explicit and fail closed", async () => {
   assert.equal(selectActivity(spell,"eclair").result.status,"invalid_decision");
   assert.equal(selectActivity(spell,"c").result.status,"invalid_decision");
   assert.equal(selectActivity(spell,"a").activity,a);
-  assert.equal(activitySupported({type:"forward"}),false);
+  assert.equal(activitySupported({type:"forward"}),true);
+  assert.equal(activitySupported({type:"forward"},{linked:true}),false);
   assert.equal(activitySupported({type:"unknown"}),false);
   assert.equal(activitySupported({type:"cast"},{linked:true}),false);
   const parent = { id:"cast", type:"cast", item:{id:"wand"}, cachedSpell:spell };
@@ -247,4 +248,30 @@ test("uncached Cast previews native cache data without creating a document, then
     await assert.rejects(Dialog.create(real),/Unexpected/);
   },()=>{},{resolveActual:()=>real});
   assert.equal(Dialog.create,original);
+});
+
+test("native complex activity adapters resolve only direct forwarding and await the native enchantment", async()=>{
+  const {resolveForward,planEnchantment,applyNativeEnchantment}=await import("../native-client/complex-activities.mjs");
+  const leaf={id:"leaf",type:"attack",canUse:true};
+  const source={id:"source",isOwner:true,system:{activities:new Map([["leaf",leaf]])}};
+  const forward={id:"forward",item:source,activity:{id:"leaf"}};
+  assert.equal(resolveForward(forward),leaf);
+  leaf.type="forward"; assert.throws(()=>resolveForward(forward),/direct native activity/); leaf.type="attack";
+  const actor={isOwner:true,items:new Map(),effects:new Map()};
+  const target={id:"target",name:"Sword",type:"weapon",isOwner:true,parent:actor,effects:new Map()};
+  const items=actor.items; items.set(target.id,target);
+  actor.items={get:id=>items.get(id),[Symbol.iterator]:()=>items.values()};
+  const a={id:"enchant",item:source,enchant:{self:false},canScale:false,requiresSpellSlot:false,
+    availableEnchantments:[{_id:"p",getEffect:async()=>({name:"Magic",testUserPermission:()=>true})}],
+    enchantableTypes:new Set(["weapon"]),canEnchant:()=>true,
+    async applyEnchantment(profile,item,options){assert.equal(profile,"p");assert.equal(item,target);assert.equal(options.strict,true);
+      const e={id:"e"};item.effects.set(e.id,e);return e;}};
+  assert.equal((await planEnchantment(a,actor,undefined,undefined,{})).result.step.type,"enchantment_profile");
+  assert.equal((await planEnchantment(a,actor,"p",undefined,{})).result.step.type,"enchantment_item");
+  const plan=await planEnchantment(a,actor,"p","target",{});
+  assert.equal(target.effects.size,0);
+  const msg={getFlag:()=>"p",system:{}};
+  assert.deepEqual(await applyNativeEnchantment(a,actor,plan,msg,{}),{item:"target",effect:"e",profile:"p"});
+  target.isOwner=false; await assert.rejects(applyNativeEnchantment(a,actor,plan,msg,{}),/changed after usage/);
+  assert.equal(validateNativeUse({actor:"a",item:"i",enchantment_profile:"p",enchantment_item:"t"}).enchantmentItem,"t");
 });
