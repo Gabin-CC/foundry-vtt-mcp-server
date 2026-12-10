@@ -5,6 +5,7 @@ import { runBuild } from "./build.mjs";
 import { runAction } from "./actions.mjs";
 import {runWorld} from "./world-dispatch.mjs";
 import {observeCompletion} from "./completion-observer.mjs";
+import {setNativeCatalogue} from "./source-policy.mjs";
 
 // Browser semantics: a page reports an unhandled rejection in its console and keeps running. The Foundry
 // client rejects some promises with DOM events (e.g. a media file that fails to load); under Node's default
@@ -36,6 +37,7 @@ process.on("message", async ({ id, connection, request }) => {
         (connection.worldId && globalThis.game.world?.id !== connection.worldId))
       throw Object.assign(new Error("Native session identity, role or world changed."), { restart: true });
     if(request.kind==="world" && (!connection.observeCompletion || Number(game.user.role)!==4))throw new Error("Native world staging required.");
+    setNativeCatalogue(connection.catalogue??null,game.world.id);
     started = true;
     if(connection.observeCompletion) {
       if((game.version??game.release?.version)!=="14.371" || game.system.version!=="6.1.0")throw new Error("Completion observer requires Foundry 14.371 and dnd5e 6.1.0.");

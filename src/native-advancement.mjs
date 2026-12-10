@@ -1,6 +1,7 @@
 import { fork } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { FOUNDRY } from "./foundry.mjs";
+import {loadNativeCatalogue} from "./native-catalogue.mjs";
 import { saveSnapshot, finalizeActorSnapshot } from "./snapshots.mjs";
 import { captureActorState, sameActorState } from "./actor-progress.mjs";
 import { levelFor, LEVEL, isStub } from "./access.mjs";
@@ -195,8 +196,11 @@ async function runNativeNow(session, request) {
     session.world?.title === process.env.FOUNDRY_TEST_WORLD_TITLE &&
     session.world?.title?.startsWith("[MCP TEST]") && session.world?.coreVersion === "14.371" &&
     process.env.FOUNDRY_TEST_WRITE === "yes" && session.world?.id === process.env.FOUNDRY_TEST_CONFIRM_WORLD_ID;
+  let catalogue;
+  try { catalogue=await loadNativeCatalogue(session.world?.id); }
+  catch { throw notStarted("Native source catalogue invalid or unavailable; no native request sent."); }
   const payload = { connection: { url: FOUNDRY, session: session.session, userId: session.userId, role: session.user?.role, worldId: session.world?.id, modules: MODULES,
-    observeCompletion:staging, approvedItems:staging?(process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS??"").split(",").map(x=>x.trim()).filter(Boolean):[] }, request };
+    observeCompletion:staging, catalogue, approvedItems:staging?(process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS??"").split(",").map(x=>x.trim()).filter(Boolean):[] }, request };
   try {
     if (current && (current.userId !== session.userId || current.sessionId !== session.session || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
     let message;
@@ -272,6 +276,8 @@ export async function withActorSnapshot(fs, actor, tool, apply, operation) {
     let result;
     try {
       result = await operation();
+      if(result?.native_completion?.requires_reconciliation)
+        return {...result,snapshot,snapshot_status:"not_finalized",automatic_restore:false,outcome:"uncertain"};
       const after = captureActorState(await read());
       if (["preview", "decision_required", "invalid_decision", "no_change"].includes(result?.status)) {
         if (!sameActorState(before, after)) throw new Error("Non-commit result but actor changed; inspect actor.");
