@@ -8,6 +8,7 @@
 // from several compendiums, the world's (Plutonium) copy is preferred over the system's SRD copy.
 import { installAdvancementDriver } from "./advancement-driver.mjs";
 import { recoverSpellbook, recoverySource } from "./recovery.mjs";
+import {reviewedSpellCandidate,checkReviewedSpell,nativeCatalogueRevision,sourceRefusal} from "./source-policy.mjs";
 
 const FULL_LIST = new Set(["cleric", "druid", "paladin", "ranger"]);
 const rank = uuid => uuid.startsWith("Compendium.world.") ? 0 : uuid.startsWith("Compendium.dnd5e.") ? 2 : 1;
@@ -40,8 +41,12 @@ async function planClass(actor, identifier, cls, choices) {
   const packs = new Set([...list.uuids].map(u => foundry.utils.parseUuid(u)?.collection).filter(Boolean));
   for (const pack of packs) await pack.getIndex?.({ fields: ["system.level", "system.identifier", "system.school"] });
   const candidates = new Map();
-  for (const entry of [...list.uuids].map(u => fromUuidSync(u))) {
-    if (!entry || entry.type !== "spell") continue;
+  for (const uuid of list.uuids) {
+    if(!reviewedSpellCandidate(uuid))continue;
+    const pack=game.packs.get(uuid.split(".").slice(1,3).join("."));
+    if(!pack?.testUserPermission?.(game.user,"OBSERVER"))continue;
+    const entry=fromUuidSync(uuid);
+    if (!entry || entry.uuid!==uuid || entry.type !== "spell") continue;
     const id = ident(entry);
     const previous = candidates.get(id);
     if (!previous || rank(entry.uuid) < rank(previous.uuid)) candidates.set(id, entry);
@@ -134,6 +139,7 @@ export async function runSpellbook({ actorId, choices = {}, apply = false, recov
 export async function spellbookFor(actor, choices = {}, apply = false, record = null) {
   if (actor.type !== "character") throw new Error("The native spellbook applies to characters");
   await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
+  if(Object.keys(actor.spellcastingClasses).length&&!nativeCatalogueRevision())return sourceRefusal({code:"approved_spell_catalogue_missing",status:"NON_VERIFIABLE",blocking:true});
   const known = new Set(Object.entries(actor.spellcastingClasses).map(([id]) => `spellbook:${id}:`));
   const stray = Object.keys(choices).filter(k => ![...known].some(prefix => k.startsWith(prefix)) || !/:(cantrips|prepared|spellbook)$/.test(k));
   if (stray.length) return { status: "invalid_decision", errors: [`Unknown decision key(s): ${stray.join(", ")}`] };
@@ -164,12 +170,19 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
 
   // Commit with dnd5e's own document workflow.
   const created = [], prepared = [];
+  // Resolve every planned source before the first write, including later classes.
+  const verified=new Map();
+  for(const p of plans)for(const s of p.add){
+    let source;try{source=await fromUuid(s.uuid);}catch{}
+    const evidence=checkReviewedSpell(source,s.uuid,game.user);
+    if(evidence.blocking)return sourceRefusal(evidence);
+    verified.set(s.uuid,source);
+  }
   for (const p of plans) {
     const toPrepare = new Set(p.prepare.map(s => s.identifier));
     const data = [];
     for (const s of p.add) {
-      const source = await fromUuid(s.uuid);
-      if (!source) throw new Error(`Spell unavailable: ${s.uuid}`);
+      const source = verified.get(s.uuid);
       const item = game.items.fromCompendium(source);
       // Compendium copies may store another preparation state (Plutonium imports: "always"): a class cantrip is
       // prepared (dnd5e's own default for a creature's cantrip), a list spell is prepared only if chosen.

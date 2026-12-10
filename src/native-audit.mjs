@@ -46,7 +46,7 @@ export function auditFromNative(sheet, spellbook) {
             { class: p.class, kind: "class_list", count: missing });
         }
       }
-      for (const error of spellbook.errors ?? []) check("error", "spellbook_invalid", error);
+      for (const error of spellbook.errors ?? []) check(spellbook.compliance?.status==="NON_VERIFIABLE"?"unverified":"error", "spellbook_invalid", error);
     }
   }
   const summary = { errors: 0, warnings: 0, unverified: 0 };
@@ -56,7 +56,7 @@ export function auditFromNative(sheet, spellbook) {
       ...(c.subclass ? { subclass: c.subclass } : {}) })), total_level: sheet.level },
     read_only: true, engine: "native",
     status: summary.errors ? "issues" : summary.unverified ? "incomplete" : summary.warnings ? "review" : "passed_native_checks",
-    summary, diagnostics, compliance: auditCurrentSheet(sheet), limits: LIMITS
+    summary, diagnostics, compliance: auditCurrentSheet(sheet), historical_fidelity: { status:"NOT_CERTIFIED", note:"Recorded choices and complete historical evidence must be verified separately." }, full_legality_certified:false, limits: LIMITS
   };
 }
 

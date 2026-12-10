@@ -1,3 +1,4 @@
+import {sourceDeclaration,checkReviewedSpell,reviewedSpellCandidate,sourceRefusal} from "./source-policy.mjs";
 // Drive dnd5e's own AdvancementManager without a user interface.
 // - Steps, options, validation, application and the final write are dnd5e's.
 // - Options shown to the AI come from the same sources as dnd5e's screens: each flow's own context, the
@@ -181,6 +182,22 @@ export class AdvancementSession {
     if (!this.allowUnused && [...this.decisions.keys()].some(key => !used.has(key))) {
       this.resolve({ status: "invalid_decision", errors: ["A decision did not match a step in this advancement"] });
       return false;
+    }
+    // Automatic native grants bypass explicit decision validators. Inspect new spell
+    // documents on the native clone synchronously before the manager can commit.
+    // This is a conservative catalogue/permission guard, not a legality certificate.
+    const original=new Map([...this.actor.items].map(i=>[i.id,i]));
+    for(const item of manager.clone.items) {
+      if(item.type!=="spell")continue;
+      const refs=i=>[...new Set([i?._stats?.compendiumSource,i?.flags?.dnd5e?.sourceId].filter(Boolean))];
+      const old=original.get(item.id), currentRefs=refs(item);
+      if(old&&JSON.stringify(refs(old))===JSON.stringify(currentRefs))continue;
+      const uuid=currentRefs.length===1?currentRefs[0]:null;
+      const pack=uuid&&game.packs.get(uuid.split(".").slice(1,3).join("."));
+      if(!uuid||!reviewedSpellCandidate(uuid)||!pack?.testUserPermission?.(game.user,"OBSERVER")||item._source?.system?.source?.rules!=="2024") {
+        this.resolve(sourceRefusal({code:"automatic_spell_grant_provenance_unverified",status:"NON_VERIFIABLE",blocking:true}));
+        return false;
+      }
     }
     this.changes = summarizeChanges(this.actor, changes);
     this.finalClone = manager.clone;   // in-memory actor with every step applied (seeds the next step of a build)
@@ -480,11 +497,12 @@ export async function validateDecision(step, value, d) {
       const pool = new Set(d.pool.map(p => p.uuid));
       const compendium = new Set((d.compendium ?? []).map(p => p.uuid));
       for (const uuid of selected) {
-        if (pool.has(uuid)) continue;
-        if (!compendium.has(uuid)) { errors.push(`${uuid} is not offered by this choice`); continue; }
+        if (!pool.has(uuid) && !compendium.has(uuid)) { errors.push(`${uuid} is not offered by this choice`); continue; }
         // Same checks as ItemChoiceFlow#_onDrop for an item that is not in the pool.
         const item = await fromUuid(uuid);
         try {
+          const evidence=item?.type==="spell"?checkReviewedSpell(item,uuid,game.user):sourceDeclaration(item,uuid,game.user);
+          if(evidence.blocking)throw new Error(evidence.code);
           adv._validateItemType(item);
           item.system.assertPrerequisites?.(adv.actor, { level: flow.featureLevel, throwError: true });
         } catch (e) { errors.push(`${item?.name ?? uuid}: ${e.message}`); }
@@ -498,19 +516,30 @@ export async function validateDecision(step, value, d) {
       if (!Array.isArray(selected)) return ["selected must be an array of UUIDs"];
       const items = new Map(d.items.map(i => [i.uuid, i]));
       if (new Set(selected).size !== selected.length) errors.push("the same item is chosen twice");
-      for (const uuid of selected) if (!items.has(uuid)) errors.push(`${uuid} is not granted by this advancement`);
+      for (const uuid of selected) {
+        if (!items.has(uuid)) {errors.push(`${uuid} is not granted by this advancement`);continue;}
+        let item;try{item=await fromUuid(uuid);}catch{}
+        const evidence=item?.type==="spell"?checkReviewedSpell(item,uuid,game.user):sourceDeclaration(item,uuid,game.user);
+        if(evidence.blocking)errors.push(evidence.code);
+      }
       for (const i of d.items) if (!i.optional && !selected.includes(i.uuid)) errors.push(`${i.name} is mandatory`);
       if (d.spell_abilities.length > 1 && !d.spell_abilities.includes(value.ability)) errors.push(`ability must be one of ${d.spell_abilities.join(", ")}`);
       break;
     }
-    case "Subclass":
-      if (!d.options.some(o => o.uuid === value.uuid)) errors.push(`${value.uuid} is not a subclass offered for ${d.item.name}`);
+    case "Subclass": {
+      if (!d.options.some(o => o.uuid === value.uuid)) {errors.push(`${value.uuid} is not a subclass offered for ${d.item.name}`);break;}
+      let item;try{item=await fromUuid(value.uuid);}catch{}
+      const evidence=sourceDeclaration(item,value.uuid,game.user);
+      if(evidence.blocking||item?.type!=="subclass")errors.push(evidence.blocking?evidence.code:"subclass_source_type_mismatch");
       break;
+    }
     case "AbilityScoreImprovement": {
       if (value.type === "feat") {
         if (!d.allow_feat) { errors.push("a feat is not allowed here"); break; }
         if (!d.feats.some(f => f.uuid === value.uuid)) { errors.push(`${value.uuid} is not an offered feat`); break; }
         const item = await fromUuid(value.uuid);
+        const evidence=sourceDeclaration(item,value.uuid,game.user);
+        if(evidence.blocking||item?.type!=="feat"){errors.push(evidence.blocking?evidence.code:"feat_source_type_mismatch");break;}
         const ok = item.system.assertPrerequisites?.(adv.actor, { showMessage: false });
         if (ok !== undefined && ok !== true) errors.push(`${item.name}: prerequisites not met`);
       } else if (value.type === "asi") {
