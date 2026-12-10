@@ -1,3 +1,4 @@
+import { operationHistory } from "./rules-history.mjs";
 // Class spellbook completion with dnd5e's own data: the registered class spell lists, the spellcasting model's slot
 // progression (each class counted as single-classed), the class preparation formula and dnd5e's prepared-spell
 // count, and native spell creation (SpellData#_preCreate). Decisions that belong to the player (cantrips, prepared
@@ -152,7 +153,7 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   for (let round = 0; record && round < 4; round++) {
     const found = plans.flatMap(p => p.required).map(d => [d, recoverSpellbook(d, record)]).filter(([, picks]) => picks);
     if (!found.length) break;
-    for (const [d, picks] of found) { current[d.key] = picks; recovered.push({ key: d.key, value: picks }); }
+    for (const [d, picks] of found) { current[d.key] = picks; recovered.push({ key: d.key, value: picks, history:operationHistory("recovered") }); }
     plans = await planAll(current);
   }
   const extra = recovered.length ? { recovered } : {};
