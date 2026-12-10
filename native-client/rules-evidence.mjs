@@ -1,3 +1,5 @@
+import { canonicalRef, spellBookDeclaration } from "./rules-admission.mjs";
+import { auditSpellClassEvidence } from "./rules-spells.mjs";
 // Caller-scoped native evidence audit. Read-only; no calls to apply, update, reverse or actor reconstruction.
 // Identity and native configuration consistency do not prove official rules coverage.
 import { STATUS as S, report } from "./rules-compliance.mjs";
@@ -13,7 +15,7 @@ const diag = (code, status, rule, item, extra = {}) => ({ code, status, rule,
   severity: status === S.FAIL ? "error" : status === S.OK ? "info" : "unverified",
   blocking: status !== S.OK, document: item?.id ?? null, ...extra });
 const sourceRefs = item => [...new Set([item?._stats?.compendiumSource, item?.flags?.dnd5e?.sourceId]
-  .filter(v => typeof v === "string" && v.length))];
+  .filter(v => typeof v === "string" && v.length).map(v=>canonicalRef(v)))];
 const sourceRule = item => item?._source?.system?.source?.rules ?? null;
 const dataValue = adv => adv?.value?.toObject?.() ?? adv?.value ?? {};
 const typeOf = adv => adv?.constructor?.typeName ?? null;
@@ -74,8 +76,9 @@ function grantFindings(actor, root, official, saved) {
     if (!UUID.test(uuid ?? "")) {
       out.push(diag("native_grant_source_unverified", S.UNKNOWN, ADV, root, extra)); continue;
     }
-    const ids = Object.entries(added).filter(([, u]) => u === uuid).map(([id]) => id);
-    const candidates = Array.from(actor.items).filter(i => sourceRefs(i).length === 1 && sourceRefs(i)[0] === uuid);
+    const canonical=canonicalRef(uuid);
+    const ids = Object.entries(added).filter(([, u]) => canonicalRef(u) === canonical).map(([id]) => id);
+    const candidates = Array.from(actor.items).filter(i => sourceRefs(i).length === 1 && sourceRefs(i)[0] === canonical);
     if (!ids.length) {
       // Candidate item can be validly present but lacking the historical link, especially imported actors.
       out.push(diag(candidates.length ? "native_grant_record_missing" : "native_mandatory_grant_unproven",
@@ -85,7 +88,7 @@ function grantFindings(actor, root, official, saved) {
     }
     for (const id of ids) {
       const owned = mapGet(actor.items,id);
-      if (!owned || !sourceRefs(owned).includes(uuid)) {
+      if (!owned || !sourceRefs(owned).includes(canonical)) {
         out.push(diag("native_grant_record_conflicting", S.FAIL, ADV, root,
           { ...extra, observed: { item_id: id }, history: "CONFLICTING" })); continue;
       }
@@ -175,6 +178,7 @@ export async function auditNativeEvidence(actor, { user, resolve, limit = 512 } 
       const item = batch[j], { doc, diagnostic } = results[j];
       findings.push(diagnostic);
       if (!doc) continue;
+      if(item.type==="spell") findings.push({...spellBookDeclaration(doc),document:item.id});
       if (ROOTS.has(item.type)) {
         try { findings.push(...advancementFindings(actor,item,doc)); }
         catch { findings.push(diag("native_advancement_evidence_unavailable", S.UNKNOWN, ADV, item)); }
@@ -195,6 +199,8 @@ export async function auditNativeEvidence(actor, { user, resolve, limit = 512 } 
   if (selected.length < relevant.length)
     findings.push(diag("native_evidence_limit_reached", S.UNKNOWN, SOURCE, actor,
       { observed: { checked: selected.length, total: relevant.length } }));
+  // Native spellcasting registry and class-specific native progression, no MCP slot math.
+  findings.push(...auditSpellClassEvidence(actor,{registry:globalThis.dnd5e?.registry?.spellLists,models:globalThis.CONFIG?.DND5E?.spellcasting,always:globalThis.CONFIG?.DND5E?.spellPreparationStates?.always?.value??2}));
   // No manifest of reviewed publisher data or full historical acquisition log is available in this stream.
   findings.push(diag("official_catalogue_and_chronology_unverified", S.UNKNOWN, SOURCE, actor,
     { corrective_action: "Agent 6 reviewed canonical source catalogue and historical acquisition evidence required." }));
