@@ -1,3 +1,4 @@
+import { auditNativeEvidence } from "./rules-evidence.mjs";
 // Game actions run by dnd5e inside the headless client, with the caller's own Foundry session: the prepared-data read
 // model, rolls and checks, rests, activity use, damage application and item state (equipment, quantities, spell
 // preparation). Nothing about the rules is computed here: dnd5e prepares the data, builds and evaluates the rolls,
@@ -715,7 +716,23 @@ const ACTIONS = { sheet: readSheet, roll: rollFormula, check: rollCheck, rest, u
 export async function runAction(request) {
   const action = ACTIONS[request.action];
   if (!action) throw new ActionError(`Unknown native action: ${request.action}`);
-  if (request.action === "sheet") return action(request);
+  if (request.action === "sheet") {
+    const sheet = action(request);
+    if (request.compliance === true) {
+      // Internal typed read, never a new public action or permission. readSheet already checked OBSERVER.
+      const actor = game.actors.get(request.actorId);
+      try {
+        sheet.compliance_evidence = await auditNativeEvidence(actor, { user: game.user, resolve: fromUuid });
+      } catch {
+        // Do not leak source resolution errors or turn an incomplete audit into a pass.
+        sheet.compliance_evidence = { status: "NON_VERIFIABLE", diagnostics: [{
+          code: "native_evidence_unavailable", status: "NON_VERIFIABLE", severity: "unverified",
+          rule: "Native caller-scoped evidence", blocking: true
+        }] };
+      }
+    }
+    return sheet;
+  }
   const mode = request.mode ?? "public";
   if (!MESSAGE_MODES.has(mode)) throw new ActionError(`Unknown message mode: ${mode}`);
   return headless(context => action(request, context), { mode });
