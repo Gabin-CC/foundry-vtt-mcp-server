@@ -62,7 +62,7 @@ export function auditFromNative(sheet, spellbook) {
 
 export async function nativeValidate(session, a, actor) {
   only(a, ["actor"], "validate_actor");
-  const sheet = await nativeSheetData(session, actor);
+  const sheet = await nativeSheetData(session, actor, { compliance: true });
   let spellbook = null;
   if (sheet.type === "character") {
     try { spellbook = await nativeSpellbook(session, { actor: actor._id }, actor); }
