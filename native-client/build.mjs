@@ -1,3 +1,4 @@
+import { admitDocument } from "./rules-admission.mjs";
 // New character built like a user would in Foundry: a blank actor, then the species, the background and the class
 // dropped from compendiums, dnd5e's AdvancementManager asking its choices at each step, then the class levels and
 // the class spellbook. Nothing about the rules is decided here: the steps, options and checks are dnd5e's.
@@ -20,7 +21,8 @@ const manager = () => dnd5e.applications.advancement.AdvancementManager;
 
 async function source(uuid, type) {
   const doc = uuid && await fromUuid(uuid);
-  if (!doc?.pack || doc.type !== type || !doc.testUserPermission(game.user, "OBSERVER")) throw new Error(`${type} source unavailable: ${uuid}`);
+  const admission = admitDocument(doc,uuid,game.user,type);
+  if (admission.blocking) throw new Error(admission.diagnostics.filter(d=>d.blocking).map(d=>d.code).join(", "));
   if (!doc.system.advancement?.size) {
     throw new Error(`${doc.name} has no native advancements (importer-only content): choose a source that dnd5e can apply.`);
   }
