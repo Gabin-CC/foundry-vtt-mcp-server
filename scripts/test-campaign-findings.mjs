@@ -456,7 +456,7 @@ test("give_loot : mode du message (MJ)", async () => {
   const { session, writes } = restWorld(4);
   await call(session, "give_loot", { actor: "My Hero", currency: { gp: 5 }, mode: "mj" });
   const chat = writes.find(w => w.type === "ChatMessage").op.data[0];
-  assert.deepEqual(chat.whisper.sort(), [GM, PLAYER].sort());
+  assert.deepEqual(chat.whisper.sort(), [GM], "GM-only loot notification must not include the player");
 });
 
 test("give_loot : poids en kg si l'option métrique est active (lb converties ÷ 2)", async () => {

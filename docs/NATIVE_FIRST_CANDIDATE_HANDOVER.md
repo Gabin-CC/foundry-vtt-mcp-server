@@ -84,3 +84,5 @@ See NATIVE_FIRST_CANDIDATE_SERVER_RECIPE.md for required test matrix.
 
 ### Compatibility refinement
 Initial legacy restriction caused combined CI failures in privacy and old player loot/upload tests. Preserve explicit legacy read-only get_compendium_entry/search_text/find_references with existing permission filtering and bilingual errors; retain loot/upload as GM operations. Existing positive mutation fixtures now run as GM and a player-denial regression is added. No privacy assertions removed. Focused discovery unchanged.
+
+Spellbook shortage guard: when the reviewed options are fewer than the required native/declared count, refuse as NON_VERIFIABLE instead of silently reducing the requested count. Full-list completeness still depends on catalogue coverage. The legacy GM-only notification fixture now asserts GM-only delivery, not player receipt.

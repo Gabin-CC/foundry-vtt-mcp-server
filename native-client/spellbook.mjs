@@ -23,7 +23,7 @@ async function planClass(actor, identifier, cls, choices) {
   const viaSubclass = Boolean(sub && (sub.system.spellcasting?.progression ?? "none") !== "none");
   const listType = viaSubclass ? "subclass" : "class", listId = viaSubclass ? sub.identifier : identifier;
   const plan = { class: identifier, ...(viaSubclass ? { subclass: listId } : {}), name: cls.name, type: sc.type,
-    add: [], prepare: [], required: [], errors: [], notes: [] };
+    add: [], prepare: [], required: [], errors: [], unverified: [], notes: [] };
   const model = CONFIG.DND5E.spellcasting[sc.type];
   // Leveled ("spell") and Pact Magic ("pact") casting, with dnd5e's own slot models.
   if (!["spell", "pact"].includes(sc.type) || !model?.slots) { plan.notes.push(`Spellcasting type "${sc.type}" is not handled by the native spellbook yet.`); return plan; }
@@ -69,7 +69,7 @@ async function planClass(actor, identifier, cls, choices) {
     const key = `spellbook:${identifier}:cantrips`;
     const options = [...candidates.values()].filter(e => e.system?.level === 0 && !owned.has(ident(e))).map(brief);
     const picked = choices[key];
-    if (!options.length) plan.notes.push(`${missingCantrips} cantrip(s) owed but none of the class list is available.`);
+    if (options.length < missingCantrips) plan.unverified.push(`${missingCantrips} cantrip(s) owed but only ${options.length} approved options available.`);
     else if (picked === undefined) plan.required.push({ key, kind: "cantrips", class: identifier, count: Math.min(missingCantrips, options.length), options });
     else if (!Array.isArray(picked) || new Set(picked).size !== picked.length || picked.length !== Math.min(missingCantrips, options.length)
       || picked.some(id => !options.some(o => o.identifier === id))) {
@@ -88,7 +88,7 @@ async function planClass(actor, identifier, cls, choices) {
       const options = accessible.filter(e => !owned.has(ident(e))).map(brief);
       const count = Math.min(target - current, options.length);
       const picked = choices[key];
-      if (!count) plan.notes.push(`${target - current} spellbook spell(s) owed but none of the list is available.`);
+      if (count < target - current) { plan.unverified.push(`${target - current} spellbook spell(s) owed but only ${count} approved options available.`); return plan; }
       else if (picked === undefined) {
         plan.required.push({ key, kind: "spellbook", class: identifier, count, size: current, target, options });
         return plan;   // prepared spells are chosen from the spellbook once it is known
@@ -111,7 +111,7 @@ async function planClass(actor, identifier, cls, choices) {
     const options = [...ownedOptions, ...listOptions];
     const count = Math.min(max - value, options.length);
     const picked = choices[key];
-    if (!count) plan.notes.push(`${max - value} prepared spell(s) owed but no class spell is available to prepare.`);
+    if (count < max - value) plan.unverified.push(`${max - value} prepared spell(s) owed but only ${count} approved options available.`);
     else if (picked === undefined) plan.required.push({ key, kind: "prepared", class: identifier, count, prepared: value, max, options });
     else if (!Array.isArray(picked) || new Set(picked).size !== picked.length || picked.length !== count
       || picked.some(id => !options.some(o => o.identifier === id))) {
@@ -161,6 +161,8 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   const extra = recovered.length ? { recovered } : {};
   const summary = plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level, add: p.add.length,
     prepare: p.prepare.map(s => s.name), notes: p.notes }));
+  const unverified = plans.flatMap(p => p.unverified);
+  if (unverified.length) return {...sourceRefusal({code:"approved_spell_options_incomplete",status:"NON_VERIFIABLE",blocking:true}), errors:unverified, plan:summary, ...extra};
   const errors = plans.flatMap(p => p.errors);
   if (errors.length) return { status: "invalid_decision", errors, plan: summary, ...extra };
   const required = plans.flatMap(p => p.required);
