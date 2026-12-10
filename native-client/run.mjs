@@ -22,7 +22,7 @@ export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level,
     manager = Manager.forLevelChange(actor, item.id, 1, options);
   } else {
     const source = await fromUuid(sourceUuid);
-    if (!source?.pack || !source.testUserPermission(user, "OBSERVER")) throw new Error("Source unavailable");
+    if (!source?.pack || source.uuid !== sourceUuid || !source.testUserPermission(user, "OBSERVER")) throw new Error("Source unavailable");
     if (!["class", "race", "background", "feat"].includes(source.type) || !source.system.advancement?.size) {
       throw new Error("Select a compendium source with native advancements");
     }
