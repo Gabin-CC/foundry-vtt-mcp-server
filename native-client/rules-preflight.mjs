@@ -1,6 +1,6 @@
 // Runs under the caller's native Foundry session, before constructing the advancement manager.
 // No writes; no alternate engine; no lookups using a different identity.
-import { checkClassProgress, STATUS } from "../src/rules-compliance.mjs";
+import { checkClassProgress, STATUS } from "./rules-compliance.mjs";
 
 function classFacts(doc) {
   const primary = doc.system?.primaryAbility;
