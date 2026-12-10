@@ -1,3 +1,6 @@
+import { operationHistory } from "./rules-history.mjs";
+import { choiceAdmission } from "./rules-choice.mjs";
+import { report } from "./rules-compliance.mjs";
 import {sourceDeclaration,checkReviewedSpell,reviewedSpellCandidate,sourceRefusal} from "./source-policy.mjs";
 // Drive dnd5e's own AdvancementManager without a user interface.
 // - Steps, options, validation, application and the final write are dnd5e's.
@@ -169,9 +172,11 @@ export class AdvancementSession {
         }
       }
     }
+    const findings=await choiceAdmission(step,value,{type:flow.advancement.constructor.typeName},{user:game.user,resolve:fromUuid});
+    if(findings.some(d=>d.blocking)){this.resolve({status:"invalid_decision",errors:findings.filter(d=>d.blocking).map(d=>d.code),compliance:report(findings),applied:this.applied});return;}
     flow.getAutomaticApplicationValue = async () => value;   // this flow instance only
     this.applied.push({ key, type: flow.advancement.constructor.typeName, level: flow.level,
-      item: flow.item?.name, source, value });
+      item: flow.item?.name, source, value, history:operationHistory(source), ...(findings.length?{compliance:report(findings)}:{}) });
     this.allowed.add(step);
     manager.render(true);
   }
