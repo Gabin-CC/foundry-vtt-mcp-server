@@ -200,7 +200,7 @@ export const TOOL_DEFINITIONS = [
         str: { type: "integer" }, dex: { type: "integer" }, con: { type: "integer" },
         int: { type: "integer" }, wis: { type: "integer" }, cha: { type: "integer" }
       } },
-      choices: { type: "object", description: "Décisions par step.key, dans la forme renvoyée par l'aperçu" },
+      choices: { type: "object", description: "Décisions par step.key ; équipement initial optionnel via equipment:class / equipment:background (mode et selections)" },
       choices_from: { type: "string", description: "Acteur source lisible ; ses choix enregistrés (valeurs d'avancement dnd5e, sorts) répondent aux étapes qu'ils désignent, après les mêmes contrôles qu'une décision. Choix explicites prioritaires ; aucun clonage." },
       hp: { type: "string", enum: ["avg", "max"], description: "Points de vie des étapes que la source (choices_from) n'a pas enregistrées" },
       folder: { type: "string", description: "Dossier cible optionnel (_id)" },

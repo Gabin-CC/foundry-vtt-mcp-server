@@ -185,6 +185,7 @@ const SPECIAL_FIELDS = {
     quantities: "Map owned inventory item IDs to positive integer quantities. Only GMs can increase stock.",
     apply: "Default false: preview only. True: save a recoverable snapshot and apply through dnd5e's item documents." },
   build_actor: { name: "Name of the new character.", folder: "Optional destination folder ID.",
+    choices: "Native step decisions; optional starting equipment via equipment:class / equipment:background, with mode and selections.",
     apply: "Create the character only once every decision is given. Default is a read-only preview on in-memory clones." },
   compare_actors: { source: "Source actor name or ID for the comparison.", target: "Target actor name or ID for the comparison." },
 };
