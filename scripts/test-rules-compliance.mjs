@@ -116,3 +116,70 @@ test("native adapter: read-only, scoped canonical lookup, refuses before manager
     assert.equal(JSON.stringify(actor), before);
   } finally { globalThis.game = previousGame; globalThis.fromUuid = previousFrom; }
 });
+
+import { auditNativeEvidence } from "../native-client/rules-evidence.mjs";
+function nativeFixture() {
+  const grantUuid = uuid("g"), rootUuid = uuid("r");
+  class Grant { static typeName = "ItemGrant"; constructor(value = {}) { Object.assign(this,
+    { id: "grant", levels: [1], configuration: { items: [{ uuid: grantUuid, optional: false }], optional: false },
+      value, appliesToClass: true }); } }
+  class ASI { static typeName = "AbilityScoreImprovement"; constructor(value = {}) { Object.assign(this,
+    { id: "asi", levels: [4], configuration: { points: 2 }, value }); } }
+  // Collection fixture mimics the native iteration and get semantics, not Foundry itself.
+  const collection = values => ({ get: id => values.find(v => v.id === id), [Symbol.iterator]: () => values[Symbol.iterator]() });
+  const permitted = user => user?.id === "owner";
+  const item = (id, type, ref, system = {}, extra = {}) => ({ id, type, _stats: { compendiumSource: ref },
+    _source: { system: { source: { rules: "2024" } } }, system, ...extra });
+  const source = item("source", "class", null, { identifier: "cleric", advancement: new Map([
+    ["grant", new Grant()], ["asi", new ASI()]
+  ]) }, { uuid: rootUuid, pack: "dnd5e.classes24", testUserPermission: permitted });
+  const root = item("root", "class", rootUuid, { identifier: "cleric", levels: 4, advancement: new Map([
+    ["grant", new Grant({ added: { granted: grantUuid } })], ["asi", new ASI({ type: "asi", assignments: { wis: 2 } })]
+  ]) });
+  const granted = item("granted","feat",grantUuid,{ identifier: "feature" },
+    { flags: { dnd5e: { sourceId: grantUuid, advancementOrigin: "root.grant" } } });
+  const grantSource = item("grant-source","feat",null,{ identifier: "feature", advancement: new Map() },
+    { uuid: grantUuid, pack: "dnd5e.classes24", testUserPermission: permitted });
+  const actor = { id: "actor", type: "character", system: { details: { level: 4 } }, itemTypes: { class: [root] },
+    items: collection([root,granted]), testUserPermission: permitted };
+  const lookup = new Map([[rootUuid,source],[grantUuid,grantSource]]);
+  return { actor, source, root, granted, lookup, collection, user: { id: "owner" } };
+}
+test("native evidence: record and exact source identity are not full legality proof", async () => {
+  const { actor, root, granted, lookup, user } = nativeFixture();
+  const before = JSON.stringify([root,granted]);
+  const result = await auditNativeEvidence(actor, { user, resolve: async u => lookup.get(u) });
+  assert.equal(result.status, S.UNKNOWN);
+  assert.ok(result.diagnostics.some(d => d.code === "native_grant_recorded" && d.history === "RECORDED"));
+  assert.ok(result.diagnostics.some(d => d.code === "native_choice_record_present"));
+  assert.equal(JSON.stringify([root,granted]),before);
+  await assert.rejects(auditNativeEvidence(actor, { user: { id: "other" }, resolve: async () => { throw Error("must not resolve"); } }), /not visible/);
+});
+test("native evidence: stale record is conflict; absent record remains unverified", async () => {
+  const { actor, root, lookup, collection, user } = nativeFixture();
+  actor.items = collection([root]);
+  let result = await auditNativeEvidence(actor, { user, resolve: async u => lookup.get(u) });
+  assert.equal(result.status, S.FAIL);
+  assert.ok(result.diagnostics.some(d => d.code === "native_grant_record_conflicting"));
+  root.system.advancement.get("grant").value = {};
+  root.system.advancement.get("asi").value = {};
+  result = await auditNativeEvidence(actor, { user, resolve: async u => lookup.get(u) });
+  assert.equal(result.status, S.UNKNOWN);
+  assert.ok(result.diagnostics.some(d => d.code === "native_mandatory_grant_unproven"));
+  assert.ok(result.diagnostics.some(d => d.code === "native_choice_record_missing"));
+});
+test("native evidence: legacy pack, inaccessible source, same UUID mismatch and lookup budget", async () => {
+  const { actor, source, lookup, user } = nativeFixture();
+  source.pack = "dnd5e.classes";
+  let result = await auditNativeEvidence(actor, { user, resolve: async u => lookup.get(u) });
+  assert.equal(result.status, S.FAIL);
+  source.pack = "dnd5e.classes24";
+  source.testUserPermission = () => false;
+  result = await auditNativeEvidence(actor, { user, resolve: async u => lookup.get(u) });
+  assert.ok(result.diagnostics.some(d => d.code === "native_source_unavailable" && !d.evidence));
+  source.testUserPermission = () => true;
+  source.system.identifier = "fighter";
+  result = await auditNativeEvidence(actor, { user, resolve: async u => lookup.get(u), limit: 1 });
+  assert.ok(result.diagnostics.some(d => d.code === "native_source_identity_mismatch"));
+  assert.ok(result.diagnostics.some(d => d.code === "native_evidence_limit_reached"));
+});
