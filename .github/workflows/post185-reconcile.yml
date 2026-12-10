@@ -1,0 +1,48 @@
+name: Post-185 integration replay
+on:
+  push:
+    branches: [integration/native-first-final-after-185]
+    paths: ['.github/workflows/post185-reconcile.yml']
+permissions:
+  contents: write
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Reconcile pinned source heads
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/integration/native-first-final-after-185
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git config user.name "native-first integration"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          python .github/post185-reconcile.py
+          git log --first-parent -4 --format='%H %s'
+          for sha in 7c0c5150d21767b5f3000f427772677488de9bb9 565422f3f4dd10063afe7c17df4b9097776c7aff 5061d061fd0bd9c70190467a922551ee99635c14 5ddab6b8942e7035af8e335c9f4b5f0cb24fa9be; do git merge-base --is-ancestor "$sha" HEAD; done
+          git rm .github/post185-reconcile.py .github/post185-routing-tests.py .github/workflows/post185-reconcile.yml .github/workflows/native-first-post185-audit.yml
+          git commit -m "Remove temporary integration workflows"
+          git push origin HEAD:refs/heads/integration/native-first-final-after-185
+      - name: Combined checks on published draft
+        shell: bash
+        run: |
+          set -o pipefail
+          git rev-parse HEAD
+          npm ci --ignore-scripts
+          npm run check 2>&1 | tee /tmp/post185-combined.log
+      - name: English combined checks
+        if: always()
+        run: |
+          set -o pipefail
+          MCP_LOCALE=en npm run check 2>&1 | tee /tmp/post185-combined-en.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: post185-combined-logs
+          path: /tmp/post185-combined*.log
