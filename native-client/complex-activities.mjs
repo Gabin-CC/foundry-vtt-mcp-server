@@ -44,3 +44,29 @@ export async function applyNativeEnchantment(activity, actor, plan, message, use
     throw new Error("Native enchantment creation not acknowledged; inspect Foundry before retrying");
   return {item:current.target.id,effect:effect.id,profile:plan.profile};
 }
+
+// OrderUsageDialog computes the native defaults and the selected building size's costs.
+// No manual cost override, no payment or bastion-turn simulation.
+export async function planOrder(activity, size, quote, config=CONFIG.DND5E.facilities) {
+  if (activity.item.type!=="facility" || !activity.item.isOwner || !activity.canUse ||
+      !Object.hasOwn(config.orders,activity.order) || config.orders[activity.order].hidden ||
+      ["craft","harvest","trade","change"].includes(activity.order))
+    throw new Error("This native facility order needs a separate qualified decision workflow");
+  const dialog=new activity.metadata.usage.dialog({activity,config:activity._prepareUsageConfig({})});
+  const context={};
+  await dialog._prepareOrderContext(context,{});
+  const usage={costs:{days:context.costs?.days?.value,gold:context.costs?.gold?.value}};
+  if(activity.order==="build") {
+    const choices=Object.entries(context.build.choices).map(([id,c])=>({id,name:c.label,days:c.days,gold:c.value}));
+    if (!choices.some(c=>c.id===size)) return result(activity,"order_size",choices,size);
+    usage.building={size};
+    dialog._prepareBuildData(usage);
+  } else if(size!==undefined) throw new Error("Order size only applies to building");
+  if (Object.values(usage.costs).some(v=>!Number.isSafeInteger(v)||v<0)) throw new Error("Native facility costs unavailable");
+  if (quote===undefined || quote.days!==usage.costs.days || quote.gold!==usage.costs.gold) {
+    return {result:{status:quote===undefined?"decision_required":"invalid_decision",
+      step:{key:`activity:${activity.item.id}:${activity.id}:order_quote`,type:"order_quote",
+        order:activity.order,options:[usage.costs],decision:{order_quote:"confirm exact native days and gold"}}}};
+  }
+  return {usage};
+}

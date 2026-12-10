@@ -275,3 +275,19 @@ test("native complex activity adapters resolve only direct forwarding and await 
   target.isOwner=false; await assert.rejects(applyNativeEnchantment(a,actor,plan,msg,{}),/changed after usage/);
   assert.equal(validateNativeUse({actor:"a",item:"i",enchantment_profile:"p",enchantment_item:"t"}).enchantmentItem,"t");
 });
+
+test("native order dialog supplies building costs and stale quotes do not execute",async()=>{
+  const {planOrder}=await import("../native-client/complex-activities.mjs");
+  const config={orders:{build:{},trade:{}},sizes:{cramped:{label:"Small",days:20,value:500},roomy:{label:"Large",days:45,value:1000}}};
+  class Dialog {
+    async _prepareOrderContext(c){c.build={choices:config.sizes};c.costs={days:{value:20},gold:{value:500}};}
+    _prepareBuildData(u){const c=config.sizes[u.building.size];u.costs={days:c.days,gold:c.value};}
+  }
+  const a={id:"a",order:"build",item:{type:"facility",id:"i",isOwner:true},canUse:true,metadata:{usage:{dialog:Dialog}},_prepareUsageConfig:()=>({})};
+  assert.equal((await planOrder(a,undefined,undefined,config)).result.step.type,"order_size");
+  assert.deepEqual((await planOrder(a,"roomy",undefined,config)).result.step.options,[{days:45,gold:1000}]);
+  assert.equal((await planOrder(a,"roomy",{days:20,gold:500},config)).result.status,"invalid_decision");
+  assert.deepEqual((await planOrder(a,"roomy",{days:45,gold:1000},config)).usage,{costs:{days:45,gold:1000},building:{size:"roomy"}});
+  a.order="trade";await assert.rejects(planOrder(a,undefined,undefined,config),/separate qualified/);
+  assert.throws(()=>validateNativeUse({actor:"a",item:"i",order_quote:{days:1,gold:-1}}),/order_quote/);
+});

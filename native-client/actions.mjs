@@ -10,7 +10,7 @@
 
 import { selectActivity, activitySupported, activityOption, ownedCachedSpell, withNativeCastChoice, planCastSpell } from "./activity-decisions.mjs";
 
-import { resolveForward, planEnchantment, applyNativeEnchantment } from "./complex-activities.mjs";
+import { resolveForward, planEnchantment, applyNativeEnchantment, planOrder } from "./complex-activities.mjs";
 
 const ACTION_TIMEOUT_MS = 45_000;
 const MESSAGE_MODES = new Set(["public", "gm", "blind", "self"]);
@@ -420,14 +420,14 @@ async function rollTargetTests(used, usageMessage, docs, kind) {
  * for the targets the caller owns (others are rolled by their owner, as on the card), and the damage tray gives the
  * default damage application per target. Nothing is applied to targets: the MCP stores a proposal.
  */
-async function useActivity({ actorId, itemId, activityRef, castActivityRef, enchantmentProfile, enchantmentItem, slot, slotLevel, consume = true, advantage = false,
+async function useActivity({ actorId, itemId, activityRef, castActivityRef, enchantmentProfile, enchantmentItem, orderSize, orderQuote, slot, slotLevel, consume = true, advantage = false,
   disadvantage = false, versatile = false, targets = [] }, { fail, registerCleanup }) {
   const actor = ownedActor(actorId);
   const item = actor.items.get(itemId);
   if (!item) fail("Item not found on this actor");
   const notes = [];
   if (!item.system.activities?.size) {
-    if (targets.length || slot || slotLevel || activityRef !== undefined || castActivityRef !== undefined || enchantmentProfile !== undefined || enchantmentItem !== undefined) fail("This item has no activity: dnd5e only posts its card");
+    if (targets.length || slot || slotLevel || activityRef !== undefined || castActivityRef !== undefined || enchantmentProfile !== undefined || enchantmentItem !== undefined || orderSize !== undefined || orderQuote !== undefined) fail("This item has no activity: dnd5e only posts its card");
     const card = await item.displayCard({});
     return { status: "card", item: item.name, message: card?.id ?? null };
   }
@@ -437,7 +437,21 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
   if (!activitySupported(activity)) fail(`The ${activity.type} activity is not headless-safe: ${UNSUPPORTED_ACTIVITIES[activity.type] ?? "unsupported native type"}`);
   let effective = activity, spell, castPlan, enchantPlan;
   if ((enchantmentProfile !== undefined || enchantmentItem !== undefined) && activity.type !== "enchant") fail("Enchantment decisions require an Enchant activity");
-  if (["enchant","forward"].includes(activity.type) && game.system.version !== "6.1.0") fail("Complex activity adapter requires dnd5e 6.1.0");
+  if (["enchant","forward","order"].includes(activity.type) && game.system.version !== "6.1.0") fail("Complex activity adapter requires dnd5e 6.1.0");
+  if ((orderSize!==undefined || orderQuote!==undefined) && activity.type!=="order") fail("Order decisions require a native facility order");
+  if (activity.type==="order") {
+    if (targets.length || slot || slotLevel || advantage || disadvantage || versatile || !consume) fail("Facility order accepts only its native order decisions");
+    const plan=await planOrder(activity,orderSize,orderQuote);
+    if(plan.result) return plan.result;
+    if(!actor.isOwner || !item.isOwner || !activity.canUse) fail("Facility order changed before use");
+    const usage={...plan.usage,subsequentActions:false,create:{measuredTemplate:false}};
+    const outcome=await activity.use(usage,{configure:false},{create:true});
+    const message=outcome?.message;
+    if(!message?.id || message.system.order!==activity.order || message.system.costs?.days!==plan.usage.costs.days || message.system.costs?.gold!==plan.usage.costs.gold) fail("Native order outcome uncertain; inspect Foundry before retrying");
+    const current=actor.items.get(item.id);
+    if(!current || (plan.usage.costs.days && (current.system.progress?.max!==plan.usage.costs.days || current.system.progress?.order!==activity.order))) fail("Native facility update uncertain; inspect Foundry before retrying");
+    return {status:"used",item:item.name,activity:activityOption(activity),message:message.id,order:activity.order,costs:plan.usage.costs,progress:current.system.progress?.toObject?.() ?? current.system.progress,notes:["Native order issued; payment and bastion turn remain separate native workflows."]};
+  }
   if (activity.type === "enchant") {
     if (targets.length || slot || slotLevel || advantage || disadvantage || versatile) fail("Enchant accepts only the native profile and owned item decisions");
     enchantPlan = await planEnchantment(activity,actor,enchantmentProfile,enchantmentItem,game.user);
