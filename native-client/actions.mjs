@@ -1,3 +1,6 @@
+import { preparationContext } from "./rules-spells.mjs";
+import { refusal } from "./rules-admission.mjs";
+import { report } from "./rules-compliance.mjs";
 import { auditNativeEvidence } from "./rules-evidence.mjs";
 // Game actions run by dnd5e inside the headless client, with the caller's own Foundry session: the prepared-data read
 // model, rolls and checks, rests, activity use, damage application and item state (equipment, quantities, spell
@@ -704,7 +707,9 @@ async function editItems({ actorId, equipment = {}, prepared = {}, quantities = 
   const before = preparationOf(actor), after = preparationOf(clone);
   const over = after.filter(c => c.max !== null && c.prepared > c.max && c.prepared > (before.find(b => b.class === c.class)?.prepared ?? 0));
   if (over.length) fail(`More spells prepared than dnd5e's maximum: ${over.map(c => `${c.class} ${c.prepared}/${c.max}`).join(", ")}`);
-  if (!apply) return { status: "preview", changes, preparation: after };
+  const context = preparationContext({changes:changes.some(c=>c.field==="prepared")});
+  if (apply && context.blocking) return refusal(report([context]));
+  if (!apply) return { status: "preview", changes, preparation: after, compliance:report([context]) };
   await actor.updateEmbeddedDocuments("Item", list);
   return { status: "committed", changes, preparation: preparationOf(actor) };
 }
