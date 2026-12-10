@@ -4,7 +4,7 @@ import { checkClassProgress, STATUS } from "./rules-compliance.mjs";
 
 function classFacts(doc) {
   const primary = doc.system?.primaryAbility;
-  return { uuid: doc.uuid, edition: doc.system?.source?.rules,
+  return { uuid: doc.uuid, edition: doc._source?.system?.source?.rules,
     primary: { keys: primary?.value ? [...primary.value] : null, all: primary?.all } };
 }
 
