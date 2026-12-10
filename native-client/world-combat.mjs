@@ -20,7 +20,7 @@ function ids(value, label, optional = false) {
 }
 export function validateWorldCombat(request) {
   if (!request || typeof request !== "object" || Array.isArray(request) ||
-      !Object.hasOwn(OPS, request.operation)) throw new Error("Unknown combat operation");
+      typeof request.operation !== "string" || !Object.hasOwn(OPS, request.operation)) throw new Error("Unknown combat operation");
   const op = request.operation;
   const allowed = ["operation", ...(op === "create" ? [] : ["combatId"]), ...OPS[op]];
   if (Object.keys(request).some(k => !allowed.includes(k))) throw new Error("Unknown combat argument");
@@ -38,7 +38,7 @@ export function validateWorldCombat(request) {
   return request;
 }
 function requireGM(runtime) {
-  if (!runtime?.user || Number(runtime.user.role) < 3) throw new Error("GM or Assistant GM required");
+  if (!runtime?.user || ![3, 4].includes(Number(runtime.user.role))) throw new Error("GM or Assistant GM required");
 }
 function writable(doc, user, action = "update") {
   if (!doc || !doc.canUserModify?.(user, action)) throw new Error("Combat mutation not authorized");

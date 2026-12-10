@@ -2,7 +2,7 @@
 // Only GM sessions are permitted in this candidate; no public/chat disclosure by default.
 const ID = /^[A-Za-z0-9]{16}$/;
 const modes = new Set(["gm", "self"]);
-function gm(runtime) { if (Number(runtime?.user?.role) < 3 || !runtime?.user) throw new Error("GM required for staged world actions"); }
+function gm(runtime) { if (![3, 4].includes(Number(runtime?.user?.role))) throw new Error("GM required for staged world actions"); }
 function only(a, keys) {
   if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(k => !keys.includes(k))) throw new Error("Invalid world action arguments");
 }

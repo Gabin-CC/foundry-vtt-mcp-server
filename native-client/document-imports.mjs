@@ -41,7 +41,7 @@ export async function importOrdinaryItem({ actorId, sourceUuid }, env = {}) {
   if (typeof actorId !== "string" || !ID.test(actorId)) throw new Error("Invalid actor ID");
   const actor = runtime.actors.get(actorId);
   // Preserve the existing MCP character-write boundary conservatively: this candidate is GM only.
-  if (Number(runtime.user?.role) < 3 || !actor?.isOwner || !actor.canUserModify?.(runtime.user, "update"))
+  if (![3, 4].includes(Number(runtime.user?.role)) || !actor?.isOwner || !actor.canUserModify?.(runtime.user, "update"))
     throw new Error("GM and actor ownership required");
   const item = await exactCompendiumItem(sourceUuid, { ...env, runtime });
   if (item.system?.source?.rules !== "2024") throw new Error("D&D 2024 source metadata required; outer MCP provenance policy still required");

@@ -35,7 +35,8 @@ test("role, invalid IDs, unknown operation, absent native method, dialog and mut
   assert.throws(() => validateWorldCombat({ operation: "constructor", combatId: combat.id }));
   assert.throws(() => validateWorldCombat({ operation: "status", combatId: "bad" }));
   assert.throws(() => validateWorldCombat({ operation: "status", combatId: combat.id, round: 99 }));
-  runtime.user.role = 1; await assert.rejects(run("next"), /GM/); runtime.user.role = 4;
+  runtime.user.role = 1; await assert.rejects(run("next"), /GM/);
+  delete runtime.user.role; await assert.rejects(run("next"), /GM/); runtime.user.role = 4;
   combat.canUserModify = () => false; await assert.rejects(run("next"), /authorized/); combat.canUserModify = allowed;
   await assert.rejects(run("end"), /dialog/);
   await assert.rejects(run("initiative", { combatantIds: [id("x")] }), /not found/);
