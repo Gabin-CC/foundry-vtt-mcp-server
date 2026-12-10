@@ -55,3 +55,6 @@ test("validate and compare refuse options and need the native client", async () 
   await assert.rejects(nativeValidate(session, { actor: "x" }, actor), /disabled/);
   await assert.rejects(nativeCompare(session, { source: "x", target: "y" }, actor, actor), /disabled/);
 });
+
+// Included in the existing explicit npm check test list without editing shared package scripts.
+import "./test-rules-compliance.mjs";
