@@ -77,3 +77,26 @@ test("workspace #34 offline preview is rejected even when proposedCatalogue is e
    }
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+
+test("workspace raw proof matches canonical bytes, checks actual book/type/edition and never authorizes runtime",async()=>{
+ const {rawItemDigest,checkRawItemProof}=await import("../native-client/workspace-proof-preflight.mjs");
+ const uuid="Compendium.world.synthetic.Item.abcdefghijklmnop",sha="a".repeat(64);
+ const raw={_id:"abcdefghijklmnop",type:"spell",system:{source:{rules:"2024",book:"Synthetic source label"}},flags:{plutonium:{source:"XPHB",hash:"synthetic"}}};
+ const doc={uuid,pack:"world.synthetic",type:"spell",_source:raw,testUserPermission:()=>true};
+ const entry={uuid,type:"spell",kind:"spell",edition:"2024",book:"PHB2024",sourceBook:"XPHB",origin:"official",reviewRef:"review",aliases:[],contentDigest:rawItemDigest(raw),evidence:{captureRef:"capture",installationRef:"install",packDigest:sha,reviewBatchRef:"batch",reviewer:"synthetic",bookSection:"synthetic",bookEvidenceRef:"book",editionEvidenceRef:"edition",typeEvidenceRef:"type",observedBook:"Synthetic source label",plutoniumHash:"synthetic",installationEvidenceDigests:{capture:sha,install:sha},reviewEvidenceDigests:{batch:sha,review:sha,book:sha,edition:sha,type:sha}}};
+ const check=(d=doc,e=entry)=>checkRawItemProof({doc:d,entry:e,requestedUuid:uuid,user:{}});
+ assert.equal(rawItemDigest({z:1,a:[2,3]}),rawItemDigest({a:[2,3],z:1}));
+ assert.notEqual(rawItemDigest({a:[2,3]}),rawItemDigest({a:[3,2]}));
+ assert.equal(check().status,"raw_consistent");assert.equal(check().runtimeAdmission,false);
+ assert.equal(check({...doc,testUserPermission:()=>false}).reason,"exact_uuid_or_permission");
+ assert.equal(check(doc,{...entry,aliases:[uuid]}).reason,"alias_not_allowed");
+ assert.equal(check(doc,{...entry,sourceBook:"FRAiF"}).reason,"spell_book_excluded");
+ assert.equal(check(doc,{...entry,book:"FR"}).reason,"book_projection_mismatch");
+ assert.equal(check(doc,{...entry,evidence:{...entry.evidence,observedBook:"wrong"}}).reason,"book_label_mismatch");
+ assert.equal(check({...doc,_source:{...raw,name:"changed"}}).reason,"content_digest_mismatch");
+ assert.equal(check(doc,{...entry,evidence:{...entry.evidence,reviewEvidenceDigests:{}}}).status,"pending");
+ assert.equal(check(doc,{...entry,origin:"verified_correction"}).reason,"correction_lineage_missing");
+ const nonspell={...raw,type:"equipment",flags:{plutonium:{source:"OTHER",hash:"synthetic"}}};
+ const nonspellEntry={...entry,type:"equipment",kind:"equipment",sourceBook:"OTHER",book:"OTHER",contentDigest:rawItemDigest(nonspell)};
+ assert.equal(check({...doc,type:"equipment",_source:nonspell},nonspellEntry).status,"raw_consistent");
+});
