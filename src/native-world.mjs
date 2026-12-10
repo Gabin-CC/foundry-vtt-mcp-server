@@ -2,6 +2,7 @@
 import {nativeWorldOperation,withActorSnapshot} from "./native-advancement.mjs";
 import {findActor} from "./tool-context.mjs";
 import {hasWorldTransaction} from "./world-transaction.mjs";
+import {planInventoryAcquisition} from "./inventory-acquisition.mjs";
 const ID={type:"string",pattern:"^[A-Za-z0-9]{16}$"}, ids={type:"array",items:ID,maxItems:200};
 const UUID={type:"string",pattern:"^Compendium\\.[^.]+\\.[^.]+\\.Item\\.[A-Za-z0-9]{16}$"};
 const domain=(name,properties,required)=>({type:"object",properties:{domain:{const:name},request:{type:"object",properties,required,additionalProperties:false}},required:["domain","request"]});
@@ -29,7 +30,7 @@ export async function dispatchNativeWorld(fs,session,a) {
   if(a.domain==="import_item"){
     if(!/^[A-Za-z0-9]{16}$/.test(a.request.actorId??""))throw new Error("Exact actor ID required.");
     const actor=await findActor(fs,a.request.actorId);
-    if(actor.type==="character")throw new Error("Character imports require the dedicated acquisition workflow.");
+    if(actor.type==="character")await planInventoryAcquisition(fs,actor,[{uuid:a.request.sourceUuid,quantity:1}]);
     if(actor._id!==a.request.actorId)throw new Error("Exact actor ID required.");
     return withActorSnapshot(fs,actor,"gm_native_world",true,execute);
   }

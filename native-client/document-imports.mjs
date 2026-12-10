@@ -56,8 +56,16 @@ export async function importOrdinaryItem({ actorId, sourceUuid }, env = {}) {
     throw new Error("Native item acquisition unavailable");
   const data = runtime.items.fromCompendium(item);
   if (!data || typeof data !== "object") throw new Error("Native compendium conversion refused");
+  if(actor.type==="character"){
+    data.system.quantity=1;
+    if("equipped" in data.system)data.system.equipped=false;
+    if("attuned" in data.system)data.system.attuned=false;
+    if("container" in data.system)data.system.container=null;
+    if(data.flags?.dnd5e){delete data.flags.dnd5e.advancementOrigin;delete data.flags.dnd5e.advancementRoot;}
+  }
   const result = await actor.createEmbeddedDocuments("Item", [data]);
   if (!Array.isArray(result) || result.length !== 1 || !result[0]?.id)
     throw new Error("Item creation acknowledgement incomplete; inspect Foundry before retrying");
+  if(actor.type==="character"&&(result[0].system?.quantity!==1||result[0]._stats?.compendiumSource!==sourceUuid||result[0].system?.equipped===true||result[0].system?.attuned===true))throw new Error("Inventory acknowledgement incomplete; inspect Foundry before retrying");
   return { status: "committed", id: result[0].id, sourceUuid };
 }
