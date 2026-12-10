@@ -110,18 +110,18 @@ test("ordinary import uses native conversion and embedded creation; Cast refused
 import { executeWorldTable, executeWorldCards, executeWorldPlaylist } from "../native-client/world-misc.mjs";
 const doc = c => ({ id: id(c), testUserPermission: allowed, canUserModify: allowed });
 test("table separates evaluation from drawMany; refuses nested and player access before writes", async () => {
-  const table = { ...doc("t"), results: [], calls: [] };
+  const table = { ...doc("t"), uuid:"RollTable."+id("t"),documentName:"RollTable",formula:"1d1",results: [], calls: [] };
   const result = { roll: { total: 1, formula: "1d1" }, results: [] };
   table.roll = async (...a) => { table.calls.push(["roll", ...a]); return result; };
   table.drawMany = async (...a) => { table.calls.push(["drawMany", ...a]); return result; };
   const runtime = { user: { role: 4 }, tables: new Map([[table.id, table]]) };
   await executeWorldTable({ operation: "roll", tableId: table.id }, runtime);
   await executeWorldTable({ operation: "draw", tableId: table.id, count: 2, chat: true, mode: "gm" }, runtime);
-  assert.deepEqual(table.calls, [["roll", { recursive: false, normalize: false }], ["drawMany", 2, { recursive: false, displayChat: true, messageMode: "gm" }]]);
+  assert.deepEqual(table.calls, [["roll", { recursive: true, normalize: false }], ["drawMany", 2, { recursive: true, displayChat: true, messageMode: "gm" }]]);
   table.results.push({ documentUuid: "RollTable." + id("n") });
-  await assert.rejects(executeWorldTable({ operation: "draw", tableId: table.id }, runtime), /Nested/);
+  await assert.rejects(executeWorldTable({ operation: "draw", tableId: table.id }, runtime), /resolver unavailable|reference unavailable/);
   runtime.user.role = 1;
-  await assert.rejects(executeWorldTable({ operation: "draw", tableId: table.id }, runtime), /GM/);
+  await assert.rejects(executeWorldTable({ operation: "draw", tableId: table.id }, runtime), /Player/);
   assert.equal(table.calls.length, 2);
 });
 test("cards draw is destination.draw(source), not source.draw(destination); never returns faces", async () => {

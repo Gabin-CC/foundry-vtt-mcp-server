@@ -41,7 +41,7 @@ process.on("message", async ({ id, connection, request }) => {
     started = true;
     if(connection.observeCompletion) {
       if((game.version??game.release?.version)!=="14.371" || game.system.version!=="6.1.0")throw new Error("Completion observer requires Foundry 14.371 and dnd5e 6.1.0.");
-      const mayWrite = request.kind==="world" ? !(request.domain==="combat"&&request.request.operation==="status") && !(request.domain==="table"&&request.request.operation==="roll") && !["prepare_item","prepare_scroll"].includes(request.domain)
+      const mayWrite = request.kind==="world" ? !(request.domain==="combat"&&request.request.operation==="status") && !(request.domain==="table"&&request.request.operation==="show") && !(request.domain==="cards"&&request.request.operation==="list") && !(request.domain==="playlist"&&request.request.operation==="list")
         : request.kind==="action" ? request.action!=="sheet" && (!["edit","rest"].includes(request.action)||request.apply!==false) : request.apply===true;
       const observed=await observeCompletion({backend:CONFIG.DatabaseBackend,combatPrototype:CONFIG.Combat.documentClass.prototype,itemPrototype:CONFIG.Item.documentClass.prototype,mayWrite},()=>run(request));
       // Known turn transitions may run on another client or after the observed scope: never retire on outer promise alone.

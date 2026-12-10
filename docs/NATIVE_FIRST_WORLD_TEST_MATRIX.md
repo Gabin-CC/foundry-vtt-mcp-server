@@ -1,6 +1,6 @@
 # Native world test matrix
 
-All live cases NOT RUN. Use disposable isolated copy (Foundry 14.371, dnd5e 6.1.0, installed module versions, exact SHA, distinct GM/player accounts, fresh snapshot dir). No production endpoint. Mock tests check dispatch and refusal, not gameplay. Existing integration recipe and #178 T01–T16 apply. Capture before/after persisted docs, user identity, native method/hook traces, chat recipients, transport request/ack counts and uncertainty receipt. For each case perform native UI oracle, reset isolated fixture, repeat via approved native adapter, compare. Never run draft mutation candidates via arbitrary JS or a production service. Agent 1 must approve typed staging route and transaction barrier.
+All live cases NOT RUN. Use disposable isolated copy (Foundry 14.371, dnd5e 6.1.0, installed module versions, exact SHA, distinct GM/player accounts, fresh snapshot dir). No production endpoint. Mock tests check dispatch and refusal, not gameplay. Existing integration recipe and #178 T01–T16 apply. Capture before/after persisted docs, user identity, native method/hook traces, chat recipients, transport request/ack counts and uncertainty receipt. For each case perform native UI oracle, reset isolated fixture, repeat via approved native adapter, compare. Never run draft mutation candidates via arbitrary JS or a production service. Typed staging route is implemented; Agent 1 must approve receipt retirement and production switch. See NATIVE_FIRST_WORLD_SERVER_RECIPE.md. All live cases remain NOT RUN.
 
 | ID | Domain | Oracle / acceptance |
 |---|---|---|
@@ -24,3 +24,7 @@ All live cases NOT RUN. Use disposable isolated copy (Foundry 14.371, dnd5e 6.1.
 | W18 | Client/module parity | same-user browser vs no browser, active GM election, allowlisted translation modules; no double-processing or hidden writes |
 
 Automated: node --test scripts/test-native-world-actions.mjs (included in npm run check). The suite uses fake methods only. Future server recipe requires typed integration route; there is deliberately no command that executes arbitrary runtime code.
+
+## Additional simulated routing cases
+
+Wrong world/no transaction denial; actual native action dispatcher; same session, no raw fallback; local detached promise drain and restoration; exact confirmation; combined #178 durable receipt retention and replay refusal (skips without #178). Simulated tests are not server evidence.

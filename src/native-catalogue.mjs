@@ -7,6 +7,12 @@ export async function loadNativeCatalogue(world,filename=process.env.FOUNDRY_NAT
   const text=await fs.readFile(filename,"utf8");
   if(Buffer.byteLength(text)>2_000_000)throw new Error("Native catalogue size invalid.");
   const data=JSON.parse(text);
+  // Workspace #34 outputs are deliberately offline-only, even if a caller extracts
+  // proposedCatalogue. Never promote an incomplete or explicitly qualified preview.
+  // The actual evidence consumer is a separate release gate.
+  if(!data||typeof data!=="object"||data.qualification!==undefined||data.complete===false||
+     data.proposedCatalogue!==undefined||data.runtimeAdmission===false)
+    throw new Error("Offline or incomplete catalogue is not admissible.");
   if(data.version!==1||typeof data.revision!=="string"||!data.revision||data.world_id!==world||!Array.isArray(data.entries)||data.entries.length>10000)
     throw new Error("Native catalogue version/world/entries invalid.");
   const seen=new Set(),entries=[];

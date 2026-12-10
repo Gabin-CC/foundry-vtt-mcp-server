@@ -65,11 +65,16 @@ export const TOOL_DEFINITIONS = [
       ability: { type: "string", description: "Caractéristique à utiliser pour un test de compétence ou d'outil (sinon celle de dnd5e)" },
       advantage: { type: "boolean" }, disadvantage: { type: "boolean" },
       mode: { type: "string", enum: ["public", "mj", "aveugle", "prive"], default: "public" } } } },
-  { name: "use_item", description: "Utilise un objet/sort/aptitude d'un acteur avec Activity#use de dnd5e sans fenêtre : consommation, emplacements, concentration, carte de chat ; puis attaque, dégâts, soins ou jets de sauvegarde des cibles possédées par les méthodes de l'activité. Avec targets, renvoie une proposition à valider avec apply_damage. Les activités enchant, summon, transform, teleport et order sont refusées (canevas ou fenêtre de choix).",
+  { name: "use_item", description: "Utilise un objet/sort/aptitude d'un acteur avec Activity#use de dnd5e sans fenêtre : consommation, emplacements, concentration, carte de chat ; puis attaque, dégâts, soins ou jets de sauvegarde des cibles possédées par les méthodes de l'activité. Avec targets, renvoie une proposition à valider avec apply_damage. Enchant non-self sans scaling et Forward direct sont disponibles sous conditions. Les ordres simples de bastion utilisent les coûts natifs confirmés. Les transformations de type form sur soi sans canevas sont prises en charge sous conditions. Summon, teleport et les métamorphoses de jetons restent refusées.",
     inputSchema: { type: "object", required: ["actor", "item"], properties: {
       actor: { type: "string" }, item: { type: "string", description: "Nom ou _id de l'objet/sort sur l'acteur" },
       activity: { type: "string", description: "Nom unique ou ID de l’activité ; choix structuré si nécessaire" },
-      cast_activity: { type: "string", description: "ID de l’activité du sort natif lié à Cast (cache existant)" },
+      cast_activity: { type: "string", description: "ID de l’activité du sort natif lié à Cast" },
+      enchantment_profile: { type:"string", description:"ID du profil natif d’enchantement" },
+      enchantment_item: { type:"string", description:"ID de l’objet à enchanter sur le même acteur" },
+      transform_profile: {type:"string",description:"ID du profil natif de transformation de type form"},
+      order_size: {type:"string",description:"Taille native sélectionnée pour un ordre de construction"},
+      order_quote: {type:"object",properties:{days:{type:"integer",minimum:0},gold:{type:"integer",minimum:0}},required:["days","gold"],additionalProperties:false,description:"Confirmer les coûts exacts calculés par le dialogue natif"},
       slot_level: { type: "number", description: "Niveau d'emplacement (sort lancé à plus haut niveau, ou activité qui dépense un emplacement de sort)" },
       slot: { type: "string", description: "Clé d'emplacement dnd5e (spell1…spell9, pact) parmi ceux que dnd5e propose pour ce sort ; exclusif avec slot_level" },
       advantage: { type: "boolean" }, disadvantage: { type: "boolean" }, versatile: { type: "boolean", description: "Arme polyvalente à deux mains" },
@@ -200,7 +205,7 @@ export const TOOL_DEFINITIONS = [
         str: { type: "integer" }, dex: { type: "integer" }, con: { type: "integer" },
         int: { type: "integer" }, wis: { type: "integer" }, cha: { type: "integer" }
       } },
-      choices: { type: "object", description: "Décisions par step.key, dans la forme renvoyée par l'aperçu" },
+      choices: { type: "object", description: "Décisions par step.key ; équipement initial optionnel via equipment:class / equipment:background (mode et selections)" },
       choices_from: { type: "string", description: "Acteur source lisible ; ses choix enregistrés (valeurs d'avancement dnd5e, sorts) répondent aux étapes qu'ils désignent, après les mêmes contrôles qu'une décision. Choix explicites prioritaires ; aucun clonage." },
       hp: { type: "string", enum: ["avg", "max"], description: "Points de vie des étapes que la source (choices_from) n'a pas enregistrées" },
       folder: { type: "string", description: "Dossier cible optionnel (_id)" },
@@ -230,5 +235,31 @@ export const TOOL_DEFINITIONS = [
   ...TABLE_TOOLS, ...CARD_TOOLS,
   ...GM_TOOLS,   // GM-only tools are listed only for GM and assistant GM accounts.
 ];
-export const TOOLS = TOOL_DEFINITIONS.map(englishToolMetadata);
+// Existing legacy schema remains unchanged until explicitly selected at server boot.
+export function stagedWorldMetadata(tool){
+  const name=tool.name;
+  if(!["gm_combat","gm_music","roll_table","cards","add_from_compendium","give_loot","gm_scene"].includes(name))return tool;
+  const t=structuredClone(tool),p=t.inputSchema.properties;
+  const note=" [NATIVE STAGING / RECETTE UNIQUEMENT: every mutation retains a receipt for operator reconciliation; no retry or fallback.]";
+  t.description+=note;
+  if(name==="gm_combat"){
+    p.action.enum=["start","create","activate","status","add","remove","begin","next","previous","next_round","previous_round","initiative","initiative_all","set_initiative","end","delete"];
+    p.combat={type:"string",description:"Exact combat ID"};
+    p.combatants={type:"array",items:{type:"string"},description:"Exact combatant IDs"};
+    p.combatant={type:"string",description:"Exact combatant ID"};
+    p.initiative={type:"number",description:"New initiative"};
+    p.confirm={type:"boolean",description:"Explicit approval of native end-combat confirmation"};
+  }
+  if(name==="gm_music"){
+    p.action.enum=["list","play","stop","stop_all","next","previous","volume","repeat","cycle_mode"];
+    p.repeat={type:"boolean"};
+  }
+  if(name==="roll_table"){p.action.enum=["draw","reset","show","roll"];p.mode.enum=["mj","prive"];p.mode.default="prive";p.chat.default=false;}
+  if(name==="cards"){p.action.enum=[...p.action.enum,"flip"];p.face={type:["integer","null"],minimum:0};p.chat.default=false;p.cards.description="Exact card IDs; hidden faces are not exposed";}
+  if(name==="add_from_compendium")t.description="Native staging: one explicit 2024 Item or world non-character Actor source UUID or scroll UUID, optional non-character target actor; no arbitrary overrides or class grants."+note;
+  if(name==="give_loot")t.description+=" Native exact-source commit accepts one validated item at quantity 1; descriptive loot remains unchanged.";
+  if(name==="gm_scene")t.description+=" Scene activation uses native staging; other scene actions are unchanged.";
+  return t;
+}
+export const TOOLS = TOOL_DEFINITIONS.map(englishToolMetadata).map(t=>process.env.FOUNDRY_NATIVE_WORLD_STAGING==="1"?stagedWorldMetadata(t):t);
 

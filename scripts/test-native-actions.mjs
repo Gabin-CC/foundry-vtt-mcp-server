@@ -201,7 +201,8 @@ test("native activity decisions are explicit and fail closed", async () => {
   assert.equal(selectActivity(spell,"eclair").result.status,"invalid_decision");
   assert.equal(selectActivity(spell,"c").result.status,"invalid_decision");
   assert.equal(selectActivity(spell,"a").activity,a);
-  assert.equal(activitySupported({type:"forward"}),false);
+  assert.equal(activitySupported({type:"forward"}),true);
+  assert.equal(activitySupported({type:"forward"},{linked:true}),false);
   assert.equal(activitySupported({type:"unknown"}),false);
   assert.equal(activitySupported({type:"cast"},{linked:true}),false);
   const parent = { id:"cast", type:"cast", item:{id:"wand"}, cachedSpell:spell };
@@ -233,3 +234,82 @@ test("uncertain proposal cannot be forced or used across worlds", async () => wi
     await assert.rejects(nativeApplyDamage({...session,world:{id:"b"}},{proposal:id,force:true},noTargets),/Unknown or expired|inconnue/);
   } finally {_proposals.delete(id);}
 }));
+test("uncached Cast previews native cache data without creating a document, then binds only the actual cache", async () => {
+  const {planCastSpell, withNativeCastChoice} = await import("../native-client/activity-decisions.mjs");
+  const source={uuid:"Compendium.a.Item.s",type:"spell",testUserPermission:()=>true};
+  const activity={relativeUUID:"Item.w.Activity.c",spell:{uuid:source.uuid},async getCachedSpellData(){
+    return {type:"spell",_stats:{compendiumSource:source.uuid},flags:{dnd5e:{cachedFor:this.relativeUUID}}};
+  }};
+  const attack={id:"attack",type:"attack",canUse:true};
+  const actor={items:new Map(),clone(){return {items:new Map(),updateSource({items:[data]}){
+    this.items.set(data._id,{...data,id:data._id,parent:this,system:{activities:[attack]}});},reset(){}};},
+    createEmbeddedDocuments(){throw Error("unexpected persisted write");}};
+  const plan=await planCastSpell(activity,actor,{user:{},resolve:async()=>source,randomID:()=>"preview"});
+  assert.equal(plan.cached,false); assert.equal(plan.spell.id,"preview"); assert.equal(actor.items.size,0);
+  await assert.rejects(planCastSpell(activity,actor,{user:{},resolve:async()=>({...source,testUserPermission:()=>false})}),/unavailable/);
+  const real={id:"persisted",isOwner:true,system:{activities:[attack]}};
+  class Dialog {static async create(){throw Error("original");}}
+  const original=Dialog.create;
+  await withNativeCastChoice(Dialog,plan.spell,attack,async()=>{
+    await assert.rejects(Dialog.create(plan.spell),/Unexpected/);
+    assert.equal(await Dialog.create(real),attack);
+    await assert.rejects(Dialog.create(real),/Unexpected/);
+  },()=>{},{resolveActual:()=>real});
+  assert.equal(Dialog.create,original);
+});
+
+test("native complex activity adapters resolve only direct forwarding and await the native enchantment", async()=>{
+  const {resolveForward,planEnchantment,applyNativeEnchantment}=await import("../native-client/complex-activities.mjs");
+  const leaf={id:"leaf",type:"attack",canUse:true};
+  const source={id:"source",isOwner:true,system:{activities:new Map([["leaf",leaf]])}};
+  const forward={id:"forward",item:source,activity:{id:"leaf"}};
+  assert.equal(resolveForward(forward),leaf);
+  leaf.type="forward"; assert.throws(()=>resolveForward(forward),/direct native activity/); leaf.type="attack";
+  const actor={isOwner:true,items:new Map(),effects:new Map()};
+  const target={id:"target",name:"Sword",type:"weapon",isOwner:true,parent:actor,effects:new Map()};
+  const items=actor.items; items.set(target.id,target);
+  actor.items={get:id=>items.get(id),[Symbol.iterator]:()=>items.values()};
+  const a={id:"enchant",item:source,enchant:{self:false},canScale:false,requiresSpellSlot:false,
+    availableEnchantments:[{_id:"p",getEffect:async()=>({name:"Magic",testUserPermission:()=>true})}],
+    enchantableTypes:new Set(["weapon"]),canEnchant:()=>true,
+    async applyEnchantment(profile,item,options){assert.equal(profile,"p");assert.equal(item,target);assert.equal(options.strict,true);
+      const e={id:"e"};item.effects.set(e.id,e);return e;}};
+  assert.equal((await planEnchantment(a,actor,undefined,undefined,{})).result.step.type,"enchantment_profile");
+  assert.equal((await planEnchantment(a,actor,"p",undefined,{})).result.step.type,"enchantment_item");
+  const plan=await planEnchantment(a,actor,"p","target",{});
+  assert.equal(target.effects.size,0);
+  const msg={getFlag:()=>"p",system:{}};
+  assert.deepEqual(await applyNativeEnchantment(a,actor,plan,msg,{}),{item:"target",effect:"e",profile:"p"});
+  target.isOwner=false; await assert.rejects(applyNativeEnchantment(a,actor,plan,msg,{}),/changed after usage/);
+  assert.equal(validateNativeUse({actor:"a",item:"i",enchantment_profile:"p",enchantment_item:"t"}).enchantmentItem,"t");
+});
+
+test("native order dialog supplies building costs and stale quotes do not execute",async()=>{
+  const {planOrder}=await import("../native-client/complex-activities.mjs");
+  const config={orders:{build:{},trade:{}},sizes:{cramped:{label:"Small",days:20,value:500},roomy:{label:"Large",days:45,value:1000}}};
+  class Dialog {
+    async _prepareOrderContext(c){c.build={choices:config.sizes};c.costs={days:{value:20},gold:{value:500}};}
+    _prepareBuildData(u){const c=config.sizes[u.building.size];u.costs={days:c.days,gold:c.value};}
+  }
+  const a={id:"a",order:"build",item:{type:"facility",id:"i",isOwner:true},canUse:true,metadata:{usage:{dialog:Dialog}},_prepareUsageConfig:()=>({})};
+  assert.equal((await planOrder(a,undefined,undefined,config)).result.step.type,"order_size");
+  assert.deepEqual((await planOrder(a,"roomy",undefined,config)).result.step.options,[{days:45,gold:1000}]);
+  assert.equal((await planOrder(a,"roomy",{days:20,gold:500},config)).result.status,"invalid_decision");
+  assert.deepEqual((await planOrder(a,"roomy",{days:45,gold:1000},config)).usage,{costs:{days:45,gold:1000},building:{size:"roomy"}});
+  a.order="trade";await assert.rejects(planOrder(a,undefined,undefined,config),/separate qualified/);
+  assert.throws(()=>validateNativeUse({actor:"a",item:"i",order_quote:{days:1,gold:-1}}),/order_quote/);
+});
+
+test("native self-form transformation uses original card callback, not constructed effects",async()=>{
+  const {planForm,applyNativeForm}=await import("../native-client/complex-activities.mjs");
+  const actor={id:"actor",uuid:"Actor.actor",isOwner:true,isToken:false,getActiveTokens:()=>[],effects:[]};
+  const source={id:"item",effects:new Map([["p",{name:"Form",testUserPermission:()=>true}]])};
+  const a={id:"a",uuid:"Actor.actor.Item.item.Activity.a",item:source,actor,transform:{mode:"form"},canTransform:true,availableProfiles:[{_id:"p"}],
+    metadata:{usage:{actions:{async transformActor(event,target,message){assert.equal(this,a);assert.equal(message.getFlag(),"p");actor.effects.push({id:"e",system:{origin:{activity:"relative",profile:"p"}}});}}}}};
+  assert.equal((await planForm(a,actor,undefined,{})).result.step.type,"transform_profile");
+  const plan=await planForm(a,actor,"p",{});
+  assert.equal(actor.effects.length,0);
+  assert.deepEqual(await applyNativeForm(a,actor,plan,{getFlag:()=>"p"},{},()=>"relative"),{profile:"p",effect:"e",actor:"actor"});
+  a.canTransform=false;await assert.rejects(planForm(a,actor,"p",{}),/requires native form/);
+  assert.equal(validateNativeUse({actor:"a",item:"i",transform_profile:"p"}).transformProfile,"p");
+});
