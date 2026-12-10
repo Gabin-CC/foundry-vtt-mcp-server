@@ -13,6 +13,7 @@
 import { AdvancementSession, installAdvancementDriver } from "./advancement-driver.mjs";
 import { spellbookFor } from "./spellbook.mjs";
 import { recoverDecision, recoverySource } from "./recovery.mjs";
+import { startingEquipmentOptions } from "./starting-equipment.mjs";
 
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
 const options = { automaticApplication: true };
@@ -66,13 +67,15 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
       warnings.push(`${doc.name} grants no traits, proficiencies or feats natively (only its size): importer-only content. Prefer a document with native advancements (e.g. dnd5e's own).`);
     }
   }
+  const startingEquipment = await startingEquipmentOptions([docs.background, docs.cls]);
+  warnings.push("Starting equipment acquisition is unavailable: see starting_equipment for native source data; no starting equipment was granted by this adapter.");
   const explicit = Object.fromEntries(Object.entries(choices).filter(([k]) => !k.startsWith("spellbook:")));
   const advancementChoices = { ...explicit };
   const spellChoices = Object.fromEntries(Object.entries(choices).filter(([k]) => k.startsWith("spellbook:")));
   const record = recoverySource(recover);
   const answer = record || hp ? step => recoverDecision(step, record, { hp }) : null;
   const recovered = [];
-  const withRecovered = r => (recovered.length ? { ...r, recovered, ...(record ? { recovered_from: { id: record.id, name: record.name } } : {}) } : r);
+  const withRecovered = r => ({ ...r, starting_equipment: startingEquipment, ...(recovered.length ? { recovered, ...(record ? { recovered_from: { id: record.id, name: record.name } } : {}) } : {}) });
   const data = { name: name.trim(), type: "character", system: { abilities: Object.fromEntries(ABILITIES.map(k => [k, { value: abilities[k] }])) },
     ...(folder ? { folder } : {}) };
   const plan = steps(docs);

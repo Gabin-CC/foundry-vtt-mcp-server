@@ -79,3 +79,22 @@ test("replacement options and the native two-step application preserve stable so
   assert.deepEqual(calls[1].data,{selected:["Compendium.a.Item.z"]});
   assert.ok(items.has("keep"));assert.ok(!items.has("old"));assert.ok(items.has("new"));
 });
+
+test("starting equipment exposes only readable native entries, without rolling or granting anything", async () => {
+  const { startingEquipmentOptions } = await import("../native-client/starting-equipment.mjs");
+  const user={id:"player"}, allowed={uuid:"Compendium.a.Item.allowed",name:"Sword",testUserPermission:u=>u===user};
+  const source={uuid:"Compendium.a.Item.class",name:"Class",type:"class",testUserPermission:()=>true,
+    system:{wealth:"100",startingEquipment:[
+      {_id:"a",type:"OR",sort:1},{_id:"b",group:"a",type:"linked",key:allowed.uuid,count:2},
+      {_id:"c",group:"a",type:"linked",key:"Compendium.private.Item.secret"},
+      {_id:"d",group:"a",type:"weapon",key:"sim",requiresProficiency:true}]}};
+  const result=await startingEquipmentOptions([source],{user,resolve:async uuid=>uuid===allowed.uuid?allowed:{testUserPermission:()=>false}});
+  assert.equal(result.status,"acquisition_unavailable");
+  assert.equal(result.sources[0].wealth_formula,"100");
+  assert.equal(result.sources[0].entries[1].uuid,allowed.uuid);
+  assert.equal(result.sources[0].entries[1].count,2);
+  assert.deepEqual(result.sources[0].entries[2],{id:"c",group:"a",sort:undefined,type:"linked",count:null,requires_proficiency:false,unavailable:true});
+  assert.equal(result.sources[0].entries[3].requires_proficiency,true);
+  assert.ok(!JSON.stringify(result).includes("private.Item.secret"));
+  await assert.rejects(startingEquipmentOptions([{...source,testUserPermission:()=>false}],{user}),/unavailable/);
+});
