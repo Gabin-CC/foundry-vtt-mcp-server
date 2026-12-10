@@ -41,7 +41,9 @@ export function toolVisible(tool, session, audience, profile=DEFAULT_TOOL_PROFIL
   const role = Number(session.user?.role) || 0;
   if (tool.gm && role < GM_ROLE) return false;
   if (sharedRulesOnly(session,audience)) return rulesOnlyTool(tool.name);
-  if (profile === "legacy") return true;
+  if (profile === "legacy" && role === 4) return true;
+  // Compatibility for explicitly selected legacy read-only tools: normal Foundry permission filtering still applies.
+  if (profile === "legacy" && role >= 1 && ["get_compendium_entry","search_text","find_references"].includes(tool.name)) return true;
   if (profile === "maintenance" && role === 4) return true;
   if (role < 1) return false;
   const category = toolCategory(tool.name);

@@ -1,3 +1,4 @@
+import { auditNativeEvidence } from "./rules-evidence.mjs";
 // Game actions run by dnd5e inside the headless client, with the caller's own Foundry session: the prepared-data read
 // model, rolls and checks, rests, activity use, damage application and item state (equipment, quantities, spell
 // preparation). Nothing about the rules is computed here: dnd5e prepares the data, builds and evaluates the rolls,
@@ -8,6 +9,8 @@
 // window a step would wait on, then stops the action with an explicit error, and gives up after ACTION_TIMEOUT_MS
 // (below the MCP's 120 s request timeout). The client is recycled after such a failure.
 
+import { selectActivity, activitySupported, activityOption, ownedCachedSpell, withNativeCastChoice } from "./activity-decisions.mjs";
+
 const ACTION_TIMEOUT_MS = 45_000;
 const MESSAGE_MODES = new Set(["public", "gm", "blind", "self"]);
 // Activities whose use needs the canvas or a choice window that has no headless answer.
@@ -16,7 +19,8 @@ const UNSUPPORTED_ACTIVITIES = {
   summon: "it places the summoned tokens on the canvas",
   transform: "it replaces the actor through dnd5e's transformation workflow",
   teleport: "it plans token movement on the canvas",
-  order: "it drives bastion facilities"
+  order: "it drives bastion facilities",
+  forward: "it delegates to another activity and its full native decision chain is not yet supported"
 };
 
 class ActionError extends Error {
@@ -69,6 +73,7 @@ export async function headless(run, { mode = "public", timeoutMs = ACTION_TIMEOU
   });
   const context = {
     notifications,
+    registerCleanup: undo => restore.push(undo),
     fail: text => {
       const said = notifications.filter(n => n.type === "error" || n.type === "warning").map(n => n.message);
       throw new ActionError(said.length ? `${text}: ${said.join(" ")}` : text);
@@ -414,31 +419,31 @@ async function rollTargetTests(used, usageMessage, docs, kind) {
  * for the targets the caller owns (others are rolled by their owner, as on the card), and the damage tray gives the
  * default damage application per target. Nothing is applied to targets: the MCP stores a proposal.
  */
-async function useActivity({ actorId, itemId, activityRef, slot, slotLevel, consume = true, advantage = false,
-  disadvantage = false, versatile = false, targets = [] }, { fail }) {
+async function useActivity({ actorId, itemId, activityRef, castActivityRef, slot, slotLevel, consume = true, advantage = false,
+  disadvantage = false, versatile = false, targets = [] }, { fail, registerCleanup }) {
   const actor = ownedActor(actorId);
   const item = actor.items.get(itemId);
   if (!item) fail("Item not found on this actor");
   const notes = [];
-  const activities = [...(item.system.activities ?? [])].filter(a => a.canUse);
   if (!item.system.activities?.size) {
-    if (targets.length || slot || slotLevel) fail("This item has no activity: dnd5e only posts its card");
+    if (targets.length || slot || slotLevel || activityRef !== undefined || castActivityRef !== undefined) fail("This item has no activity: dnd5e only posts its card");
     const card = await item.displayCard({});
     return { status: "card", item: item.name, message: card?.id ?? null };
   }
-  const norm = t => String(t ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  let activity = activityRef ? activities.find(a => a.id === activityRef) ?? activities.find(a => norm(a.name) === norm(activityRef))
-    : activities.length === 1 ? activities[0] : null;
-  if (!activity) {
-    fail(activities.length ? `Choose the activity (dnd5e would ask in a dialog): ${activities.map(a => `${a.name || a.type} (${a.id})`).join(", ")}`
-      : "No activity of this item can be used");
-  }
-  if (UNSUPPORTED_ACTIVITIES[activity.type]) fail(`The ${activity.type} activity is not headless-safe: ${UNSUPPORTED_ACTIVITIES[activity.type]}`);
+  const selection = selectActivity(item, activityRef);
+  if (selection.result) return selection.result;
+  const activity = selection.activity;
+  if (!activitySupported(activity)) fail(`The ${activity.type} activity is not headless-safe: ${UNSUPPORTED_ACTIVITIES[activity.type] ?? "unsupported native type"}`);
+  let effective = activity, spell;
   if (activity.type === "cast") {
-    const spell = activity.cachedSpell ?? await fromUuid(activity.spell.uuid);
-    const usable = [...(spell?.system.activities ?? [])].filter(a => a.canUse);
-    if (usable.length > 1) fail("This Cast activity's spell has several activities: dnd5e asks which one in a dialog");
-  }
+    if (game.system.version !== "6.1.0") fail("Linked activity adapter requires dnd5e 6.1.0");
+    spell = ownedCachedSpell(activity, actor);
+    if (!spell) fail("Cast requires an existing owned native cached spell; import or prepare it through Foundry first");
+    const linked = selectActivity(spell, castActivityRef, { parent: activity });
+    if (linked.result) return linked.result;
+    effective = linked.activity;
+    if (!activitySupported(effective, { linked: true })) fail("Unsupported linked activity type: " + effective.type);
+  } else if (castActivityRef !== undefined) fail("cast_activity requires a Cast activity");
   const docs = await targetDocuments(targets);
   const descriptors = descriptorsOf(docs);
 
@@ -446,22 +451,29 @@ async function useActivity({ actorId, itemId, activityRef, slot, slotLevel, cons
   // the roll dialogs); dnd5e's own defaults for consumption and concentration.
   const usage = { create: { measuredTemplate: false }, subsequentActions: false, ...(consume ? {} : { consume: false }) };
   if (slot || slotLevel) {
-    if (!activity.requiresSpellSlot) fail("This activity does not use a spell slot");
-    const key = slot ?? CONFIG.DND5E.spellcasting[item.system.method]?.getSpellSlotKey(slotLevel) ?? `spell${slotLevel}`;
+    if (!effective.requiresSpellSlot) fail("This activity does not use a spell slot");
+    const key = slot ?? CONFIG.DND5E.spellcasting[(spell ?? item).system.method]?.getSpellSlotKey(slotLevel) ?? `spell${slotLevel}`;
     if (slotLevel && actor.system.spells?.[key]?.level !== slotLevel) fail(`No spell slot of level ${slotLevel} for this spell's casting method (${key})`);
-    const offered = await slotOptions(activity, { ...usage, spell: { slot: key } });
+    const offered = await slotOptions(effective, { ...usage, spell: { slot: key } });
     if (!offered.includes(key)) fail(`dnd5e does not offer the slot "${key}" for this spell: ${offered.join(", ") || "no slot available"}`);
     usage.spell = { slot: key };
   }
-  if (activity.target?.template?.type) notes.push("Area template not placed (no canvas headless): list the affected tokens in targets.");
-  if (versatile && !item.system.attackModes?.some(m => m.value === "twoHanded")) fail("This weapon has no two-handed (versatile) attack mode");
+  if (effective.target?.template?.type) notes.push("Area template not placed (no canvas headless): list the affected tokens in targets.");
+  if (versatile && !(spell ?? item).system.attackModes?.some(m => m.value === "twoHanded")) fail("This weapon has no two-handed (versatile) attack mode");
 
-  const results = await activity.use(usage, { configure: false }, { create: true, data: { system: { targets: descriptors } } });
+  // Force the native choice callback even if exactly one linked activity is currently usable.
+  if (spell) usage.chooseActivity = true;
+  const invoke = () => activity.use(usage, { configure: false }, { create: true, data: { system: { targets: descriptors } } });
+  if (spell && ownedCachedSpell(activity, actor) !== spell) fail("Native cached spell changed before use");
+  const results = spell ? await withNativeCastChoice(dnd5e.applications.activity.ActivityChoiceDialog, spell, effective, invoke, registerCleanup)
+    : await invoke();
   if (!results?.message) fail("dnd5e did not use the activity");
   const usageMessage = results.message;
   // The card's buttons roll with the activity rebuilt from the card (Activity#onChatAction): scaling (upcast spells)
   // and consumed Hit Point Dice are flags of an item clone. Same construction here, from dnd5e's public helpers.
-  const cardActivity = usageMessage.getAssociatedActivity?.() ?? activity;
+  const associated = usageMessage.getAssociatedActivity?.();
+  const cardActivity = associated ?? effective;
+  if (spell && (!associated || cardActivity.item?.id !== spell.id || cardActivity.id !== effective.id || cardActivity.type !== effective.type)) fail("Unexpected linked activity result; inspect Foundry before retrying");
   const { deltas, scaling } = usageMessage.system;
   const consumedFlag = cardActivity.createConsumedFlag?.(actor, deltas);
   const used = consumedFlag || scaling
@@ -473,6 +485,7 @@ async function useActivity({ actorId, itemId, activityRef, slot, slotLevel, cons
     message: usageMessage.id, slot: usage.spell?.slot ?? null, scaling: usageMessage.system.scaling ?? 0,
     consumed: describeDeltas(actor, usageMessage.system.deltas),
     concentration: concentrationOf(results.effects, usageMessage),
+    ...(spell ? { source_activity: activityOption(activity), linked_spell: { id: spell.id, name: spell.name } } : {}),
     rolls: {}, notes };
 
   // The activity's own rolls, as its card buttons trigger them, without dialogs.
@@ -715,7 +728,23 @@ const ACTIONS = { sheet: readSheet, roll: rollFormula, check: rollCheck, rest, u
 export async function runAction(request) {
   const action = ACTIONS[request.action];
   if (!action) throw new ActionError(`Unknown native action: ${request.action}`);
-  if (request.action === "sheet") return action(request);
+  if (request.action === "sheet") {
+    const sheet = action(request);
+    if (request.compliance === true) {
+      // Internal typed read, never a new public action or permission. readSheet already checked OBSERVER.
+      const actor = game.actors.get(request.actorId);
+      try {
+        sheet.compliance_evidence = await auditNativeEvidence(actor, { user: game.user, resolve: fromUuid });
+      } catch {
+        // Do not leak source resolution errors or turn an incomplete audit into a pass.
+        sheet.compliance_evidence = { status: "NON_VERIFIABLE", diagnostics: [{
+          code: "native_evidence_unavailable", status: "NON_VERIFIABLE", severity: "unverified",
+          rule: "Native caller-scoped evidence", blocking: true
+        }] };
+      }
+    }
+    return sheet;
+  }
   const mode = request.mode ?? "public";
   if (!MESSAGE_MODES.has(mode)) throw new ActionError(`Unknown message mode: ${mode}`);
   return headless(context => action(request, context), { mode });

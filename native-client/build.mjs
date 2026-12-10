@@ -13,6 +13,8 @@
 import { AdvancementSession, installAdvancementDriver } from "./advancement-driver.mjs";
 import { spellbookFor } from "./spellbook.mjs";
 import { recoverDecision, recoverySource } from "./recovery.mjs";
+import { startingEquipmentOptions } from "./starting-equipment.mjs";
+import {sourceDeclaration,sourceRefusal} from "./source-policy.mjs";
 
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
 const options = { automaticApplication: true };
@@ -20,7 +22,9 @@ const manager = () => dnd5e.applications.advancement.AdvancementManager;
 
 async function source(uuid, type) {
   const doc = uuid && await fromUuid(uuid);
-  if (!doc?.pack || doc.type !== type || !doc.testUserPermission(game.user, "OBSERVER")) throw new Error(`${type} source unavailable: ${uuid}`);
+  if (!doc?.pack || doc.uuid!==uuid || doc.type !== type || !doc.testUserPermission(game.user, "OBSERVER")) throw new Error(`${type} source unavailable`);
+  const declaration=sourceDeclaration(doc,uuid,game.user);
+  if(declaration.blocking)throw Object.assign(new Error(declaration.code),{compliance:declaration});
   if (!doc.system.advancement?.size) {
     throw new Error(`${doc.name} has no native advancements (importer-only content): choose a source that dnd5e can apply.`);
   }
@@ -58,21 +62,25 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   if (!game.user.can("ACTOR_CREATE")) throw new Error("This Foundry user may not create actors");
   await installAdvancementDriver();
   const warnings = [];
-  const docs = { cls: await source(sources.class, "class"), level,
+  let docs;
+  try{docs = { cls: await source(sources.class, "class"), level,
     species: sources.species ? await source(sources.species, "race") : null,
-    background: sources.background ? await source(sources.background, "background") : null };
+    background: sources.background ? await source(sources.background, "background") : null };}
+  catch(error){if(error.compliance)return sourceRefusal(error.compliance);throw error;}
   for (const doc of [docs.species, docs.background].filter(Boolean)) {
     if (![...doc.system.advancement.values()].some(a => !["Size", "ScaleValue"].includes(a.constructor.typeName))) {
       warnings.push(`${doc.name} grants no traits, proficiencies or feats natively (only its size): importer-only content. Prefer a document with native advancements (e.g. dnd5e's own).`);
     }
   }
+  const startingEquipment = await startingEquipmentOptions([docs.background, docs.cls]);
+  warnings.push("Starting equipment acquisition is unavailable: see starting_equipment for native source data; no starting equipment was granted by this adapter.");
   const explicit = Object.fromEntries(Object.entries(choices).filter(([k]) => !k.startsWith("spellbook:")));
   const advancementChoices = { ...explicit };
   const spellChoices = Object.fromEntries(Object.entries(choices).filter(([k]) => k.startsWith("spellbook:")));
   const record = recoverySource(recover);
   const answer = record || hp ? step => recoverDecision(step, record, { hp }) : null;
   const recovered = [];
-  const withRecovered = r => (recovered.length ? { ...r, recovered, ...(record ? { recovered_from: { id: record.id, name: record.name } } : {}) } : r);
+  const withRecovered = r => ({ ...r, starting_equipment: startingEquipment, ...(recovered.length ? { recovered, ...(record ? { recovered_from: { id: record.id, name: record.name } } : {}) } : {}) });
   const data = { name: name.trim(), type: "character", system: { abilities: Object.fromEntries(ABILITIES.map(k => [k, { value: abilities[k] }])) },
     ...(folder ? { folder } : {}) };
   const plan = steps(docs);
@@ -112,7 +120,10 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   // Commit: the real actor, the same decisions, through dnd5e.
   const created = await Actor.implementation.create(data);
   const commitKeys = new Map();
+  let commitStage="creation";
+  try {
   for (const step of plan) {
+    commitStage=step.stage;
     const session = new AdvancementSession({ actor: created, decisions: advancementChoices, commit: true, allowUnused: true, keys: commitKeys });
     const r = await session.run(() => step.start(created).render(true));
     if (r.status !== "committed") {
@@ -121,7 +132,16 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     }
     await linkSpecies(created, { persisted: true });
   }
+  commitStage="spellbook";
   const committedBook = await spellbookFor(created, spellChoices, true);
+  if (committedBook.status !== "committed") {
+    return withRecovered({ status: "error", stage: "spellbook", error: committedBook.status,
+      ...(committedBook.errors ? { errors: committedBook.errors } : {}),
+      actor: { id: created.id, name: created.name, partial: true } });
+  }
   return withRecovered({ status: "committed", actor: { id: created.id, name: created.name }, stages, sheet: summary, ...(warnings.length ? { warnings } : {}),
     spellbook: { created: committedBook.created, preparation: committedBook.preparation, notes: committedBook.notes } });
+  } catch(error) {
+    return withRecovered({status:"error",stage:commitStage,error:"Native build interrupted after actor creation; inspect Foundry before retrying.",actor:{id:created.id,name:created.name,partial:true}});
+  }
 }

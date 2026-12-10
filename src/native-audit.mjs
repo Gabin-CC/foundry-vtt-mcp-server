@@ -3,6 +3,7 @@
 // recomputed by the MCP: levels, HP, AC, slots, preparation counts and spell lists all come from dnd5e.
 import { nativeSheetData } from "./native-actions.mjs";
 import { nativeSpellbook } from "./native-advancement.mjs";
+import { auditCurrentSheet } from "../native-client/rules-compliance.mjs";
 
 function only(args, allowed, label) {
   const extra = Object.keys(args).filter(k => !allowed.includes(k));
@@ -45,7 +46,7 @@ export function auditFromNative(sheet, spellbook) {
             { class: p.class, kind: "class_list", count: missing });
         }
       }
-      for (const error of spellbook.errors ?? []) check("error", "spellbook_invalid", error);
+      for (const error of spellbook.errors ?? []) check(spellbook.compliance?.status==="NON_VERIFIABLE"?"unverified":"error", "spellbook_invalid", error);
     }
   }
   const summary = { errors: 0, warnings: 0, unverified: 0 };
@@ -55,13 +56,13 @@ export function auditFromNative(sheet, spellbook) {
       ...(c.subclass ? { subclass: c.subclass } : {}) })), total_level: sheet.level },
     read_only: true, engine: "native",
     status: summary.errors ? "issues" : summary.unverified ? "incomplete" : summary.warnings ? "review" : "passed_native_checks",
-    summary, diagnostics, limits: LIMITS
+    summary, diagnostics, compliance: auditCurrentSheet(sheet), historical_fidelity: { status:"NOT_CERTIFIED", note:"Recorded choices and complete historical evidence must be verified separately." }, full_legality_certified:false, limits: LIMITS
   };
 }
 
 export async function nativeValidate(session, a, actor) {
   only(a, ["actor"], "validate_actor");
-  const sheet = await nativeSheetData(session, actor);
+  const sheet = await nativeSheetData(session, actor, { compliance: true });
   let spellbook = null;
   if (sheet.type === "character") {
     try { spellbook = await nativeSpellbook(session, { actor: actor._id }, actor); }

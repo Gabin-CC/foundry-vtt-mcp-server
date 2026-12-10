@@ -1,3 +1,4 @@
+import {sourceDeclaration,checkReviewedSpell,reviewedSpellCandidate,sourceRefusal} from "./source-policy.mjs";
 // Drive dnd5e's own AdvancementManager without a user interface.
 // - Steps, options, validation, application and the final write are dnd5e's.
 // - Options shown to the AI come from the same sources as dnd5e's screens: each flow's own context, the
@@ -6,6 +7,8 @@
 //   checks that dnd5e's screens perform (allowed options, counts, item type, prerequisites). Native `apply` does not
 //   check these, and some apply methods silently clamp: an invalid decision is refused, never adjusted.
 // - "dnd5e.preAdvancementManagerComplete" gives the exact native change set; returning false makes it a preview.
+
+import { replacementOptions, beginReplacement, finishReplacement, completeReplacement } from "./advancement-replacements.mjs";
 
 const sessions = new Set();
 let installed = false;
@@ -80,6 +83,7 @@ export class AdvancementSession {
   onPreRender(manager) {
     if (!this.claims(manager)) return;
     this.manager ??= manager;
+    if (this.failed) return false;
     const step = manager.step;
     if (!step || step.automatic || !step.flow || this.allowed.has(step)) return;
     queueMicrotask(() => this.#evaluate(manager, step).catch(e => this.resolve({ status: "error", error: e.message })));
@@ -94,7 +98,57 @@ export class AdvancementSession {
     if (hasDecision) {
       value = this.decisions.get(key);
       const description = { ...(await describeStep(step)), key };
-      const errors = await validateDecision(step, value, description);
+      let errors;
+      if (description.type === "ItemChoice" && value?.replace !== undefined && value.replace !== null) {
+        try {
+          if (game.system.version !== "6.1.0" || !description.replacement_allowed ||
+              flow.advancement.getCounts(flow.level).replacement || flow.advancement.getCounts(flow.level).current)
+            throw new Error("Replacement adapter supports a fresh native ItemChoice step in dnd5e 6.1.0 only");
+          if (!description.replacement_options.some(o => o.level === value.replace.level && o.uuid === value.replace.uuid))
+            throw new Error("Original choice is not offered or is ambiguous");
+          // Never mutate the manager clone before its native #forward captures the before-item list.
+          const copy = flow.advancement.actor.clone({}, { keepId: true });
+          const copyAdv = copy.items.get(flow.item.id)?.system.advancement.get(flow.advancement.id);
+          if (!copyAdv || copyAdv.actor !== copy || copy === flow.advancement.actor)
+            throw new Error("Native replacement preview clone unavailable");
+          const copyFlow = new flow.constructor({ document: copyAdv, level: flow.level });
+          try {
+            await copyFlow._prepareContentContext({}, {});
+            const old = await beginReplacement(copyFlow, value.replace);
+            const next = { ...(await describeStep({ ...step, flow: copyFlow })), key,
+              replacement: value.replace, decision: { replace: "same level and UUID", selected: "offered UUIDs", ability: "if required" } };
+            if (next.describe_error) throw new Error(next.describe_error);
+            if (value.selected === undefined) {
+              this.resolve({ status: "decision_required", step: next, applied: this.applied });
+              return;
+            }
+            const { replace, ...answer } = value;
+            errors = await validateDecision({ ...step, flow: copyFlow }, answer, next);
+            if (!errors.length) {
+              await completeReplacement(copyFlow, old, answer);
+              // Invoke the same two native calls only after the manager has captured #preEmbeddedItems.
+              const adv = flow.advancement, original = adv.apply;
+              const descriptor = Object.getOwnPropertyDescriptor(adv, "apply");
+              const restore = () => descriptor ? Object.defineProperty(adv, "apply", descriptor) : delete adv.apply;
+              Object.defineProperty(adv, "apply", { configurable: true, writable: true, value: async (level, data, options) => {
+                restore();
+                try {
+                  if (level !== flow.level) throw new Error("Unexpected native replacement step");
+                  await finishReplacement(flow, replace, answer, options, original.bind(adv));
+                } catch (e) {
+                  this.failed = true;
+                  this.resolve({ status: "invalid_decision", step: next, decision: value, errors: [e.message], applied: this.applied });
+                  throw new adv.constructor.ERROR(e.message);
+                }
+              } });
+            }
+          } finally { await copyFlow.close({ skipConfirmation: true }); }
+        } catch (e) { errors = [e.message]; }
+      } else {
+        const answer = description.type === "ItemChoice" && value?.replace === null
+          ? Object.fromEntries(Object.entries(value).filter(([k]) => k !== "replace")) : value;
+        errors = await validateDecision(step, answer, description);
+      }
       if (errors.length) {
         this.resolve({ status: "invalid_decision", step: description, decision: value, errors, applied: this.applied });
         return;
@@ -128,6 +182,22 @@ export class AdvancementSession {
     if (!this.allowUnused && [...this.decisions.keys()].some(key => !used.has(key))) {
       this.resolve({ status: "invalid_decision", errors: ["A decision did not match a step in this advancement"] });
       return false;
+    }
+    // Automatic native grants bypass explicit decision validators. Inspect new spell
+    // documents on the native clone synchronously before the manager can commit.
+    // This is a conservative catalogue/permission guard, not a legality certificate.
+    const original=new Map([...this.actor.items].map(i=>[i.id,i]));
+    for(const item of manager.clone.items) {
+      if(item.type!=="spell")continue;
+      const refs=i=>[...new Set([i?._stats?.compendiumSource,i?.flags?.dnd5e?.sourceId].filter(Boolean))];
+      const old=original.get(item.id), currentRefs=refs(item);
+      if(old&&JSON.stringify(refs(old))===JSON.stringify(currentRefs))continue;
+      const uuid=currentRefs.length===1?currentRefs[0]:null;
+      const pack=uuid&&game.packs.get(uuid.split(".").slice(1,3).join("."));
+      if(!uuid||!reviewedSpellCandidate(uuid)||!pack?.testUserPermission?.(game.user,"OBSERVER")||item._source?.system?.source?.rules!=="2024") {
+        this.resolve(sourceRefusal({code:"automatic_spell_grant_provenance_unverified",status:"NON_VERIFIABLE",blocking:true}));
+        return false;
+      }
     }
     this.changes = summarizeChanges(this.actor, changes);
     this.finalClone = manager.clone;   // in-memory actor with every step applied (seeds the next step of a build)
@@ -288,9 +358,12 @@ export async function describeStep(step) {
         d.count = counts.max - counts.current;
         // The flow's own list for this level (pool entries that pass dnd5e's prerequisite and spell-level checks).
         const context = await flow._prepareContentContext({}, {});
-        const current = [...(context.sections ?? [])].find(s => s.isCurrentLevel);
+        const sections = [...(context.sections ?? [])];
+        const current = sections.find(s => s.isCurrentLevel);
         d.pool = (current?.items ?? []).filter(i => !i.dropped).map(i => ({ uuid: i.uuid, name: i.name }));
-        d.replacement_allowed = !!context.replaceable && !context.noReplacement;
+        d.replacement_allowed = !!context.replaceable;
+        d.replacement_selected = !context.noReplacement;
+        d.replacement_options = context.replaceable ? replacementOptions(adv, flow.level, sections) : [];
         d.spell_abilities = [...(adv.configuration.spell?.ability ?? [])];
         d.allow_other_compendium_items = !!config.allowDrops;
         if (config.allowDrops) {
@@ -322,7 +395,8 @@ export async function describeStep(step) {
         d.restriction = { type: config.type, ...config.restriction };
         // Whether this advancement asks again at a later level (e.g. invocations): a surplus can be chosen then.
         d.more_later = Object.keys(config.choices ?? {}).some(level => Number(level) > flow.level);
-        d.decision = { selected: `array of ${d.count} UUID(s) from pool or compendium`, ability: "spellcasting ability if several" };
+        d.decision = { selected: `array of ${d.count} UUID(s) from pool or compendium`, ability: "spellcasting ability if several",
+          ...(d.replacement_options.length ? { replace: "optional prior choice {level, uuid}; omit selected first to discover new options" } : {}) };
         break;
       }
       case "ItemGrant":
@@ -423,11 +497,12 @@ export async function validateDecision(step, value, d) {
       const pool = new Set(d.pool.map(p => p.uuid));
       const compendium = new Set((d.compendium ?? []).map(p => p.uuid));
       for (const uuid of selected) {
-        if (pool.has(uuid)) continue;
-        if (!compendium.has(uuid)) { errors.push(`${uuid} is not offered by this choice`); continue; }
+        if (!pool.has(uuid) && !compendium.has(uuid)) { errors.push(`${uuid} is not offered by this choice`); continue; }
         // Same checks as ItemChoiceFlow#_onDrop for an item that is not in the pool.
         const item = await fromUuid(uuid);
         try {
+          const evidence=item?.type==="spell"?checkReviewedSpell(item,uuid,game.user):sourceDeclaration(item,uuid,game.user);
+          if(evidence.blocking)throw new Error(evidence.code);
           adv._validateItemType(item);
           item.system.assertPrerequisites?.(adv.actor, { level: flow.featureLevel, throwError: true });
         } catch (e) { errors.push(`${item?.name ?? uuid}: ${e.message}`); }
@@ -441,19 +516,30 @@ export async function validateDecision(step, value, d) {
       if (!Array.isArray(selected)) return ["selected must be an array of UUIDs"];
       const items = new Map(d.items.map(i => [i.uuid, i]));
       if (new Set(selected).size !== selected.length) errors.push("the same item is chosen twice");
-      for (const uuid of selected) if (!items.has(uuid)) errors.push(`${uuid} is not granted by this advancement`);
+      for (const uuid of selected) {
+        if (!items.has(uuid)) {errors.push(`${uuid} is not granted by this advancement`);continue;}
+        let item;try{item=await fromUuid(uuid);}catch{}
+        const evidence=item?.type==="spell"?checkReviewedSpell(item,uuid,game.user):sourceDeclaration(item,uuid,game.user);
+        if(evidence.blocking)errors.push(evidence.code);
+      }
       for (const i of d.items) if (!i.optional && !selected.includes(i.uuid)) errors.push(`${i.name} is mandatory`);
       if (d.spell_abilities.length > 1 && !d.spell_abilities.includes(value.ability)) errors.push(`ability must be one of ${d.spell_abilities.join(", ")}`);
       break;
     }
-    case "Subclass":
-      if (!d.options.some(o => o.uuid === value.uuid)) errors.push(`${value.uuid} is not a subclass offered for ${d.item.name}`);
+    case "Subclass": {
+      if (!d.options.some(o => o.uuid === value.uuid)) {errors.push(`${value.uuid} is not a subclass offered for ${d.item.name}`);break;}
+      let item;try{item=await fromUuid(value.uuid);}catch{}
+      const evidence=sourceDeclaration(item,value.uuid,game.user);
+      if(evidence.blocking||item?.type!=="subclass")errors.push(evidence.blocking?evidence.code:"subclass_source_type_mismatch");
       break;
+    }
     case "AbilityScoreImprovement": {
       if (value.type === "feat") {
         if (!d.allow_feat) { errors.push("a feat is not allowed here"); break; }
         if (!d.feats.some(f => f.uuid === value.uuid)) { errors.push(`${value.uuid} is not an offered feat`); break; }
         const item = await fromUuid(value.uuid);
+        const evidence=sourceDeclaration(item,value.uuid,game.user);
+        if(evidence.blocking||item?.type!=="feat"){errors.push(evidence.blocking?evidence.code:"feat_source_type_mismatch");break;}
         const ok = item.system.assertPrerequisites?.(adv.actor, { showMessage: false });
         if (ok !== undefined && ok !== true) errors.push(`${item.name}: prerequisites not met`);
       } else if (value.type === "asi") {

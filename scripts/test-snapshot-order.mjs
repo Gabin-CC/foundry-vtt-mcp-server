@@ -218,3 +218,23 @@ test("focused snapshot restore cannot replay historical generic mechanical chara
   const legacy=await handleTool(session,{name:"snapshots",arguments:{action:"restore",id,dry_run:true}},{profile:"maintenance"});
   assert.equal(legacy.isError,undefined,legacy.content[0].text);
 });
+
+test("generic update restore refuses changed fields; even matching post-state cannot write online",async()=>{
+  const {saveSnapshot,restoreSnapshot}=await import("../src/snapshots.mjs");
+  const actor={_id:ACTOR_ID,name:"Later human edit"};
+  const session={world:{id:"world"},userId:"gm",user:{role:4},async doc(action){assert.equal(action,"get");return [structuredClone(actor)];}};
+  const id=await saveSnapshot(session,"update_documents","update",[{action:"update",type:"Actor",entries:[{_id:ACTOR_ID,avant:{name:"Before"},absents:[],apres:{name:"After"}}]}]);
+  await assert.rejects(restoreSnapshot(session,true,id,{dryRun:true}),/changed since/);
+  actor.name="After";
+  assert.equal((await restoreSnapshot(session,true,id,{dryRun:true})).automatic_restore,false);
+  await assert.rejects(restoreSnapshot(session,true,id),/Automatic online snapshot restoration unavailable/);
+  assert.equal(actor.name,"After");
+});
+
+test("delete snapshot cannot recreate a reused document ID",async()=>{
+  const {saveSnapshot,restoreSnapshot}=await import("../src/snapshots.mjs");
+  const session={world:{id:"world"},userId:"gm",user:{role:4},async doc(action){assert.equal(action,"get");return [{_id:ACTOR_ID,name:"New legitimate actor"}];}};
+  const id=await saveSnapshot(session,"delete_documents","delete",[{action:"delete",type:"Actor",docs:[{_id:ACTOR_ID,name:"Old actor"}]}]);
+  await assert.rejects(restoreSnapshot(session,true,id,{dryRun:true}),/ID is now present/);
+  await assert.rejects(restoreSnapshot(session,true,id),/Automatic online snapshot restoration unavailable/);
+});

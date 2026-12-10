@@ -89,10 +89,13 @@ test("the upload_file tool checks data before calling Foundry", async () => {
   const { handleTool } = await import("../src/server.mjs");
   const uploads = [];
   const session = {
-    userId: "test-user", user: { name: "Tester", role: 1 },
+    userId: "test-user", user: { name: "Tester", role: 4 },
     async doc() { return []; },
     async upload(...args) { uploads.push(args); return "images/uploads/portrait.png"; }
   };
+  const refused = await handleTool({...session,user:{...session.user,role:1}}, {name:"upload_file",arguments:{filename:"portrait.png",base64:PNG.toString("base64")}});
+  assert.equal(refused.isError,true);
+  assert.equal(uploads.length,0);
   const valid = await handleTool(session, {
     name: "upload_file", arguments: { filename: "portrait.png", base64: PNG.toString("base64") }
   });

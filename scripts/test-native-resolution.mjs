@@ -56,3 +56,45 @@ test("step keys: a document granted twice (repeatable feat) gets numbered keys, 
   assert.equal(stepKey(step("other", "AAAAAAAAAAAAAAAA"), keys), "AAAAAAAAAAAAAAAA@0");
   assert.equal(stepKey(step("second")), "Mm4MAeZK89zGqmyH@0");             // without a registry: the plain key
 });
+
+test("replacement options and the native two-step application preserve stable source identity", async () => {
+  const { replacementOptions, beginReplacement, finishReplacement } = await import("../native-client/advancement-replacements.mjs");
+  const items = new Map([["old",{}],["keep",{}]]);
+  const adv = { actor:{items}, value:{added:{1:{old:"Compendium.a.Item.x",keep:"Compendium.a.Item.y"}},replaced:{}},
+    getCounts:()=>({replacement:!!adv.value.replaced[2],full:!!adv.value.replaced[2]?.replacement}),
+    async apply(level,data,options) {
+      calls.push({level,data,options});
+      if(data.replace) { items.delete(data.replace);adv.value.replaced[2]={original:data.replace,level:1}; }
+      else { items.set("new",{});adv.value.added[2]={new:data.selected[0]};adv.value.replaced[2].replacement="new"; }
+    }};
+  const calls = [], flow={level:2,advancement:adv,retained:{1:{old:items.get("old")}}};
+  const sections=[{items:[{id:"old",uuid:"Compendium.a.Item.x",name:"Original"},
+    {id:"keep",uuid:"Compendium.a.Item.y",previouslyReplaced:true}]},{isCurrentLevel:true,items:[]}];
+  assert.deepEqual(replacementOptions(adv,2,sections),[{level:1,uuid:"Compendium.a.Item.x",name:"Original"}]);
+  await assert.rejects(beginReplacement(flow,{level:1,uuid:"missing"}),/missing or ambiguous/);
+  assert.equal(calls.length,0);
+  await finishReplacement(flow,{level:1,uuid:"Compendium.a.Item.x"},{selected:["Compendium.a.Item.z"]},{});
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls[0].data,{replace:"old",previousItems:flow.retained});
+  assert.deepEqual(calls[1].data,{selected:["Compendium.a.Item.z"]});
+  assert.ok(items.has("keep"));assert.ok(!items.has("old"));assert.ok(items.has("new"));
+});
+
+test("starting equipment exposes only readable native entries, without rolling or granting anything", async () => {
+  const { startingEquipmentOptions } = await import("../native-client/starting-equipment.mjs");
+  const user={id:"player"}, allowed={uuid:"Compendium.a.Item.allowed",name:"Sword",testUserPermission:u=>u===user};
+  const source={uuid:"Compendium.a.Item.class",name:"Class",type:"class",testUserPermission:()=>true,
+    system:{wealth:"100",startingEquipment:[
+      {_id:"a",type:"OR",sort:1},{_id:"b",group:"a",type:"linked",key:allowed.uuid,count:2},
+      {_id:"c",group:"a",type:"linked",key:"Compendium.private.Item.secret"},
+      {_id:"d",group:"a",type:"weapon",key:"sim",requiresProficiency:true}]}};
+  const result=await startingEquipmentOptions([source],{user,resolve:async uuid=>uuid===allowed.uuid?allowed:{testUserPermission:()=>false}});
+  assert.equal(result.status,"acquisition_unavailable");
+  assert.equal(result.sources[0].wealth_formula,"100");
+  assert.equal(result.sources[0].entries[1].uuid,allowed.uuid);
+  assert.equal(result.sources[0].entries[1].count,2);
+  assert.deepEqual(result.sources[0].entries[2],{id:"c",group:"a",sort:undefined,type:"linked",count:null,requires_proficiency:false,unavailable:true});
+  assert.equal(result.sources[0].entries[3].requires_proficiency,true);
+  assert.ok(!JSON.stringify(result).includes("private.Item.secret"));
+  await assert.rejects(startingEquipmentOptions([{...source,testUserPermission:()=>false}],{user}),/unavailable/);
+});
