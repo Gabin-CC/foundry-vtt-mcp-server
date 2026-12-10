@@ -185,3 +185,22 @@ export function checkEquipmentContext({ document, proficient, nativeConsequenceV
     { document, observed: { proficient, nativeConsequenceVerified },
       corrective_action: "Verify native consequences for the action; do not prohibit equipping solely for lack of training." });
 }
+
+/** Conservative audit of the existing native read model. It does not assert history from current scores. */
+export function auditCurrentSheet(sheet) {
+  const ds = [];
+  if (sheet?.type === "character") {
+    const n = sheet.level;
+    ds.push(diagnostic("character_level_range", !Number.isInteger(n) ? STATUS.UNKNOWN :
+      n >= 1 && n <= 20 ? STATUS.OK : STATUS.FAIL, BASIC, { observed: n, constraint: { min: 1, max: 20 } }));
+    for (const c of sheet.spellcasting?.classes ?? []) {
+      if (c.prepared) ds.push(checkPreparedCount({ ...c.prepared, document: c.identifier }));
+    }
+    for (const area of ["content_provenance", "advancement_grants", "feat_acquisition", "ability_history",
+      "multiclass_chronology", "spell_access_and_replacement"]) {
+      ds.push(diagnostic("audit_" + area + "_unverified", STATUS.UNKNOWN, "Independent 2024 legality audit",
+        { evidence: "Native sheet does not expose sufficient canonical or chronological proof" }));
+    }
+  } else ds.push(diagnostic("audit_character_scope_unavailable", STATUS.UNKNOWN, BASIC));
+  return report(ds);
+}
