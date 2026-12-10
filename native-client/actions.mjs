@@ -8,7 +8,7 @@
 // window a step would wait on, then stops the action with an explicit error, and gives up after ACTION_TIMEOUT_MS
 // (below the MCP's 120 s request timeout). The client is recycled after such a failure.
 
-import { selectActivity, activitySupported, activityOption, ownedCachedSpell, withNativeCastChoice } from "./activity-decisions.mjs";
+import { selectActivity, activitySupported, activityOption, ownedCachedSpell, withNativeCastChoice, planCastSpell } from "./activity-decisions.mjs";
 
 const ACTION_TIMEOUT_MS = 45_000;
 const MESSAGE_MODES = new Set(["public", "gm", "blind", "self"]);
@@ -433,11 +433,11 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, slot
   if (selection.result) return selection.result;
   const activity = selection.activity;
   if (!activitySupported(activity)) fail(`The ${activity.type} activity is not headless-safe: ${UNSUPPORTED_ACTIVITIES[activity.type] ?? "unsupported native type"}`);
-  let effective = activity, spell;
+  let effective = activity, spell, castPlan;
   if (activity.type === "cast") {
     if (game.system.version !== "6.1.0") fail("Linked activity adapter requires dnd5e 6.1.0");
-    spell = ownedCachedSpell(activity, actor);
-    if (!spell) fail("Cast requires an existing owned native cached spell; import or prepare it through Foundry first");
+    castPlan = await planCastSpell(activity, actor);
+    spell = castPlan.spell;
     const linked = selectActivity(spell, castActivityRef, { parent: activity });
     if (linked.result) return linked.result;
     effective = linked.activity;
@@ -463,9 +463,15 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, slot
   // Force the native choice callback even if exactly one linked activity is currently usable.
   if (spell) usage.chooseActivity = true;
   const invoke = () => activity.use(usage, { configure: false }, { create: true, data: { system: { targets: descriptors } } });
-  if (spell && ownedCachedSpell(activity, actor) !== spell) fail("Native cached spell changed before use");
-  const results = spell ? await withNativeCastChoice(dnd5e.applications.activity.ActivityChoiceDialog, spell, effective, invoke, registerCleanup)
-    : await invoke();
+  if (spell && (castPlan.cached ? ownedCachedSpell(activity, actor) !== spell : !!activity.cachedSpell)) fail("Native cached spell changed before use");
+  const actual = () => ownedCachedSpell(activity, actor);
+  const results = spell ? await withNativeCastChoice(dnd5e.applications.activity.ActivityChoiceDialog, spell, effective, invoke, registerCleanup, {
+    resolveActual: actual, validate: async current => {
+      if (!actor.isOwner || !item.isOwner || !activity.canUse) fail("Native Cast permission or availability changed");
+      if (usage.spell?.slot && (!current.requiresSpellSlot || !(await slotOptions(current, usage)).includes(usage.spell.slot))) fail("Native linked spell slot changed before use");
+    }
+  }) : await invoke();
+  if (spell) { spell = actual(); if (!spell) fail("Native linked cache outcome uncertain; inspect Foundry before retrying"); }
   if (!results?.message) fail("dnd5e did not use the activity");
   const usageMessage = results.message;
   // The card's buttons roll with the activity rebuilt from the card (Activity#onChatAction): scaling (upcast spells)

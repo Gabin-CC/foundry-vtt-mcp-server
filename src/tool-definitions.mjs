@@ -69,7 +69,7 @@ export const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", required: ["actor", "item"], properties: {
       actor: { type: "string" }, item: { type: "string", description: "Nom ou _id de l'objet/sort sur l'acteur" },
       activity: { type: "string", description: "Nom unique ou ID de l’activité ; choix structuré si nécessaire" },
-      cast_activity: { type: "string", description: "ID de l’activité du sort natif lié à Cast (cache existant)" },
+      cast_activity: { type: "string", description: "ID de l’activité du sort natif lié à Cast" },
       slot_level: { type: "number", description: "Niveau d'emplacement (sort lancé à plus haut niveau, ou activité qui dépense un emplacement de sort)" },
       slot: { type: "string", description: "Clé d'emplacement dnd5e (spell1…spell9, pact) parmi ceux que dnd5e propose pour ce sort ; exclusif avec slot_level" },
       advantage: { type: "boolean" }, disadvantage: { type: "boolean" }, versatile: { type: "boolean", description: "Arme polyvalente à deux mains" },

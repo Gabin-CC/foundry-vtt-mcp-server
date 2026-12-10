@@ -224,3 +224,27 @@ test("native activity decisions are explicit and fail closed", async () => {
   assert.equal(validateNativeUse({actor:"a",item:"i",cast_activity:"b"}).castActivityRef,"b");
   assert.throws(()=>validateNativeUse({actor:"a",item:"i",cast_activity:42}),/cast_activity/);
 });
+
+test("uncached Cast previews native cache data without creating a document, then binds only the actual cache", async () => {
+  const {planCastSpell, withNativeCastChoice} = await import("../native-client/activity-decisions.mjs");
+  const source={uuid:"Compendium.a.Item.s",type:"spell",testUserPermission:()=>true};
+  const activity={relativeUUID:"Item.w.Activity.c",spell:{uuid:source.uuid},async getCachedSpellData(){
+    return {type:"spell",_stats:{compendiumSource:source.uuid},flags:{dnd5e:{cachedFor:this.relativeUUID}}};
+  }};
+  const attack={id:"attack",type:"attack",canUse:true};
+  const actor={items:new Map(),clone(){return {items:new Map(),updateSource({items:[data]}){
+    this.items.set(data._id,{...data,id:data._id,parent:this,system:{activities:[attack]}});},reset(){}};},
+    createEmbeddedDocuments(){throw Error("unexpected persisted write");}};
+  const plan=await planCastSpell(activity,actor,{user:{},resolve:async()=>source,randomID:()=>"preview"});
+  assert.equal(plan.cached,false); assert.equal(plan.spell.id,"preview"); assert.equal(actor.items.size,0);
+  await assert.rejects(planCastSpell(activity,actor,{user:{},resolve:async()=>({...source,testUserPermission:()=>false})}),/unavailable/);
+  const real={id:"persisted",isOwner:true,system:{activities:[attack]}};
+  class Dialog {static async create(){throw Error("original");}}
+  const original=Dialog.create;
+  await withNativeCastChoice(Dialog,plan.spell,attack,async()=>{
+    await assert.rejects(Dialog.create(plan.spell),/Unexpected/);
+    assert.equal(await Dialog.create(real),attack);
+    await assert.rejects(Dialog.create(real),/Unexpected/);
+  },()=>{},{resolveActual:()=>real});
+  assert.equal(Dialog.create,original);
+});
