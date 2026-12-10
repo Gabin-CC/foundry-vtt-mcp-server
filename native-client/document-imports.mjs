@@ -61,3 +61,42 @@ export async function importOrdinaryItem({ actorId, sourceUuid }, env = {}) {
     throw new Error("Item creation acknowledgement incomplete; inspect Foundry before retrying");
   return { status: "committed", id: result[0].id, sourceUuid };
 }
+
+// Staging-only import route; no cache construction. The parent retains its mutation receipt after
+// every mutation. Returned cache observations are not proof that detached hooks have finished.
+export async function executeNativeImport(a,env={}){
+  if(!a||Object.keys(a).some(k=>!["operation","sourceUuid","actorId"].includes(k))||!["import","inventory","scroll"].includes(a.operation))throw new Error("Invalid native import operation");
+  const runtime=env.runtime??globalThis.game, config=env.config??globalThis.CONFIG;
+  if(![3,4].includes(Number(runtime.user?.role)))throw new Error("GM required");
+  const source=await exactCompendiumItem(a.sourceUuid,{...env,runtime});
+  if(source.system?.source?.rules!=="2024")throw new Error("D&D 2024 metadata required");
+  const actor=a.actorId===undefined?null:runtime.actors.get(a.actorId);
+  if(a.actorId!==undefined&&(!ID.test(a.actorId)||!actor?.isOwner||!actor.canUserModify?.(runtime.user,"update")))throw new Error("Actor ownership required");
+  if(actor?.type==="character"&&a.operation!=="inventory")throw new Error("Character imports require specialized acquisition");
+  if(a.operation==="inventory"&&actor?.type!=="character")throw new Error("Character inventory required");
+  if(a.operation!=="scroll"&&!["weapon","equipment","consumable","tool","loot","spell"].includes(source.type))throw new Error("Native grant/container/actor import requires a dedicated workflow");
+  if(a.operation==="inventory"&&source.type==="spell")throw new Error("Inventory cannot grant spells");
+  if((source.system?.advancement?.size??Object.keys(source.system?.advancement??{}).length)||source.items?.length||source.system?.container)throw new Error("Bundled item, container or advancement requires a dedicated workflow");
+  // Resolve every explicit Cast reference before creating anything; do not generate or repair cache data.
+  for(const activity of source.system?.activities??[]){
+    if(activity.type!=="cast")continue;
+    const spell=await exactCompendiumItem(activity.spell?.uuid,{...env,runtime});
+    if(spell.type!=="spell"||spell.system?.source?.rules!=="2024")throw new Error("Invalid or unverified Cast spell reference");
+  }
+  const data=a.operation==="scroll"?await prepareNativeScroll({spellUuid:a.sourceUuid},{...env,runtime,config}):await prepareNativeItem({sourceUuid:a.sourceUuid},{...env,runtime});
+  if(a.operation==="scroll"){data.flags??={};data.flags.mcp??={};data.flags.mcp.spellScroll=a.sourceUuid;}
+  if(a.operation==="inventory"){
+    data.system.quantity=1;
+    if("equipped" in data.system)data.system.equipped=false;
+    if("attuned" in data.system)data.system.attuned=false;
+    if("container" in data.system)data.system.container=null;
+    if(data.flags?.dnd5e){delete data.flags.dnd5e.advancementOrigin;delete data.flags.dnd5e.advancementRoot;}
+  }
+  const Item=config?.Item?.documentClass;
+  if(!actor&&!Item?.canUserCreate?.(runtime.user))throw new Error("World Item creation not authorized");
+  const result=actor?await actor.createEmbeddedDocuments("Item",[data]):await Item.createDocuments([data]);
+  if(!Array.isArray(result)||result.length!==1||!result[0]?.id)throw new Error("Native import acknowledgement incomplete; inspect Foundry before retrying");
+  const item=result[0];
+  const cached=actor?[...(item.system?.activities??[])].filter(x=>x.type==="cast").map(x=>({activityId:x.id??x._id,observedCacheId:x.cachedSpell?.id??null})):[];
+  return {status:"committed",id:item.id,sourceUuid:a.sourceUuid,actorId:actor?.id??null,cached};
+}
