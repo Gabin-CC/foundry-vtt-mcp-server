@@ -1,6 +1,7 @@
-import { admitDocument, admitOwned, refusal } from "./rules-admission.mjs";
+import { admitDocument, admitOwned, refusal, issue } from "./rules-admission.mjs";
 import { AdvancementSession, installAdvancementDriver } from "./advancement-driver.mjs";
 import { recoverDecision, recoverySource } from "./recovery.mjs";
+import { report, STATUS } from "./rules-compliance.mjs";
 import { classProgressPreflight } from "./rules-preflight.mjs";
 
 export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level, choices, apply, recover, hp }) {
@@ -29,6 +30,9 @@ export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level,
     if (sourceCheck.blocking) return refusal(sourceCheck);
     if (!["class", "race", "background", "feat"].includes(source.type) || !source.system.advancement?.size) {
       throw new Error("Select a compendium source with native advancements");
+    }
+    if (source.type === "feat" && source.system?.type?.value === "feat") {
+      return refusal(report([issue("feat_acquisition_context_missing",STATUS.UNKNOWN,"D&D 2024 feat acquisition", {corrective_action:"Acquire through an eligible native advancement choice, not a standalone drop."})]));
     }
     const owned = actor.itemTypes[source.type];
     if (source.system.constructor.metadata?.singleton && owned.length) throw new Error("Actor already has this origin");
