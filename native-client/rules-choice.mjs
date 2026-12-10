@@ -5,7 +5,7 @@ const RULE = "https://www.dndbeyond.com/sources/dnd/br-2024/feats";
 const CAT = new Set(["origin","general","fightingStyle","epicBoon"]);
 // Minimal independently reviewed Basic Rules predicates. More official predicates must be provided
 // by the reviewed content catalogue, not inferred from absence of native prereq fields.
-const ABILITY = Object.freeze({grappler:["str","dex"], "boon-of-irresistible-offense":null});
+const ABILITY = Object.freeze({grappler:["str","dex"], "great-weapon-master":["str"]});
 function score(actor,k) {
   const base=actor?._source?.system?.abilities?.[k]?.value, value=actor?.system?.abilities?.[k]?.value;
   return Number.isInteger(base)&&Number.isInteger(value)&&(base>=13)===(value>=13)?value:null;
@@ -52,8 +52,8 @@ export function featAcquisition(doc,actor,{level,category,context="choice",added
 }
 export async function choiceAdmission(step,value,description,{user,resolve}={}) {
   const type=description.type, flow=step.flow, adv=flow.advancement;
-  const refs=type==="ItemChoice"||type==="ItemGrant" ? value.selected??[] :
-    type==="Subclass"||type==="AbilityScoreImprovement"&&value.type==="feat" ? [value.uuid] : [];
+  const refs=type==="ItemChoice"||type==="ItemGrant" ? value?.selected??[] :
+    type==="Subclass"||type==="AbilityScoreImprovement"&&value?.type==="feat" ? [value?.uuid] : [];
   if(!Array.isArray(refs)||!refs.length) return [];
   const docs=[], ds=[];
   for(const uuid of refs) {
@@ -61,15 +61,26 @@ export async function choiceAdmission(step,value,description,{user,resolve}={}) 
     try {doc=await resolve(uuid);}catch{}
     const admission=admitDocument(doc,uuid,user,type==="Subclass"?"subclass":type==="AbilityScoreImprovement"?"feat":undefined);
     ds.push(...admission.diagnostics.filter(d=>d.blocking));
-    if(!admission.blocking) docs.push(doc);
+    if(!admission.blocking) {
+      if(type==="ItemChoice" && typeof adv._validateItemType==="function") {
+        try { if(adv._validateItemType(doc,{strict:true})===false) ds.push(issue("native_choice_restriction_refused",S.FAIL)); }
+        catch {ds.push(issue("native_choice_restriction_refused",S.FAIL));}
+      }
+      docs.push(doc);
+    }
   }
+  const distinct=new Set();
   for(const doc of docs) {
+    const canonical=canonicalRef(doc.uuid);
+    if(distinct.has(canonical)) ds.push(issue("duplicate_canonical_choice",S.FAIL));
+    distinct.add(canonical);
     if(doc.type!=="feat"||doc.system?.type?.value!=="feat") continue;
     // The native actor clone is the current acquisition state. Do not substitute class level for
     // character level, particularly in multiclass and subclass choices.
     const actor=adv.actor, level=actor?.system?.details?.level;
     const context=type==="ItemGrant"?"grant":"choice";
-    const result=featAcquisition(doc,actor,{level,context,added:docs});
+    const restriction=type==="ItemChoice"&&adv.configuration?.restriction?.type==="feat"?adv.configuration.restriction.subtype:undefined;
+    const result=featAcquisition(doc,actor,{level,context,category:restriction||undefined,added:docs});
     ds.push(...result.diagnostics.filter(d=>d.status!==S.OK));
   }
   return ds;
