@@ -329,3 +329,17 @@ test("rest eligibility uses prepared HP and hit dice, no mutation or self-certif
   actor.system.attributes.hp.value=0;
   assert.equal(restEligibility(actor,{type:"long",gm:true}).status,S.FAIL);
 });
+
+test("reviewed catalogue requires pinned revision, unique exact aliases and correction evidence",async()=>{
+ const {catalogueEvidence}=await import("../native-client/rules-catalogue.mjs");
+ const entry={uuid:spellRef("a"),aliases:[spellRef("b")],type:"spell",edition:"2024",book:"XPHB",origin:"official",reviewRef:"review-1",contentDigest:"digest-1"};
+ const catalogue={schemaVersion:1,revision:"r1",entries:[entry]};
+ const check=(c=catalogue,u=spellRef("b"),type="spell",revision="r1")=>catalogueEvidence(c,u,type,{revision});
+ assert.equal(check().status,S.OK);
+ assert.equal(check(catalogue,spellRef("c")).status,S.UNKNOWN);
+ assert.equal(check(catalogue,spellRef("b"),"spell","r2").status,S.UNKNOWN);
+ assert.equal(check({...catalogue,entries:[entry,{...entry,uuid:spellRef("c")}]}).status,S.UNKNOWN);
+ assert.equal(check({...catalogue,entries:[{...entry,book:"WoW"}]}).status,S.FAIL);
+ assert.equal(check({...catalogue,entries:[{...entry,origin:"verified_correction"}]}).status,S.UNKNOWN);
+ assert.equal(check({...catalogue,entries:[{...entry,origin:"verified_correction",replaces:spellRef("d"),correctionReviewRef:"review-2"}]}).status,S.OK);
+});
