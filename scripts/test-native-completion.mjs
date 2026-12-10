@@ -62,3 +62,18 @@ test("approved spell policy uses exact caller-visible native document and review
  setNativeCatalogue(null,"test");assert.equal(reviewedSpellCandidate(uuid),false);
  assert.equal(checkReviewedSpell(doc,uuid,{}).status,"NON_VERIFIABLE");
 });
+
+test("workspace #34 offline preview is rejected even when proposedCatalogue is extracted",async()=>{
+ const {loadNativeCatalogue}=await import("../src/native-catalogue.mjs");
+ const fs=await import("node:fs/promises"),os=await import("node:os"),path=await import("node:path");
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),"native-catalogue-preview-"));
+ const file=path.join(dir,"catalogue.json");
+ const v1={version:1,world_id:"test",revision:"synthetic",entries:[{uuid:"Compendium.world.spells.Item.abcdefghijklmnop",kind:"spell",edition:"2024",origin:"official",book:"PHB2024"}]};
+ try{
+   const nested={...v1,complete:false,qualification:"offline_only"};
+   for(const data of [{qualification:"offline_only",proposedCatalogue:nested},nested,{...v1,complete:false},{...v1,qualification:"offline_only"}]){
+     await fs.writeFile(file,JSON.stringify(data));
+     await assert.rejects(loadNativeCatalogue("test",file),/Offline or incomplete catalogue/);
+   }
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
