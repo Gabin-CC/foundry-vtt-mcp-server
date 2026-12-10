@@ -9,7 +9,7 @@
 import { installAdvancementDriver } from "./advancement-driver.mjs";
 import { recoverSpellbook, recoverySource } from "./recovery.mjs";
 import { spellBookDeclaration, refusal } from "./rules-admission.mjs";
-import { spellPlanAdmission, preparationContext } from "./rules-spells.mjs";
+import { spellPlanAdmission, preparationContext, nativeSpellClassFacts } from "./rules-spells.mjs";
 import { report, STATUS } from "./rules-compliance.mjs";
 
 const FULL_LIST = new Set(["cleric", "druid", "paladin", "ranger"]);
@@ -20,24 +20,15 @@ const brief = entry => ({ identifier: ident(entry), name: entry.name, level: ent
 async function planClass(actor, identifier, cls, choices) {
   // dnd5e's own view of the class's spellcasting (Item5e#spellcasting): the subclass's when the subclass casts
   // (Eldritch Knight, Arcane Trickster). Its spell list and cantrip scale are then the subclass's.
-  const sc = cls.spellcasting ?? cls.system.spellcasting;
-  const sub = cls.subclass;
-  const viaSubclass = Boolean(sub && (sub.system.spellcasting?.progression ?? "none") !== "none");
-  const listType = viaSubclass ? "subclass" : "class", listId = viaSubclass ? sub.identifier : identifier;
-  const plan = { class: identifier, ...(viaSubclass ? { subclass: listId } : {}), name: cls.name, type: sc.type,
-    add: [], prepare: [], required: [], errors: [], notes: [] };
-  const model = CONFIG.DND5E.spellcasting[sc.type];
-  // Leveled ("spell") and Pact Magic ("pact") casting, with dnd5e's own slot models.
-  if (!["spell", "pact"].includes(sc.type) || !model?.slots) { plan.notes.push(`Spellcasting type "${sc.type}" is not handled by the native spellbook yet.`); return plan; }
-  const list = dnd5e.registry.spellLists.forType(listType, listId);
-  if (!list) { plan.errors.push(`dnd5e has no registered spell list for the ${listType} "${listId}".`); return plan; }
-
-  // Highest spell level this class reaches on its own (multiclass rule), from dnd5e's own progression.
-  const progression = { [model.key]: 0 };
-  model.computeProgression(progression, actor, cls, sc, 1);
-  const slots = model.calculateSlots(progression[model.key]);
-  const maxLevel = Math.max(0, ...Object.entries(slots).filter(([, n]) => n > 0).map(([l]) => Number(l)));
-  plan.max_spell_level = maxLevel;
+  const fact = nativeSpellClassFacts(actor,identifier,cls,{registry:dnd5e.registry.spellLists,models:CONFIG.DND5E.spellcasting});
+  const {sc,listType,listId,list,maxLevel} = fact;
+  const plan = { class:identifier, ...(listType==="subclass"?{subclass:listId}:{}), name:cls.name, type:sc?.type,
+    add:[],prepare:[],required:[],errors:[],notes:[] };
+  if(!list || maxLevel===null) {
+    plan.errors.push("Native spell list or class-specific progression unavailable: "+identifier);
+    return plan;
+  }
+  plan.max_spell_level=maxLevel;
 
   // The registry indexes packs with default fields: add the ones read here (dnd5e's own pack index API).
   const packs = new Set([...list.uuids].map(u => foundry.utils.parseUuid(u)?.collection).filter(Boolean));
@@ -46,7 +37,7 @@ async function planClass(actor, identifier, cls, choices) {
   let excluded = 0, unverified = 0;
   for (const entry of [...list.uuids].map(u => fromUuidSync(u))) {
     if (!entry || entry.type !== "spell" || !ident(entry)) { unverified++; continue; }
-    const pack = entry.pack ?? foundry.utils.parseUuid(entry.uuid)?.collection?.collection;
+    const pack = typeof entry.pack === "string" ? entry.pack : /^Compendium\.([^.]+\.[^.]+)\.Item\./.exec(entry.uuid)?.[1];
     const declared = spellBookDeclaration({pack, _source: entry._source ?? {system:entry.system}, flags:entry.flags});
     if (declared.status === STATUS.FAIL) { excluded++; continue; }
     if (declared.status !== STATUS.OK) { unverified++; continue; }
@@ -57,7 +48,7 @@ async function planClass(actor, identifier, cls, choices) {
   if (excluded) plan.notes.push(`${excluded} registered spell(s) excluded by campaign book policy.`);
   if (unverified) plan.notes.push(`${unverified} registered spell(s) withheld: identity or book not verified.`);
   const unlinked = [...list.identifiers].filter(id => !candidates.has(id)).length;
-  if (unlinked) plan.notes.push(`${unlinked} spell(s) of this list are not imported in the world (unlinked list entries).`);
+  if (unlinked) plan.notes.push(`${unlinked} registered identifier(s) have no admitted candidate (unlinked, excluded or unverified).`);
   const owned = new Map(actor.itemTypes.spell.filter(s => s.system.classIdentifier === identifier).map(s => [s.system.identifier, s]));
   const accessible = [...candidates.values()].filter(e => e.system?.level >= 1 && e.system.level <= maxLevel);
   const addIds = new Set();
@@ -67,7 +58,9 @@ async function planClass(actor, identifier, cls, choices) {
   }
 
   // Cantrips: the "cantrips-known" scale value of the item that casts (the class, or its casting subclass).
-  const cantripsTarget = Number(actor.getRollData().scale?.[listId]?.["cantrips-known"]?.value ?? 0);
+  const rawCantrips = actor.getRollData().scale?.[listId]?.["cantrips-known"]?.value;
+  const cantripsTarget = Number.isInteger(rawCantrips) ? rawCantrips : 0;
+  if(rawCantrips===undefined) plan.notes.push("Native cantrip scale absent; entitlement not verified.");
   const cantripsOwned = [...owned.values()].filter(s => s.system.level === 0).length;
   const missingCantrips = cantripsTarget - cantripsOwned;
   if (missingCantrips > 0) {
