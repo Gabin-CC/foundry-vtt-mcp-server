@@ -318,8 +318,8 @@ export async function nativeEdit(session, a, actor) {
 }
 
 /** Raw prepared actor data (read model) for the audit tools. */
-export async function nativeSheetData(session, actor) {
-  return nativeOperation(session, { action: "sheet", actorId: actor._id });
+export async function nativeSheetData(session, actor, { compliance = false } = {}) {
+  return nativeOperation(session, { action: "sheet", actorId: actor._id, ...(compliance ? { compliance: true } : {}) });
 }
 
 /** Test hook: proposals are kept in memory only. */
