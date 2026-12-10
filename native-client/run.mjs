@@ -1,3 +1,4 @@
+import { admitDocument, admitOwned, refusal } from "./rules-admission.mjs";
 import { AdvancementSession, installAdvancementDriver } from "./advancement-driver.mjs";
 import { recoverDecision, recoverySource } from "./recovery.mjs";
 import { classProgressPreflight } from "./rules-preflight.mjs";
@@ -17,12 +18,15 @@ export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level,
     const item = actor.items.get(itemId);
     if (item?.type !== "class") throw new Error("Select an owned class item");
     if (level !== item.system.levels + 1) throw new Error("Request the next class level explicitly");
-    const refusal = await classProgressPreflight(actor);
-    if (refusal) return refusal;
+    const sourceCheck = await admitOwned(item,user,fromUuid);
+    if (sourceCheck.blocking) return refusal(sourceCheck);
+    const denied = await classProgressPreflight(actor);
+    if (denied) return denied;
     manager = Manager.forLevelChange(actor, item.id, 1, options);
   } else {
     const source = await fromUuid(sourceUuid);
-    if (!source?.pack || source.uuid !== sourceUuid || !source.testUserPermission(user, "OBSERVER")) throw new Error("Source unavailable");
+    const sourceCheck = admitDocument(source,sourceUuid,user);
+    if (sourceCheck.blocking) return refusal(sourceCheck);
     if (!["class", "race", "background", "feat"].includes(source.type) || !source.system.advancement?.size) {
       throw new Error("Select a compendium source with native advancements");
     }
@@ -33,8 +37,8 @@ export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level,
     }
     if (level !== undefined && (source.type !== "class" || level !== 1)) throw new Error("New classes start at level one");
     if (source.type === "class") {
-      const refusal = await classProgressPreflight(actor, source);
-      if (refusal) return refusal;
+      const denied = await classProgressPreflight(actor, source);
+      if (denied) return denied;
     }
     const data = game.items.fromCompendium(source);
     if (source.type === "class") data.system.levels = 1;
