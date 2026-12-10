@@ -72,7 +72,7 @@ export async function choiceAdmission(step,value,description,{user,resolve}={}) 
   const distinct=new Set();
   for(const doc of docs) {
     const canonical=canonicalRef(doc.uuid);
-    if(distinct.has(canonical)) ds.push(issue("duplicate_canonical_choice",S.FAIL));
+    if(distinct.has(canonical)&&!(doc.type==="feat"&&doc.system?.prerequisites?.repeatable===true)) ds.push(issue("duplicate_canonical_choice",S.FAIL));
     distinct.add(canonical);
     if(doc.type!=="feat"||doc.system?.type?.value!=="feat") continue;
     // The native actor clone is the current acquisition state. Do not substitute class level for

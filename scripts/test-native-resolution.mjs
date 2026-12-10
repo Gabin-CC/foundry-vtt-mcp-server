@@ -98,3 +98,17 @@ test("starting equipment exposes only readable native entries, without rolling o
   assert.ok(!JSON.stringify(result).includes("private.Item.secret"));
   await assert.rejects(startingEquipmentOptions([{...source,testUserPermission:()=>false}],{user}),/unavailable/);
 });
+
+test("native pool and dropped choices enforce exact readability, prerequisites and native repeatability",async()=>{
+  const {validateNativeItemChoices}=await import("../native-client/advancement-driver.mjs");
+  const feat={uuid:"feat",type:"feat",testUserPermission:()=>true,system:{prerequisites:{repeatable:true},assertPrerequisites:()=>true}};
+  const spell={uuid:"spell",type:"spell",testUserPermission:()=>true,system:{level:4}};
+  const flow={featureLevel:4,_maxSpellSlotLevel:()=>2,advancement:{actor:{},configuration:{restriction:{level:"available"}},_validateItemType:()=>true}};
+  const options=[{uuid:"feat"},{uuid:"spell"}], ctx={user:{},resolve:async u=>u==="feat"?feat:spell};
+  assert.deepEqual(await validateNativeItemChoices(flow,["feat","feat"],options,ctx),[]);
+  feat.system.prerequisites.repeatable=false;
+  assert.match((await validateNativeItemChoices(flow,["feat","feat"],options,ctx)).join(),/non-repeatable/);
+  assert.match((await validateNativeItemChoices(flow,["spell"],options,ctx)).join(),/spell level/);
+  feat.testUserPermission=()=>false;
+  assert.match((await validateNativeItemChoices(flow,["feat"],options,ctx)).join(),/unavailable/);
+});

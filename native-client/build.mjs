@@ -77,6 +77,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     }
   }
   const startingEquipment = await startingEquipmentOptions([docs.background, docs.cls]);
+  startingEquipment.status="acquisition_unavailable";
   warnings.push("Starting equipment acquisition is unavailable: see starting_equipment for native source data; no starting equipment was granted by this adapter.");
   const explicit = Object.fromEntries(Object.entries(choices).filter(([k]) => !k.startsWith("spellbook:")));
   const advancementChoices = { ...explicit };

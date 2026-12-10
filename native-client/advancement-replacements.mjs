@@ -39,6 +39,6 @@ export async function completeReplacement(flow, old, value, options = {}, apply 
   if (record?.original !== old || !record.replacement ||
       !adv.actor.items.get(record.replacement) || adv.actor.items.get(old) ||
       !adv.getCounts(flow.level).full ||
-      (value.selected ?? []).some(uuid => !Object.entries(added).some(([id, source]) => source === uuid && adv.actor.items.get(id))))
+      (value.selected ?? []).some(uuid => Object.entries(added).filter(([id, source]) => source === uuid && adv.actor.items.get(id)).length < value.selected.filter(s=>s===uuid).length))
     throw new Error("Native replacement failed or rejected a selected option");
 }
