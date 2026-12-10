@@ -34,7 +34,7 @@ export function validateManifest(m){
 const finite=x=>typeof x==="number"&&Number.isFinite(x);
 const select=(o,keys)=>Object.fromEntries(keys.map(k=>[k,o?.[k]]));
 const map=(o,keys)=>Object.fromEntries(Object.entries(o??{}).map(([k,v])=>[k,select(v,keys)]));
-export function prepared(s){
+export function prepared(s,raw){
   if(!s||s.type!=="character"||!Array.isArray(s.classes)||!s.classes.length||
     !["level","prof"].every(k=>finite(s[k]))||!finite(s.hp?.max)||!finite(s.ac?.value)||
     !ABILITIES.every(k=>["value","mod","save"].every(f=>finite(s.abilities?.[k]?.[f]))&&typeof s.abilities[k].save_proficient==="boolean")||
@@ -45,7 +45,14 @@ export function prepared(s){
   if(s.classes.some(c=>typeof c.identifier!=="string"||!finite(c.levels))||s.slots.some(v=>!finite(v.max)||typeof v.key!=="string")||
      s.resources.some(v=>!finite(v.max)||typeof v.key!=="string"))throw Error("Incomplete class/slot/resource data");
   if(s.spellcasting!==null&&(!s.spellcasting||!Array.isArray(s.spellcasting.classes)||s.spellcasting.classes.some(c=>typeof c.identifier!=="string"||!finite(c.dc)||!finite(c.attack)||c.prepared!==null&&(!finite(c.prepared?.max)||!finite(c.prepared?.value)))))throw Error("Incomplete spellcasting data");
-  return {level:s.level,prof:s.prof,hp_max:s.hp.max,ac:s.ac.value,initiative:s.init.total,
+  const ids=new Map((raw?.items??[]).map(i=>[i._id,i._stats?.compendiumSource]));
+  const itemUses=sorted([...s.features,...s.spells,...s.inventory].map(i=>{
+    const uuid=ids.get(i.id);if(!UUID.test(uuid??""))throw Error("Prepared item missing source");
+    const uses=i.uses?.max??null,activities=sorted((i.activity_uses??[]).map(a=>a.max));
+    if(uses!==null&&!finite(uses)||activities.some(v=>!finite(v)))throw Error("Incomplete prepared resource maximum");
+    return {uuid,uses,activities};
+  }));
+  return {level:s.level,prof:s.prof,hp_max:s.hp.max,ac:s.ac.value,initiative:s.init.total,item_uses:itemUses,
     classes:sorted(s.classes.map(c=>select(c,["identifier","levels"]))),
     abilities:map(s.abilities,["value","mod","save","save_proficient"]),
     skills:map(s.skills,["total","passive","proficient"]),
@@ -87,6 +94,11 @@ export function documents(raw,catalogue){
   });
   return sorted(items);
 }
+export function scenarioEvidence(docs){
+  return {decisions:{advancements:sorted(docs.filter(i=>i.advancements.length).map(i=>({uuid:i.uuid,advancements:i.advancements})))},
+    spells:sorted(docs.filter(i=>i.type==="spell").map(i=>select(i,["uuid","level","prepared","method"]))),
+    equipment:sorted(docs.filter(i=>!["class","subclass","race","background","feat","spell"].includes(i.type)).map(i=>select(i,["uuid","quantity","equipped","attuned"])))};
+}
 export function checkRow(row,{actual,reference,actualDocs,referenceDocs,audit,comparison,unchanged,historyDocs}={}){
   const out={key:row.key,status:"BLOCKED",reasons:[],historical_fidelity:row.historical_id?"NOT_CERTIFIED":"NOT_APPLICABLE"};
   const block=reason=>out.reasons.push(reason);
@@ -100,6 +112,10 @@ export function checkRow(row,{actual,reference,actualDocs,referenceDocs,audit,co
   if(!equal(actual,row.oracle.prepared)||!equal(reference,row.oracle.prepared))fail("prepared_values_differ_from_independent_oracle");
   if(row.class&&(actual.level!==row.level||actual.classes.length!==1||actual.classes[0].identifier!==row.class||actual.classes[0].levels!==row.level))fail("class_level_mismatch");
   if(!equal(actualDocs,referenceDocs))fail("sources_advancements_spells_or_equipment_differ");
+  for(const [which,docs,declared] of [["scenario",actualDocs,row.scenario],["oracle",referenceDocs,row.oracle]]){
+    const actualEvidence=scenarioEvidence(docs);
+    if(!equal(actualEvidence.decisions,declared.decisions)||!equal(actualEvidence.spells,sorted(declared.spells))||!equal(actualEvidence.equipment,sorted(declared.equipment)))fail(which+"_decisions_not_observed");
+  }
   if(!actualDocs.some(i=>i.type==="class"&&i.advancements.length))block("no_class_advancement_evidence");
   if(comparison.engine!=="native"||typeof comparison.identical!=="boolean"||!obj(comparison.value_differences)||!obj(comparison.content_differences))block("missing_native_compare_result");
   else if(!comparison.identical||Object.keys(comparison.value_differences).length||Object.keys(comparison.content_differences).length)fail("public_compare_actors_difference");
