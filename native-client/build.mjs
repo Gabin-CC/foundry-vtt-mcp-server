@@ -125,6 +125,11 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     await linkSpecies(created, { persisted: true });
   }
   const committedBook = await spellbookFor(created, spellChoices, true);
+  if (committedBook.status !== "committed") {
+    return withRecovered({ status: "error", stage: "spellbook", error: committedBook.status,
+      ...(committedBook.errors ? { errors: committedBook.errors } : {}),
+      actor: { id: created.id, name: created.name, partial: true } });
+  }
   return withRecovered({ status: "committed", actor: { id: created.id, name: created.name }, stages, sheet: summary, ...(warnings.length ? { warnings } : {}),
     spellbook: { created: committedBook.created, preparation: committedBook.preparation, notes: committedBook.notes } });
 }
