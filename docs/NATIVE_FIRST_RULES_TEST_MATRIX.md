@@ -46,3 +46,8 @@ Status: automated fixtures in scripts/test-rules-compliance.mjs, included by scr
 | X03 | combined #178 transactions and concurrent browser edit | not run | inspect receipts/snapshots, refusal and race behavior |
 
 Run on disposable world with Foundry 14.371, dnd5e 6.1.0, installed module versions, exact Git SHA. Use individual GM/player credentials; no production endpoint. Capture native UI oracle, canonical UUID/version, exact data before/after, request/diagnostics and source evidence. Report PASS/FAIL/BLOCKED/NOT RUN for each row; no blanket pass. A missing canonical source, rest proof or choice history is BLOCKED, never inferred. For official checks unavailable publicly, use server rules_search and rules_read_page for PHB 2024 Creating a Character/Feats/individual class, Forge of the Artificer class introduction/multiclass, Arcana Unleashed and Forgotten Realms spell entries, record book/page and evidence without publishing text. Extend server recipe rather than overwrite integration docs.
+
+
+## Second increment update
+
+See [current implementation, test matrix, catalogue and integration gates](NATIVE_FIRST_RULES_SECOND_INCREMENT.md) and [additional legacy guard review](NATIVE_FIRST_RULES_GUARDS.md). These supplement and supersede outdated first-increment implementation status; no live-server certification is implied.

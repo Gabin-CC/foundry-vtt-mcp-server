@@ -57,3 +57,8 @@ Classification is about replacement of the *guarantee*, not fidelity to legacy c
 ## Integration boundary
 
 runNativeAdvancement checks after ownership and source checks, before Manager.forLevelChange/forNewItem; return invalid_decision with compliance diagnostics, no document mutation. Compatible in principle with #178's recognized non-commit status; verify actual combined branch. No internal lock claim against human edits. Agent 1 must ensure native preflight is inside the same scoped transaction, verify no quarantine on proven refusal and avoid stale evidence. No arbitrary code execution or new permission grants. Need Agent 4 to use same validators on native clone before commit for every choice; Agent 6 to provide canonical source evidence. Do not merge this draft until those gaps are resolved and actual server recipe passes.
+
+
+## Second increment update
+
+See [current implementation, test matrix, catalogue and integration gates](NATIVE_FIRST_RULES_SECOND_INCREMENT.md) and [additional legacy guard review](NATIVE_FIRST_RULES_GUARDS.md). These supplement and supersede outdated first-increment implementation status; no live-server certification is implied.

@@ -99,13 +99,13 @@ export function scenarioEvidence(docs){
     spells:sorted(docs.filter(i=>i.type==="spell").map(i=>select(i,["uuid","level","prepared","method"]))),
     equipment:sorted(docs.filter(i=>!["class","subclass","race","background","feat","spell"].includes(i.type)).map(i=>select(i,["uuid","quantity","equipped","attuned"])))};
 }
-export function checkRow(row,{actual,reference,actualDocs,referenceDocs,audit,comparison,unchanged,historyDocs}={}){
+export function checkRow(row,{actual,reference,actualDocs,referenceDocs,audit,comparison,unchanged,historyDocs,historyObserved=false}={}){
   const out={key:row.key,status:"BLOCKED",reasons:[],historical_fidelity:row.historical_id?"NOT_CERTIFIED":"NOT_APPLICABLE"};
   const block=reason=>out.reasons.push(reason);
   const fail=reason=>{out.status="FAIL";block(reason);};
   if(!row.target_id||!row.reference_id||!row.scenario||!row.oracle){block("missing_fixture_scenario_or_native_oracle");return out;}
   if(!obj(row.scenario.decisions)||!Object.keys(row.scenario.decisions).length||!Array.isArray(row.scenario.spells)||!Array.isArray(row.scenario.equipment)||
-     row.oracle.method!=="manual-native-ui"||row.oracle.actor_id!==row.reference_id||!obj(row.oracle.prepared)||!obj(row.oracle.decisions)||
+     !["manual-native-ui","automated-native-ui"].includes(row.oracle.method)||row.oracle.actor_id!==row.reference_id||!obj(row.oracle.prepared)||!obj(row.oracle.decisions)||
      !Array.isArray(row.oracle.spells)||!Array.isArray(row.oracle.equipment)){block("missing_independent_decision_evidence");return out;}
   if(!actual||!reference||!actualDocs||!referenceDocs||!audit||!comparison||unchanged!==true){block("missing_live_comparison_or_stability");return out;}
   if(!equal(row.scenario.decisions,row.oracle.decisions)||!equal(sorted(row.scenario.spells),sorted(row.oracle.spells))||!equal(sorted(row.scenario.equipment),sorted(row.oracle.equipment)))fail("scenario_and_native_decisions_differ");
@@ -125,9 +125,9 @@ export function checkRow(row,{actual,reference,actualDocs,referenceDocs,audit,co
   // Unknown independent legality predicates remain explicitly out of the scoped parity result.
   out.rules_status=audit.compliance?.status??"NON_VERIFIABLE";
   if(!row.class){
-    if(!row.historical_id||!row.history||!Array.isArray(row.history.evidence)||!row.history.evidence.length||!historyDocs)block("historical_evidence_missing");
+    if(!row.historical_id||!row.history||!Array.isArray(row.history.evidence)||!row.history.evidence.length||(!historyDocs&&!historyObserved))block("historical_evidence_missing");
     else if(row.history.evidence.some(x=>!["RECORDED","DETERMINISTIC","INFERRED","USER_SELECTED","MISSING","CONFLICTING"].includes(x.status)||!x.key))block("invalid_historical_evidence");
-    else if(row.history.evidence.every(x=>["RECORDED","DETERMINISTIC"].includes(x.status))&&equal(historyDocs,actualDocs))out.historical_fidelity="MATCHED_RECORDED_EVIDENCE";
+    else if(historyDocs&&row.history.evidence.every(x=>["RECORDED","DETERMINISTIC"].includes(x.status))&&equal(historyDocs,actualDocs))out.historical_fidelity="MATCHED_RECORDED_EVIDENCE";
     else out.historical_fidelity="NOT_CERTIFIED";
   }
   if(!out.reasons.length)out.status="PASS";

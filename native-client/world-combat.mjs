@@ -2,7 +2,7 @@
 // The caller must supply the authenticated runtime, never an impersonated GM.
 const ID = /^[A-Za-z0-9]{16}$/;
 const OPS = Object.freeze({
-  status: [], create: ["sceneId", "tokenIds"], activate: [], add: ["tokenIds"],
+  status: [], create: ["sceneId", "tokenIds", "activate"], activate: [], add: ["tokenIds"],
   remove: ["combatantIds"], begin: [], next: [], previous: [], next_round: [], previous_round: [],
   initiative: ["combatantIds"], initiative_all: [], set_initiative: ["combatantId", "value"],
   delete: [], end: []
@@ -26,6 +26,7 @@ export function validateWorldCombat(request) {
   if (Object.keys(request).some(k => !allowed.includes(k))) throw new Error("Unknown combat argument");
   if (op === "create") {
     id(request.sceneId, "scene ID"); ids(request.tokenIds, "token IDs", true);
+    if(request.activate!==undefined && typeof request.activate!=="boolean") throw new Error("Invalid activate flag");
   } else {
     id(request.combatId, "combat ID");
   }
@@ -89,6 +90,7 @@ export async function executeWorldCombat(request, { runtime = globalThis.game, c
       writable(combat, runtime.user);
       acknowledgedBatch(await method(combat, "createEmbeddedDocuments")("Combatant", data), data.length, "Combatant creation");
     }
+    if(a.activate===true){ writable(combat,runtime.user); acknowledged(await method(combat,"activate")(),"Combat activation"); }
     return { status: "committed", ...state(combat) };
   }
   const combat = runtime.combats.get(a.combatId);

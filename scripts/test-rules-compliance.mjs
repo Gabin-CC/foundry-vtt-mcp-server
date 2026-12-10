@@ -4,7 +4,7 @@ import { STATUS as S, checkClassProgress, checkProvenance, checkFeatPrerequisite
   checkFeatAbility, checkFeatRepeat, checkFeatCategory, checkAbilityIncrease, checkMandatoryGrant,
   checkHistoricalChoices, checkPreparedCount, checkSpellAccess, checkSpellReplacement,
   checkEquipmentContext, auditCurrentSheet, report } from "../native-client/rules-compliance.mjs";
-import { classProgressPreflight } from "../native-client/rules-preflight.mjs";
+import { classProgressPreflight, classFacts, CLASS_PRIMARY } from "../native-client/rules-preflight.mjs";
 const uuid = n => "Compendium.dnd5e.classes24.Item." + n.repeat(16);
 const cls = (n, keys, all = true) => ({ uuid: uuid(n), edition: "2024", primary: { keys, all } });
 const fighter = cls("f", ["str","dex"], false), paladin = cls("p", ["str","cha"]),
@@ -97,12 +97,12 @@ test("equipment not trained: no automatic prohibition; aggregate does not certif
 });
 test("native adapter: read-only, scoped canonical lookup, refuses before manager on unknown or illegal", async () => {
   const previousGame = globalThis.game, previousFrom = globalThis.fromUuid;
-  const item = (n, keys, all = true) => ({ uuid: uuid(n), identifier: n, type: "class", pack: "test",
+  const item = (n, keys, all = true) => ({ uuid: uuid(n), identifier: n === "f" ? "fighter" : "paladin", type: "class", pack: "test",
     system: { source: { rules: "2024" }, primaryAbility: { value: new Set(keys), all } },
     _source: { system: { source: { rules: "2024" } } },
     testUserPermission: user => user.id === "owner" });
   const f = item("f", ["str","dex"], false), p = item("p", ["str","cha"]);
-  const actor = { itemTypes: { class: [{ uuid: "Actor.x.Item.y", identifier: "f", _stats: { compendiumSource: f.uuid } }] },
+  const actor = { itemTypes: { class: [{ uuid: "Actor.x.Item.y", identifier: "fighter", _stats: { compendiumSource: f.uuid } }] },
     system: { details: { level: 4 }, abilities: { str: { value: 13 }, cha: { value: 12 }, dex: { value: 10 } } },
     _source: { system: { abilities: { str: { value: 13 }, cha: { value: 12 }, dex: { value: 10 } } } } };
   const before = JSON.stringify(actor);
@@ -185,4 +185,161 @@ test("native evidence: legacy pack, inaccessible source, same UUID mismatch and 
   result = await auditNativeEvidence(actor, { user, resolve: async u => lookup.get(u), limit: 1 });
   assert.ok(result.diagnostics.some(d => d.code === "native_source_identity_mismatch"));
   assert.ok(result.diagnostics.some(d => d.code === "native_evidence_limit_reached"));
+});
+
+test("reviewed primary constraints: thirteen classes, no missing-data waiver and no contradictory native metadata", () => {
+  assert.equal(Object.keys(CLASS_PRIMARY).length,13);
+  for (const [identifier,rule] of Object.entries(CLASS_PRIMARY)) {
+    const doc = { identifier, uuid: uuid("x"), _source: { system: { source: { rules: "2024" } } }, system: {} };
+    const f = classFacts(doc), keys = rule.split(/[|&]/);
+    assert.deepEqual(f.primary.keys,keys);
+    assert.equal(f.primary.all,!rule.includes("|"));
+    const scores = Object.fromEntries(keys.map(k => [k,13]));
+    assert.equal(checkClassProgress({level: 2,classes:[f],incoming:f,abilities:scores,adding:true}).status,S.OK);
+    assert.equal(checkClassProgress({level: 2,classes:[f],incoming:f,abilities:Object.fromEntries(keys.map(k=>[k,12])),adding:true}).status,S.FAIL);
+    doc.system.primaryAbility = {value:new Set(["con"]),all:true};
+    assert.equal(classFacts(doc).primary,null);
+  }
+  assert.equal(classFacts({identifier:"unknown",system:{},_source:{system:{source:{rules:"2024"}}}}).primary,undefined);
+});
+
+import { admitDocument, admitOwned, spellBookDeclaration, canonicalRef } from "../native-client/rules-admission.mjs";
+import { featAcquisition, choiceAdmission } from "../native-client/rules-choice.mjs";
+import { checkClassSpell, spellPlanAdmission, nativeSpellClassFacts, auditSpellClassEvidence, preparationContext } from "../native-client/rules-spells.mjs";
+import { operationHistory, historicalEvidence } from "../native-client/rules-history.mjs";
+const owner={id:"owner"};
+const spellRef=n=>"Compendium.world.sors.Item."+n.repeat(16);
+const visibleDoc=(ref,type,book="XPHB",over={})=>({
+  uuid:ref,pack:ref.split(".").slice(1,3).join("."),type,
+  _source:{system:{source:{rules:"2024",book}}},
+  system:{identifier:"test",level:1},testUserPermission:u=>u?.id==="owner",...over
+});
+test("shared admission: exact caller-visible source, raw edition, campaign only for spells",()=>{
+  for(const book of ["XPHB","FRHoF","FRAiF","AU","EFA"])
+    assert.equal(admitDocument(visibleDoc(spellRef("a"),"spell",book),spellRef("a"),owner).status,S.OK);
+  const wow=visibleDoc(spellRef("w"),"spell","WoW");
+  assert.equal(admitDocument(wow,wow.uuid,owner).status,S.FAIL);
+  assert.equal(admitDocument({...wow,type:"feat"},wow.uuid,owner).status,S.OK);
+  assert.equal(admitDocument(wow,spellRef("x"),owner).status,S.UNKNOWN);
+  assert.equal(admitDocument(wow,wow.uuid,{id:"other"}).status,S.UNKNOWN);
+  assert.equal(spellBookDeclaration({...wow,_source:{system:{source:{book:"XPHB"}}},flags:{plutonium:{source:"WoW"}}}).status,S.FAIL);
+  assert.equal(spellBookDeclaration(visibleDoc(spellRef("a"),"spell","unidentified")).status,S.UNKNOWN);
+  const raw=visibleDoc(spellRef("a"),"spell","XPHB",{_source:{system:{source:{book:"XPHB"}}},system:{source:{rules:"2024"}}});
+  assert.equal(admitDocument(raw,raw.uuid,owner).status,S.UNKNOWN);
+});
+test("publisher alias is only the actual pinned upstream redirect, not same-ID lookup",()=>{
+  const phb="Compendium.dnd-players-handbook.spells.Item."+"a".repeat(16);
+  const dst="Compendium.dnd5e.spells24.Item."+"a".repeat(16);
+  assert.equal(canonicalRef(phb,{}),phb);
+  assert.equal(canonicalRef(phb,{"Compendium.dnd-players-handbook.spells":"Compendium.world.sors"}),phb);
+  assert.equal(canonicalRef(phb,{"Compendium.dnd-players-handbook.spells":"Compendium.dnd5e.spells24"}),dst);
+});
+function choiceActor(level=4,str=13,dex=8,items=[]) {
+  return {items,system:{details:{level},abilities:{str:{value:str},dex:{value:dex}}},
+    _source:{system:{abilities:{str:{value:str},dex:{value:dex}}}}};
+}
+function feat(subtype="general",id="grappler",repeatable=false) {
+  return visibleDoc("Compendium.dnd5e.feats24.Item."+"f".repeat(16),"feat","XPHB",
+    {system:{identifier:id,type:{value:"feat",subtype},prerequisites:{repeatable,items:new Set()},
+      validatePrerequisites:()=>new Map()}});
+}
+test("feat acquisition: native prerequisites, category, ability, epic cap, repetition",()=>{
+  const d=feat();
+  assert.equal(featAcquisition(d,choiceActor(),{level:4}).status,S.OK);
+  assert.equal(featAcquisition(d,choiceActor(4,12,12),{level:4}).status,S.FAIL);
+  assert.equal(featAcquisition(d,choiceActor(3),{level:3}).status,S.FAIL);
+  assert.equal(featAcquisition(d,choiceActor(),{level:4,category:"origin"}).status,S.FAIL);
+  assert.equal(featAcquisition(feat("epicBoon","boon"),choiceActor(18),{level:18}).status,S.FAIL);
+  assert.equal(featAcquisition(feat("epicBoon","boon"),choiceActor(19),{level:19}).status,S.OK);
+  assert.equal(featAcquisition(feat("fightingStyle","archery"),choiceActor(),{level:4}).status,S.UNKNOWN);
+  const owned={type:"feat",_stats:{compendiumSource:d.uuid}};
+  assert.equal(featAcquisition(d,choiceActor(4,13,8,[owned]),{level:4}).status,S.FAIL);
+  const skilled=feat("origin","skilled",true);
+  assert.equal(featAcquisition(skilled,choiceActor(4,13,8,[owned]),{level:4}).blocking,false);
+  d.system.validatePrerequisites=()=>new Map([["items",{valid:false}]]);
+  assert.equal(featAcquisition(d,choiceActor(),{level:4}).status,S.FAIL);
+});
+test("choice adapter: pool/native automatic item choices still checked before application",async()=>{
+  const d=feat(), actor=choiceActor(3), step={flow:{advancement:{actor,configuration:{restriction:{type:"feat",subtype:"general"}},_validateItemType:()=>true}}};
+  const before=JSON.stringify(actor);
+  const result=await choiceAdmission(step,{selected:[d.uuid]},{type:"ItemChoice"},{user:owner,resolve:async()=>d});
+  assert.ok(result.some(x=>x.code==="feat_category_level"&&x.blocking));
+  assert.equal(JSON.stringify(actor),before);
+  const w=visibleDoc(spellRef("w"),"spell","WoW");
+  assert.ok((await choiceAdmission(step,{selected:[w.uuid]},{type:"ItemGrant"},{user:owner,resolve:async()=>w})).some(x=>x.code==="spell_book_not_allowed"));
+  step.flow.advancement._validateItemType=()=>{throw Error("wrong native list")};
+  assert.ok((await choiceAdmission(step,{selected:[d.uuid]},{type:"ItemChoice"},{user:owner,resolve:async()=>d})).some(x=>x.code==="native_choice_restriction_refused"));
+});
+test("spell plan preflights every source before any mutation; class ceiling and exact list",async()=>{
+  const a=visibleDoc(spellRef("a"),"spell"), w=visibleDoc(spellRef("w"),"spell","WoW"), list={uuids:new Set([a.uuid,w.uuid])};
+  const actor={items:new Map()};
+  const plan={class:"wizard",max_spell_level:1,add:[{uuid:a.uuid,identifier:"test",level:1},{uuid:w.uuid,identifier:"test",level:1}],prepare:[]};
+  const result=await spellPlanAdmission(actor,[plan],{user:owner,resolve:async u=>u===a.uuid?a:w,listFor:()=>list});
+  assert.ok(result.diagnostics.some(x=>x.code==="spell_book_not_allowed"));
+  assert.equal(result.sources.size,1);
+  assert.equal(actor.items.size,0);
+  assert.equal(checkClassSpell({uuid:a.uuid,level:2,maxLevel:1,list}).status,S.FAIL);
+  assert.equal(checkClassSpell({uuid:spellRef("b"),level:1,maxLevel:1,list}).status,S.FAIL);
+  assert.equal(checkClassSpell({uuid:a.uuid,level:1,maxLevel:1}).status,S.UNKNOWN);
+  assert.equal(preparationContext({changes:true}).status,S.UNKNOWN);
+  assert.equal(preparationContext({changes:true,initialBuild:true}).status,S.OK);
+  assert.equal(preparationContext({changes:false}).status,S.OK);
+});
+test("native spell model: single-class progression and subclass registry, not combined slots",()=>{
+  const list={uuids:new Set([spellRef("a")])};
+  let used=null;
+  const registry={forType:(type,id)=>(used=[type,id],list)};
+  const models={spell:{key:"spell",slots:true,computeProgression:p=>{p.spell=3},calculateSlots:()=>({1:2,2:0})}};
+  const cls={system:{spellcasting:{type:"spell"}},subclass:{identifier:"eldritch-knight",system:{spellcasting:{progression:"third"}}}};
+  const fact=nativeSpellClassFacts({}, "fighter",cls,{registry,models});
+  assert.deepEqual(used,["subclass","eldritch-knight"]);
+  assert.equal(fact.maxLevel,1);
+});
+test("historical contract: explicit decisions, native automatic, recovered and conflicting",()=>{
+  assert.equal(operationHistory("decision").provenance,"USER_SELECTED");
+  assert.equal(operationHistory("recovered").historical_fidelity,"UNPROVEN");
+  assert.equal(operationHistory("dnd5e-automatic").historical_fidelity,"UNPROVEN");
+  assert.equal(historicalEvidence({values:[]}).provenance,"MISSING");
+  assert.equal(historicalEvidence({values:[1,2]}).provenance,"CONFLICTING");
+  assert.equal(historicalEvidence({values:[1]}).provenance,"INFERRED");
+  assert.equal(historicalEvidence({values:[1],exactSource:true,exactAdvancement:true,exactLevel:true,verifiedValue:true}).provenance,"RECORDED");
+});
+
+test("Wizard level-up learning uses native stage ceilings, not final spell slots",async()=>{
+  const {checkWizardAcquisition}=await import("../native-client/rules-spells.mjs");
+  const ceilings=[1,1,2];
+  assert.equal(checkWizardAcquisition({levels:[1,1,1,1,1,1,1,1,2,2],ceilings}).status,S.OK);
+  assert.equal(checkWizardAcquisition({levels:[1,1,1,1,1,1,1,2,2,2],ceilings}).status,S.FAIL);
+  assert.equal(checkWizardAcquisition({levels:[1,2],ceilings:[1,null,2]}).status,S.UNKNOWN);
+  assert.equal(checkWizardAcquisition({levels:Array(7).fill(1),ceilings:[1]}).status,S.FAIL);
+});
+test("rest eligibility uses prepared HP and hit dice, no mutation or self-certified timing",async()=>{
+  const {restEligibility}=await import("../native-client/rules-context.mjs");
+  const cls=(id,denomination,value)=>({id,system:{hd:{denomination,value}}});
+  const actor={system:{attributes:{hp:{value:1},hd:{classes:[cls("a","d8",2),cls("b","d10",1)]}}}};
+  const before=JSON.stringify(actor);
+  assert.equal(restEligibility(actor,{type:"short",hitDice:["a"],gm:true}).status,S.GM);
+  assert.equal(restEligibility(actor,{type:"short",hitDice:["a"],gm:true}).blocking,false);
+  assert.equal(restEligibility(actor,{type:"short",hitDice:["a"],gm:false}).blocking,true);
+  assert.equal(restEligibility(actor,{type:"short",hitDice:["a","a","a"],gm:true}).status,S.FAIL);
+  assert.equal(restEligibility(actor,{type:"long",hitDice:["a"],gm:true}).status,S.FAIL);
+  assert.equal(JSON.stringify(actor),before);
+  actor.system.attributes.hd.classes.push(cls("c","d8",1));
+  assert.equal(restEligibility(actor,{type:"short",hitDice:["a"],gm:true}).status,S.UNKNOWN);
+  actor.system.attributes.hp.value=0;
+  assert.equal(restEligibility(actor,{type:"long",gm:true}).status,S.FAIL);
+});
+
+test("reviewed catalogue requires pinned revision, unique exact aliases and correction evidence",async()=>{
+ const {catalogueEvidence}=await import("../native-client/rules-catalogue.mjs");
+ const entry={uuid:spellRef("a"),aliases:[spellRef("b")],type:"spell",edition:"2024",book:"XPHB",origin:"official",reviewRef:"review-1",contentDigest:"digest-1"};
+ const catalogue={schemaVersion:1,revision:"r1",entries:[entry]};
+ const check=(c=catalogue,u=spellRef("b"),type="spell",revision="r1")=>catalogueEvidence(c,u,type,{revision});
+ assert.equal(check().status,S.OK);
+ assert.equal(check(catalogue,spellRef("c")).status,S.UNKNOWN);
+ assert.equal(check(catalogue,spellRef("b"),"spell","r2").status,S.UNKNOWN);
+ assert.equal(check({...catalogue,entries:[entry,{...entry,uuid:spellRef("c")}]}).status,S.UNKNOWN);
+ assert.equal(check({...catalogue,entries:[{...entry,book:"WoW"}]}).status,S.FAIL);
+ assert.equal(check({...catalogue,entries:[{...entry,origin:"verified_correction"}]}).status,S.UNKNOWN);
+ assert.equal(check({...catalogue,entries:[{...entry,origin:"verified_correction",replaces:spellRef("d"),correctionReviewRef:"review-2"}]}).status,S.OK);
 });

@@ -1,3 +1,7 @@
+import { restEligibility } from "./rules-context.mjs";
+import { preparationContext } from "./rules-spells.mjs";
+import { refusal, admitOwned, admitDocument } from "./rules-admission.mjs";
+import { report } from "./rules-compliance.mjs";
 import { auditNativeEvidence } from "./rules-evidence.mjs";
 // Game actions run by dnd5e inside the headless client, with the caller's own Foundry session: the prepared-data read
 // model, rolls and checks, rests, activity use, damage application and item state (equipment, quantities, spell
@@ -264,6 +268,8 @@ async function rollInitiative(actor, { advantage, disadvantage }, { fail }) {
 async function rest({ actorId, type, hitDice = [], apply = true }, { fail }) {
   const actor = ownedActor(actorId);
   if (!["short", "long"].includes(type)) fail(`Unknown rest type: ${type}`);
+  const eligibility=restEligibility(actor,{type,hitDice,gm:game.user.isGM});
+  if(eligibility.diagnostics.some(d=>d.blocking && (apply || d.code!=="rest_context_unverified"))) return refusal(eligibility);
   const denominations = hitDice.map(id => {
     const cls = actor.items.get(id);
     if (cls?.type !== "class") fail(`Not a class of this actor: ${id}`);
@@ -304,7 +310,7 @@ async function rest({ actorId, type, hitDice = [], apply = true }, { fail }) {
     .map(([k, v]) => ({ key: k.split(".")[2], value: v }));
   const name = id => actor.items.get(id)?.name ?? id;
   return {
-    status: apply ? "rested" : "preview", rest: type, new_day: !!result.newDay,
+    status: apply ? "rested" : "preview", compliance:eligibility, rest: type, new_day: !!result.newDay,
     hp: { before: before.hp, after: apply ? hp() : { ...before.hp, value: data["system.attributes.hp.value"] ?? before.hp.value,
       temp: data["system.attributes.hp.temp"] ?? before.hp.temp } },
     hit_dice: { before: before.hit_dice, after: apply ? actor.system.attributes?.hd?.value ?? null : null,
@@ -424,6 +430,11 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, slot
   const actor = ownedActor(actorId);
   const item = actor.items.get(itemId);
   if (!item) fail("Item not found on this actor");
+  if(actor.type==="character" && item.type==="spell") {
+    const admission=await admitOwned(item,game.user,fromUuid);
+    if(admission.blocking)return refusal(admission);
+  }
+  if(!consume&&!game.user.isGM)fail("Only the GM may adjudicate use without consumption");
   const notes = [];
   if (!item.system.activities?.size) {
     if (targets.length || slot || slotLevel || activityRef !== undefined || castActivityRef !== undefined) fail("This item has no activity: dnd5e only posts its card");
@@ -716,7 +727,9 @@ async function editItems({ actorId, equipment = {}, prepared = {}, quantities = 
   const before = preparationOf(actor), after = preparationOf(clone);
   const over = after.filter(c => c.max !== null && c.prepared > c.max && c.prepared > (before.find(b => b.class === c.class)?.prepared ?? 0));
   if (over.length) fail(`More spells prepared than dnd5e's maximum: ${over.map(c => `${c.class} ${c.prepared}/${c.max}`).join(", ")}`);
-  if (!apply) return { status: "preview", changes, preparation: after };
+  const context=preparationContext({changes:changes.some(c=>c.field==="prepared")});
+  if(apply&&context.blocking)return refusal(report([context]));
+  if (!apply) return { status: "preview", changes, preparation: after, compliance:report([context]) };
   await actor.updateEmbeddedDocuments("Item", list);
   return { status: "committed", changes, preparation: preparationOf(actor) };
 }

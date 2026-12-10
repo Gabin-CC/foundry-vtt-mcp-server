@@ -1,0 +1,92 @@
+import {CLASSES,ID,ABILITIES,SKILLS,checkRow,documents} from "./character-qualification-core.mjs";
+import {createHash} from "node:crypto";
+import {isDeepStrictEqual as equal} from "node:util";
+export const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
+export const keys=[...CLASSES,...Array.from({length:8},(_,i)=>"R"+String(i+1).padStart(2,"0"))];
+const obj=v=>v&&typeof v==="object"&&!Array.isArray(v);
+const UUID=/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/;
+const allowed=new Set(["build_actor","progress_actor","complete_actor","edit_actor","give_loot"]);
+export function template(){
+  return {version:2,candidate_sha:null,checkout_sha:null,world_id:null,title:"[MCP TEST] Character qualification",origin:"http://127.0.0.1:30001",ui_user_id:null,mcp_user_id:null,catalogue_revision:null,run_id:null,approved_items:[],paths:keys.map(key=>({key,history:null,levels:Array.from({length:CLASSES.includes(key)?20:1},(_,i)=>({level:CLASSES.includes(key)?i+1:null,scenario:null,ui:[],mcp:[]}))}))};
+}
+export function fixtureName(m,key,side){return "[MCP TEST] "+m.run_id+" "+key+" "+side;}
+export function validate(m){
+  if(m?.version!==2||!(/^[a-z0-9-]{8,32}$/.test(m.run_id??""))||!(/^[a-f0-9]{40}$/.test(m.candidate_sha??""))||!(/^[a-f0-9]{40}$/.test(m.checkout_sha??""))||
+     !m.world_id||!m.title?.startsWith("[MCP TEST] ")||!/^http:\/\/127\.0\.0\.1:[1-9]\d{1,4}$/.test(m.origin??"")||new URL(m.origin).port==="30000"||
+     !ID.test(m.ui_user_id??"")||!ID.test(m.mcp_user_id??"")||m.ui_user_id===m.mcp_user_id||!m.catalogue_revision||
+     !Array.isArray(m.approved_items)||m.approved_items.some(u=>!UUID.test(u))||new Set(m.approved_items).size!==m.approved_items.length||!Array.isArray(m.paths)||!equal(m.paths.map(p=>p.key),keys))throw Error("Invalid private qualification manifest");
+  const historical=new Set();
+  for(const p of m.paths){
+    const cls=CLASSES.includes(p.key);
+    if(!Array.isArray(p.levels)||p.levels.length!==(cls?20:1))throw Error("Invalid path cardinality");
+    if(!cls){if(!ID.test(p.history?.actor_id??"")||historical.has(p.history.actor_id)||!Array.isArray(p.history.evidence)||!p.history.evidence.length)throw Error("Missing distinct historical evidence");historical.add(p.history.actor_id);}
+    for(const [i,l] of p.levels.entries()){
+      if(!Number.isInteger(l.level)||l.level<1||l.level>20||cls&&l.level!==i+1||
+        !obj(l.scenario?.decisions)||!Array.isArray(l.scenario.decisions.advancements)||!l.scenario.decisions.advancements.length||!Array.isArray(l.scenario.spells)||!Array.isArray(l.scenario.equipment)||
+        !Array.isArray(l.ui)||!l.ui.length||!Array.isArray(l.mcp)||!l.mcp.length)throw Error("Missing declared checkpoint inputs");
+      for(const a of l.ui){
+        if(!["click","dblclick","fill","select","check","uncheck","drag","wait"].includes(a.action)||typeof a.selector!=="string"||!a.selector||
+          a.action==="drag"&&typeof a.to!=="string")throw Error("Invalid UI action");
+      }
+      for(const [j,c] of l.mcp.entries()){
+        if(!allowed.has(c.tool)||!obj(c.args)||Object.keys(c.args).some(k=>["operation_id","apply","actor","name","choices_from","folder"].includes(k)))throw Error("Invalid public tool plan");
+        if(c.tool==="build_actor"&&(i!==0||j!==0||!Number.isInteger(c.args.level)||c.args.level<1||c.args.level>l.level||cls&&c.args.level!==1||
+          !["class_source","species_source","background_source"].every(k=>UUID.test(c.args[k]??""))))throw Error("Build must start with exact declared origin sources");
+        if(c.tool==="progress_actor"){
+          const owned=UUID.test(c.args.item??""),fresh=UUID.test(c.args.class_source??"");
+          if(owned===fresh||owned&&(!Number.isInteger(c.args.level)||c.args.level<2||c.args.level>20)||fresh&&c.args.level!==undefined||
+             cls&&(i===0||!owned||c.args.level!==l.level||c.args.item!==p.levels[0].mcp[0].args.class_source))throw Error("Class progress must use an exact declared source and one next level");
+        }
+        if(c.tool==="give_loot"){
+          const item=c.args.compendium_items?.[0];
+          if(Object.keys(c.args).some(k=>k!=="compendium_items")||!Array.isArray(c.args.compendium_items)||c.args.compendium_items.length!==1||
+             !m.approved_items.includes(item?.uuid)||Object.keys(item).some(k=>!["uuid","quantity"].includes(k))||item.quantity!==undefined&&item.quantity!==1)
+            throw Error("Gear must be one explicitly approved exact source");
+        }
+        if(c.tool==="edit_actor")for(const k of ["equipment","prepared_spells","quantities"])if(c.args[k]&&Object.keys(c.args[k]).some(u=>!UUID.test(u)))throw Error("Exact edit source required");
+      }
+      const progress=l.mcp.filter(c=>c.tool==="progress_actor");
+      if(i===0&&l.mcp[0].tool!=="build_actor"||cls&&i>0&&progress.length!==1||cls&&i===0&&progress.length||
+         !cls&&l.mcp[0].args.level+progress.length!==l.level)throw Error("Missing or repeated advancement");
+    }
+  }
+  return m;
+}
+export function assertReceipt(response,value,id){
+  const receipt=response?._meta?.["foundry/operation"];
+  if(response?.isError||receipt?.id!==id||receipt.status!=="acknowledged"||value?.outcome==="uncertain"||
+    value?.status!=="committed"||value?.actor?.partial||value?.native_completion?.requires_reconciliation!==false)
+    throw Error("Mutation not proven acknowledged; stop and reconcile");
+}
+const finite=x=>typeof x==="number"&&Number.isFinite(x);
+export function completePrepared(p){
+  return p&&["level","prof","hp_max","ac","initiative"].every(k=>finite(p[k]))&&
+    ABILITIES.every(k=>["value","mod","save"].every(f=>finite(p.abilities?.[k]?.[f]))&&typeof p.abilities[k].save_proficient==="boolean")&&
+    SKILLS.every(k=>["total","passive","proficient"].every(f=>finite(p.skills?.[k]?.[f])))&&
+    Array.isArray(p.classes)&&p.classes.length>0&&p.classes.every(c=>typeof c.identifier==="string"&&finite(c.levels))&&
+    Array.isArray(p.slots)&&p.slots.every(s=>typeof s.key==="string"&&finite(s.max))&&
+    Array.isArray(p.resources)&&p.resources.every(s=>typeof s.key==="string"&&finite(s.max))&&
+    Array.isArray(p.item_uses)&&p.item_uses.length>0&&p.item_uses.every(s=>typeof s.uuid==="string"&&(s.uses===null||finite(s.uses))&&Array.isArray(s.activities)&&s.activities.every(finite))&&
+    (p.spellcasting===null||Array.isArray(p.spellcasting)&&p.spellcasting.every(s=>typeof s.identifier==="string"&&finite(s.dc)&&finite(s.attack)&&(s.prepared===null||finite(s.prepared?.max)&&finite(s.prepared?.value))))&&
+    Array.isArray(p.weapon_proficiencies?.value)&&Array.isArray(p.weapon_proficiencies?.mastery)&&obj(p.movement)&&obj(p.defenses)&&obj(p.currency);
+}
+export function verifyCheckpoint(row,input){
+  // The target's prepared browser observation supplements, not replaces, the public MCP comparison.
+  const a=input.actualOracle,b=input.referenceOracle;
+  if(!a||!b||a.actor_id!==row.target_id||b.actor_id!==row.reference_id||a.actor_id===b.actor_id||
+    a.world_id!==input.worldId||b.world_id!==input.worldId||a.core!=="14.371"||b.core!=="14.371"||a.system!=="6.1.0"||b.system!=="6.1.0")
+    return {key:row.key,status:"BLOCKED",reasons:["missing_or_wrong_native_capture"]};
+  if(!completePrepared(a.prepared)||!completePrepared(b.prepared)||b.method!=="automated-native-ui"||a.method!=="native-browser-observation")return {key:row.key,status:"BLOCKED",reasons:["incomplete_or_misattributed_prepared_state"]};
+  const sheet=input.sheet;
+  if(sheet?.engine!=="native"||sheet._id!==row.target_id||sheet.pv_max_source!=="dnd5e"||sheet.niveau!==a.prepared.level||sheet.pv?.max!==a.prepared.hp_max||sheet.ca!==a.prepared.ac||sheet.bonus_maitrise!==a.prepared.prof)
+    return {key:row.key,status:"FAIL",reasons:["public_sheet_mismatch"]};
+  if(a.prepared.level!==input.level||b.prepared.level!==input.level)return {key:row.key,status:"FAIL",reasons:["checkpoint_level_mismatch"]};
+  return checkRow({...row,oracle:b},{actual:a.prepared,reference:b.prepared,actualDocs:input.actualDocs,referenceDocs:input.referenceDocs,audit:input.audit,comparison:input.comparison,unchanged:input.unchanged,historyDocs:input.historyDocs,historyObserved:input.historyObserved});
+}
+export function canonical(raw,catalogue,sources){
+  for(const i of raw.items??[]){
+    const u=i._stats?.compendiumSource, s=sources.get(u);
+    if(!s||s.type!==i.type||s.system?.source?.rules!=="2024")throw Error("Missing canonical installed source");
+  }
+  return documents(raw,catalogue);
+}
