@@ -346,3 +346,135 @@ test("character qualification consumes the actual loaded typed operator contract
  assert.throws(()=>documents(actor,cat,new Map([[uuid,{...raw,name:"tampered"}]])),/digest/);
  assert.throws(()=>documents(actor,{...cat,entries:[{...cat.entries[0],nativeProjection:null}]},sources),/not verified/);
 });
+
+import {encodeNativeValue,decodeNativeValue,nativeValueDigest,NATIVE_VALUE_FORMAT} from "../native-client/native-projection-values.mjs";
+import {nativeTypedProjection,nativeProjectionMatches} from "../native-client/native-projection-proof.mjs";
+
+test("typed native snapshots preserve undefined, missing, null, negative zero and literal tag-like values",()=>{
+ const value={undefinedProperty:undefined,array:[undefined,null,-0],literal:["undefined"],obj:Object.create(null)};
+ Object.defineProperty(value.obj,"__proto__",{value:undefined,enumerable:true});
+ const encoded=encodeNativeValue(value);
+ const restored=decodeNativeValue(JSON.parse(JSON.stringify(encoded)));
+ assert.ok(Object.hasOwn(restored,"undefinedProperty"));
+ assert.equal(restored.undefinedProperty,undefined);
+ assert.ok(Object.is(restored.array[2],-0));
+ assert.equal(Object.getPrototypeOf(restored.obj),null);
+ assert.ok(Object.hasOwn(restored.obj,"__proto__"));
+ assert.deepEqual(restored.literal,["undefined"]);
+ assert.equal(nativeValueDigest(restored),nativeValueDigest(value));
+ const variants=[{}, {x:undefined},{x:null},{x:0},{x:-0},{x:"undefined"},{x:["undefined"]}];
+ assert.equal(new Set(variants.map(nativeValueDigest)).size,variants.length);
+});
+test("unsupported native runtime objects are refused rather than flattened or silently ignored",()=>{
+ const cycle={};cycle.self=cycle;
+ const shared={};let accessorCalls=0;
+ const getter=Object.defineProperty({},"a",{enumerable:true,get(){accessorCalls++;return 1;}});
+ class Color extends Number {}
+ const hidden=Object.defineProperty({},"x",{value:1});
+ for(const value of [cycle,{a:shared,b:shared},getter,hidden,new Color(123),new Number(123),new Map(),new Set(),new Date(),NaN,Infinity,
+  [,,],Object.assign([],{extra:1}),{[Symbol("x")]:1},{fn(){}}])
+  assert.throws(()=>encodeNativeValue(value),/Unsupported/);
+ assert.equal(accessorCalls,0);
+ for(const malformed of [["number","01"],["undefined",null],["object",[["x",["null"]],["x",["undefined"]]]],["object",[["z",["null"]],["a",["null"]]]],["Color",1]])
+  assert.throws(()=>decodeNativeValue(malformed),/Unsupported/);
+});
+test("v2 typed projections require all exact reviewed differences and preserve identity across native activity arrays",()=>{
+ const source=structuredClone(raw);
+ source.system.activities.abc.optional=undefined;
+ const serialized=structuredClone(source);
+ const prepared=structuredClone(serialized);
+ prepared.system.activities=[{_id:"abc",...prepared.system.activities.abc}];
+ const p=nativeTypedProjection(exportRaw,source,serialized,prepared);
+ assert.ok(p.differences.some(d=>d.path.endsWith("/optional")&&d.before===null&&typeof d.after==="string"));
+ assert.ok(p.differences.some(d=>d.view==="prepared"&&d.path==="/system/activities"));
+ const record={valueFormat:p.valueFormat,snapshots:p.snapshots,mechanicalEquivalenceReviewed:true,reviewer:"synthetic",reviewRef:"synthetic",reviewedDifferences:p.differences.map(d=>({...d,reason:"synthetic test only"}))};
+ assert.throws(()=>qualifyNativeProjection(exportRaw,record),/evidence missing/);
+ const proof=qualifyNativeProjection(exportRaw,record,{typed:true});
+ assert.equal(proof.valueFormat,NATIVE_VALUE_FORMAT);
+ const doc={_source:source,toObject:fromSource=>fromSource===false?prepared:serialized};
+ assert.equal(nativeProjectionMatches(raw,doc,proof),true);
+ assert.equal(nativeProjectionMatches(raw,doc,{...proof,valueFormat:"unknown"}),false);
+ assert.throws(()=>qualifyNativeProjection(exportRaw,{...record,reviewedDifferences:record.reviewedDifferences.slice(1)},{typed:true}),/review mismatch/);
+ delete source.system.activities.abc.optional;
+ assert.equal(nativeProjectionMatches(raw,doc,proof),false);
+ prepared.system.activities[0]._id="different";
+ assert.throws(()=>nativeTypedProjection(raw,source,serialized,prepared),/identity changed/);
+ prepared.system.activities[0]._id="abc";
+ serialized.system.activities.abc._id="conflict";
+ assert.throws(()=>nativeTypedProjection(raw,source,serialized,prepared),/Conflicting activity identity/);
+});
+test("operator manifest v2 binds typed snapshots and review while refusing version mixing and live drift",async t=>{
+ const f=await fixture(t);
+ const manifest=JSON.parse(await fs.readFile(path.join(f.dir,"native.json"),"utf8"));
+ const old=manifest.entries[0];
+ f.doc._source.system.activities.abc.optional=undefined;
+ const p=nativeTypedProjection(exportRaw,f.doc._source,f.doc.toObject(),f.doc.toObject(false));
+ const {source,serialized,prepared,...rest}=old;
+ manifest.entries[0]={...rest,valueFormat:p.valueFormat,snapshots:p.snapshots,
+  reviewedDifferences:p.differences.map(d=>({...d,reason:"synthetic only"}))};
+ const save=async()=>{f.operator.files.nativeProjection=await f.save("native.json",manifest);await f.write();};
+ await save();
+ await assert.rejects(loadNativeCatalogue(f.world_id,f.filename),/evidence missing/);
+ manifest.schema="native-mechanical-projection-v2";
+ await save();
+ const cat=await loadNativeCatalogue(f.world_id,f.filename);
+ assert.equal(cat.entries[0].nativeProjection.valueFormat,NATIVE_VALUE_FORMAT);
+ // Synthetic transport should send the unchanged raw server document, not the native view.
+ await verifyNativeObservation({runtime:f.runtime,user:f.user,uuid,doc:f.doc,entry:cat.entries[0],read:async()=>structuredClone(raw)});
+ f.doc._source.system.activities.abc.optional=null;
+ await assert.rejects(verifyNativeObservation({runtime:f.runtime,user:f.user,uuid,doc:f.doc,entry:cat.entries[0],read:async()=>structuredClone(raw)}),/Native projection unqualified/);
+ manifest.entries[0].snapshots.source=["object",[["bad",["unknown"]]]];
+ await save();
+ await assert.rejects(loadNativeCatalogue(f.world_id,f.filename),/Unsupported/);
+});
+
+import {captureNativeProjectionEvidence} from "../native-client/native-projection-proof.mjs";
+test("operator capture reports typed failures and identity differences without creating a review",()=>{
+ const source=structuredClone(raw),serialized=structuredClone(raw),prepared=structuredClone(raw);
+ source.system.activities.abc.optional=undefined;
+ serialized.system.activities.abc.optional=undefined;
+ prepared.effects[0].tint=new Number(0x123456);
+ const blocked=captureNativeProjectionEvidence(raw,source,serialized,prepared);
+ assert.equal(blocked.status,"blocked");
+ assert.equal(blocked.runtimeAdmission,false);
+ assert.deepEqual(blocked.issues,[{view:"prepared",reason:"non_plain_prototype",path:"/effects/0/tint"}]);
+ delete prepared.effects[0].tint;
+ prepared.system.activities={changed:{type:"damage"}};
+ const identity=captureNativeProjectionEvidence(raw,source,serialized,prepared);
+ assert.deepEqual(identity.issues,[{view:"prepared",reason:"mechanics_identity_changed",category:"activities",missing:["abc"],added:["changed"]}]);
+ prepared.system.activities=structuredClone(raw.system.activities);
+ const pending=captureNativeProjectionEvidence(raw,source,serialized,prepared);
+ assert.equal(pending.status,"pending_independent_review");
+ assert.equal(pending.mechanicalEquivalenceReviewed,false);
+ assert.equal(pending.runtimeAdmission,false);
+ assert.ok(pending.snapshots.source);
+ assert.throws(()=>qualifyNativeProjection(raw,pending,{typed:true}),/evidence missing/);
+});
+
+import {AdvancementSession} from "../native-client/advancement-driver.mjs";
+import {checkOwnedSpellMechanics} from "../native-client/source-policy.mjs";
+test("unsupported native clone snapshot fails closed in the synchronous completion hook",async()=>{
+ const item={id:"synthetic",_source:{unexpected:new Number(1)}};
+ const actor={items:[],canUserModify:()=>true};
+ const original=globalThis.game;
+ globalThis.game={user:{id:"synthetic"}};
+ try{
+  const session=new AdvancementSession({actor,commit:true});
+  assert.equal(session.onPreComplete({actor,clone:{items:[item]}},{}),false);
+  assert.deepEqual(await session.done,{status:"invalid_decision",errors:["native_completion_snapshot_unsupported"]});
+  assert.equal(session.failed,true);
+  assert.equal(session.completionProof,undefined);
+ }finally{globalThis.game=original;}
+});
+test("owned spell v2 comparison preserves undefined and still rejects unsupported mechanics",()=>{
+ const a=structuredClone(raw),b=structuredClone(raw);
+ a.system.activities.abc.optional=undefined;b.system.activities.abc.optional=undefined;
+ const item={_source:a},source={_source:b};
+ assert.equal(checkOwnedSpellMechanics(item,source),false);
+ assert.equal(checkOwnedSpellMechanics(item,source,{typed:true}),true);
+ delete a.system.activities.abc.optional;
+ assert.equal(checkOwnedSpellMechanics(item,source,{typed:true}),false);
+ a.system.activities.abc.optional=undefined;
+ a.effects[0].tint=new Number(0x123456);
+ assert.equal(checkOwnedSpellMechanics(item,source,{typed:true}),false);
+});
