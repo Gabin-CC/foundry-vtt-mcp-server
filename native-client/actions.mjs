@@ -438,12 +438,12 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
     const d=await checkRuntimeOwned(current,game.user,fromUuid,itemDomain);
     if(d.blocking)throw new Error("Runtime provenance: "+d.code);
   };
-  if(actor.type==="character"||item.type==="spell"||exactOwnedRef(item))await verifyItem(item);
+  await verifyItem(item);
   if(!consume&&!game.user.isGM)fail("Only the GM may adjudicate use without consumption");
   const notes = [];
   if (!item.system.activities?.size) {
     if (targets.length || slot || slotLevel || activityRef !== undefined || castActivityRef !== undefined || enchantmentProfile !== undefined || enchantmentItem !== undefined || orderSize !== undefined || orderQuote !== undefined || transformProfile !== undefined) fail("This item has no activity: dnd5e only posts its card");
-    if(actor.type==="character"||item.type==="spell"||exactOwnedRef(item))await verifyItem(item);
+    await verifyItem(item);
     const card = await item.displayCard({});
     return { status: "card", item: item.name, message: card?.id ?? null };
   }
@@ -468,7 +468,7 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
     if(plan.result) return plan.result;
     if(!actor.isOwner || !item.isOwner || !activity.canUse) fail("Facility order changed before use");
     const usage={...plan.usage,subsequentActions:false,create:{measuredTemplate:false}};
-    if(actor.type==="character"||exactOwnedRef(item))await verifyItem(item);
+    await verifyItem(item);
     const outcome=await activity.use(usage,{configure:false},{create:true});
     const message=outcome?.message;
     if(!message?.id || message.system.order!==activity.order || message.system.costs?.days!==plan.usage.costs.days || message.system.costs?.gold!==plan.usage.costs.gold) fail("Native order outcome uncertain; inspect Foundry before retrying");
@@ -492,7 +492,7 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
     castPlan = await planCastSpell(activity, actor);
     spell = castPlan.spell;
     const linkedProof=await checkRuntimeOwned(spell,game.user,fromUuid,"spells");
-    if(linkedProof.blocking||exactOwnedRef(spell)!==activity.spell.uuid)fail("Linked spell mechanics or source unverified: "+linkedProof.code);
+    if(linkedProof.blocking||exactOwnedRef(spell)!==activity.spell.uuid||spell.flags?.dnd5e?.cachedFor!==activity.relativeUUID)fail("Linked spell mechanics or source unverified: "+linkedProof.code);
     const linked = selectActivity(spell, castActivityRef, { parent: activity, cached: castPlan.cached });
     if (linked.result) return linked.result;
     effective = linked.activity;
@@ -530,10 +530,10 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
     const uuid=activity.spell.uuid;
     assertRuntimeSource(await fromUuid(uuid),uuid,game.user,"spells","spell");
     const proof=await checkRuntimeOwned(current,game.user,fromUuid,"spells");
-    if(proof.blocking||exactOwnedRef(current)!==uuid)fail("Linked spell proof changed: "+proof.code);
+    if(proof.blocking||exactOwnedRef(current)!==uuid||current.flags?.dnd5e?.cachedFor!==activity.relativeUUID)fail("Linked spell proof changed: "+proof.code);
   };
   const invoke = async () => {
-    if(actor.type==="character"||item.type==="spell"||exactOwnedRef(item))await verifyItem(item);
+    await verifyItem(item);
     if(spell)await verifyCast(spell);
     if (!actor.isOwner||!item.isOwner||!activity.canUse)fail("Native activity permission changed");
     return activity.use(usage, { configure: false }, { create: true, data: { system: { targets: descriptors } } });
