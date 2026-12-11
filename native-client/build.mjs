@@ -1,5 +1,5 @@
 import {nativeSpellClassFacts} from "./rules-spells.mjs";
-import {admitDocument} from "./rules-admission.mjs";
+import {runtimeAdmissionReport as admitDocument,assertRuntimeSource} from "./source-policy.mjs";
 // New character built like a user would in Foundry: a blank actor, then the species, the background and the class
 // dropped from compendiums, dnd5e's AdvancementManager asking its choices at each step, then the class levels and
 // the class spellbook. Nothing about the rules is decided here: the steps, options and checks are dnd5e's.
@@ -27,7 +27,7 @@ async function source(uuid, type) {
   if (!doc?.pack || doc.uuid!==uuid || doc.type !== type || !doc.testUserPermission(game.user, "OBSERVER")) throw new Error(`${type} source unavailable`);
   const declaration=sourceDeclaration(doc,uuid,game.user);
   if(declaration.blocking)throw Object.assign(new Error(declaration.code),{compliance:declaration});
-  const admission=admitDocument(doc,uuid,game.user,type);
+  const admission=await admitDocument(doc,uuid,game.user,type);
   if(admission.blocking)throw new Error(admission.diagnostics.filter(d=>d.blocking).map(d=>d.code).join(", "));
   if (!doc.system.advancement?.size) {
     throw new Error(`${doc.name} has no native advancements (importer-only content): choose a source that dnd5e can apply.`);
@@ -47,13 +47,13 @@ async function linkSpecies(actor, { persisted }) {
 }
 
 function steps({ species, background, cls, level }) {
-  const fresh = doc => game.items.fromCompendium(doc);
+  const fresh = async doc => game.items.fromCompendium(await assertRuntimeSource(doc,doc.uuid,game.user,"sources",doc.type));
   const list = [];
-  if (species) list.push({ stage: "species", start: actor => manager().forNewItem(actor, fresh(species), options) });
-  if (background) list.push({ stage: "background", start: actor => manager().forNewItem(actor, fresh(background), options) });
-  list.push({ stage: "class 1", start: actor => { const data = fresh(cls); data.system.levels = 1; return manager().forNewItem(actor, data, options); } });
-  for (let l = 2; l <= level; l++) list.push({ stage: `class ${l}`, start: actor => manager().forLevelChange(actor,
-    actor.items.find(i => i.type === "class" && i.system.identifier === cls.system.identifier).id, 1, options) });
+  if (species) list.push({ stage: "species", start: async actor => manager().forNewItem(actor, await fresh(species), options) });
+  if (background) list.push({ stage: "background", start: async actor => manager().forNewItem(actor, await fresh(background), options) });
+  list.push({ stage: "class 1", start: async actor => { const data = await fresh(cls); data.system.levels = 1; return manager().forNewItem(actor, data, options); } });
+  for (let l = 2; l <= level; l++) list.push({ stage: `class ${l}`, start: async actor => { await assertRuntimeSource(cls,cls.uuid,game.user,"sources","class"); return manager().forLevelChange(actor,
+    actor.items.find(i => i.type === "class" && i.system.identifier === cls.system.identifier).id, 1, options); } });
   return list;
 }
 
@@ -100,7 +100,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   const previewKeys = new Map();   // step keys of repeated documents, numbered across the whole build (stepKey)
   for (const step of plan) {
     const session = new AdvancementSession({ actor, decisions: advancementChoices, allowUnused: true, recover: answer, keys: previewKeys });
-    const r = await session.run(() => step.start(actor).render(true));
+    const r = await session.run(async () => (await step.start(actor)).render(true));
     for (const a of r.applied ?? []) if (a.source === "recovered") {
       advancementChoices[a.key] = a.value;
       recovered.push({ stage: step.stage, key: a.key, type: a.type, item: a.item, level: a.level, value: a.value, history:a.history });
@@ -136,6 +136,8 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   if (!apply) return withRecovered({ status: "preview", compliance, stages, sheet: summary, spellbook: book.plan, ...(warnings.length ? { warnings } : {}) });
 
   // Commit: the real actor, the same decisions, through dnd5e.
+  for(const doc of [docs.cls,docs.species,docs.background].filter(Boolean)) await assertRuntimeSource(await fromUuid(doc.uuid),doc.uuid,game.user,"sources",doc.type);
+  if(!game.user.can("ACTOR_CREATE"))throw new Error("Actor creation permission changed");
   const created = await Actor.implementation.create(data);
   const commitKeys = new Map(), committedWizardCeilings=[];
   let commitStage="creation";
@@ -143,7 +145,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   for (const step of plan) {
     commitStage=step.stage;
     const session = new AdvancementSession({ actor: created, decisions: advancementChoices, commit: true, allowUnused: true, keys: commitKeys });
-    const r = await session.run(() => step.start(created).render(true));
+    const r = await session.run(async () => (await step.start(created)).render(true));
     if (r.status !== "committed") {
       return { status: "error", stage: step.stage, error: `${r.status} ${r.error ?? r.errors?.join("; ") ?? ""}`.trim(),
         actor: { id: created.id, name: created.name, partial: true } };

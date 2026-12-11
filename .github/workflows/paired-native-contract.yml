@@ -1,0 +1,38 @@
+name: Paired native contract
+on:
+  push:
+    branches: [integration/native-first-proof-qualification]
+  pull_request:
+    branches: [integration/native-first-final-after-185]
+permissions:
+  contents: read
+jobs:
+  paired:
+    if: github.event_name == 'push' || github.head_ref == 'integration/native-first-proof-qualification'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+        locale: [fr, en]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Gabin-CC/foundry-ai-agent
+          ref: 2f8950360dcd0bb76ffec2cf813ea5f9b5628794
+          path: .paired-agent
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci --ignore-scripts
+      # Both projects use SDK 1.32.2. The gateway imports only this SDK and
+      # its own modules. No OpenCode, agent dependency install or live Foundry.
+      - run: ln -s ../node_modules .paired-agent/node_modules
+      - run: node --test scripts/test-paired-agent-contract.mjs
+        env:
+          MCP_LOCALE: ${{ matrix.locale }}
+          PAIRED_AGENT_CHECKOUT: .paired-agent

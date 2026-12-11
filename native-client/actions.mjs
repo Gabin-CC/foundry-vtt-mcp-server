@@ -1,6 +1,7 @@
 import { restEligibility } from "./rules-context.mjs";
 import { preparationContext } from "./rules-spells.mjs";
-import { refusal, admitOwned, admitDocument } from "./rules-admission.mjs";
+import { refusal } from "./rules-admission.mjs";
+import {runtimeOwnedReport as admitOwned,runtimeAdmissionReport as admitDocument,checkRuntimeOwned,assertRuntimeSource,exactOwnedRef} from "./source-policy.mjs";
 import { report } from "./rules-compliance.mjs";
 import { auditNativeEvidence } from "./rules-evidence.mjs";
 // Game actions run by dnd5e inside the headless client, with the caller's own Foundry session: the prepared-data read
@@ -432,14 +433,17 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
   const actor = ownedActor(actorId);
   const item = actor.items.get(itemId);
   if (!item) fail("Item not found on this actor");
-  if(actor.type==="character" && item.type==="spell") {
-    const admission=await admitOwned(item,game.user,fromUuid);
-    if(admission.blocking)return refusal(admission);
-  }
+  const itemDomain=item.type==="spell"?"spells":["weapon","equipment","consumable","tool","loot","container"].includes(item.type)?"equipment":"grants";
+  const verifyItem=async current=>{
+    const d=await checkRuntimeOwned(current,game.user,fromUuid,itemDomain);
+    if(d.blocking)throw new Error("Runtime provenance: "+d.code);
+  };
+  await verifyItem(item);
   if(!consume&&!game.user.isGM)fail("Only the GM may adjudicate use without consumption");
   const notes = [];
   if (!item.system.activities?.size) {
     if (targets.length || slot || slotLevel || activityRef !== undefined || castActivityRef !== undefined || enchantmentProfile !== undefined || enchantmentItem !== undefined || orderSize !== undefined || orderQuote !== undefined || transformProfile !== undefined) fail("This item has no activity: dnd5e only posts its card");
+    await verifyItem(item);
     const card = await item.displayCard({});
     return { status: "card", item: item.name, message: card?.id ?? null };
   }
@@ -464,6 +468,7 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
     if(plan.result) return plan.result;
     if(!actor.isOwner || !item.isOwner || !activity.canUse) fail("Facility order changed before use");
     const usage={...plan.usage,subsequentActions:false,create:{measuredTemplate:false}};
+    await verifyItem(item);
     const outcome=await activity.use(usage,{configure:false},{create:true});
     const message=outcome?.message;
     if(!message?.id || message.system.order!==activity.order || message.system.costs?.days!==plan.usage.costs.days || message.system.costs?.gold!==plan.usage.costs.gold) fail("Native order outcome uncertain; inspect Foundry before retrying");
@@ -482,12 +487,12 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
   }
   if (activity.type === "cast") {
     if (game.system.version !== "6.1.0") fail("Linked activity adapter requires dnd5e 6.1.0");
-    if (actor.type === "character") {
-      const admission = admitDocument(await fromUuid(activity.spell.uuid), activity.spell.uuid, game.user, "spell");
-      if (admission.blocking) return refusal(admission);
-    }
+    const admission = await admitDocument(await fromUuid(activity.spell.uuid), activity.spell.uuid, game.user, "spell","spells");
+    if (admission.blocking) return refusal(admission);
     castPlan = await planCastSpell(activity, actor);
     spell = castPlan.spell;
+    const linkedProof=await checkRuntimeOwned(spell,game.user,fromUuid,"spells");
+    if(linkedProof.blocking||exactOwnedRef(spell)!==activity.spell.uuid||spell.flags?.dnd5e?.cachedFor!==activity.relativeUUID)fail("Linked spell mechanics or source unverified: "+linkedProof.code);
     const linked = selectActivity(spell, castActivityRef, { parent: activity, cached: castPlan.cached });
     if (linked.result) return linked.result;
     effective = linked.activity;
@@ -521,12 +526,24 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
     if (current.result || current.target !== enchantPlan.target) fail("Native enchantment changed before use");
   }
   if(formPlan && (await planForm(activity,actor,transformProfile,game.user)).result) fail("Native form changed before use");
-  const invoke = () => activity.use(usage, { configure: false }, { create: true, data: { system: { targets: descriptors } } });
+  const verifyCast=async current=>{
+    const uuid=activity.spell.uuid;
+    await assertRuntimeSource(await fromUuid(uuid),uuid,game.user,"spells","spell");
+    const proof=await checkRuntimeOwned(current,game.user,fromUuid,"spells");
+    if(proof.blocking||exactOwnedRef(current)!==uuid||current.flags?.dnd5e?.cachedFor!==activity.relativeUUID)fail("Linked spell proof changed: "+proof.code);
+  };
+  const invoke = async () => {
+    await verifyItem(item);
+    if(spell)await verifyCast(spell);
+    if (!actor.isOwner||!item.isOwner||!activity.canUse)fail("Native activity permission changed");
+    return activity.use(usage, { configure: false }, { create: true, data: { system: { targets: descriptors } } });
+  };
   if (spell && (castPlan.cached ? ownedCachedSpell(activity, actor) !== spell : !!activity.cachedSpell)) fail("Native cached spell changed before use");
   const actual = () => ownedCachedSpell(activity, actor);
   const results = spell ? await withNativeCastChoice(dnd5e.applications.activity.ActivityChoiceDialog, spell, effective, invoke, registerCleanup, {
     resolveActual: actual, validate: async current => {
       if (!actor.isOwner || !item.isOwner || !activity.canUse) fail("Native Cast permission or availability changed");
+      await verifyCast(current.item);
       if (usage.spell?.slot && (!current.requiresSpellSlot || !(await slotOptions(current, usage)).includes(usage.spell.slot))) fail("Native linked spell slot changed before use");
     }
   }) : await invoke();
@@ -777,6 +794,7 @@ async function editItems({ actorId, equipment = {}, prepared = {}, quantities = 
   for (const [id, on] of Object.entries(prepared)) {
     const item = get(id);
     if (item.type !== "spell") fail(`${item.name} is not a spell`);
+    const proof=await checkRuntimeOwned(item,game.user,fromUuid,"spells");if(proof.blocking)fail(proof.code);
     if (item.system.prepared === ALWAYS) fail(`${item.name} is always prepared`);
     if (!(item.system.level > 0) || !CONFIG.DND5E.spellcasting?.[item.system.method]?.prepares) {
       fail(`${item.name} is not prepared through its spellcasting method`);
@@ -794,6 +812,8 @@ async function editItems({ actorId, equipment = {}, prepared = {}, quantities = 
   const context=preparationContext({changes:changes.some(c=>c.field==="prepared")});
   if(apply&&context.blocking)return refusal(report([context]));
   if (!apply) return { status: "preview", changes, preparation: after, compliance:report([context]) };
+  for(const u of list){const current=actor.items.get(u._id);const domain=current?.type==="spell"?"spells":"equipment";const proof=await checkRuntimeOwned(current,game.user,fromUuid,domain);if(proof.blocking)fail(proof.code);}
+  if(!actor.canUserModify(game.user,"update"))fail("Actor permission changed");
   await actor.updateEmbeddedDocuments("Item", list);
   return { status: "committed", changes, preparation: preparationOf(actor) };
 }

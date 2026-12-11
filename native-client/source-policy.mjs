@@ -1,30 +1,131 @@
-// Integration glue for Agent 2's read-only provenance predicates; no rule calculator.
-import {checkProvenance,STATUS} from "./rules-compliance.mjs";
+// Server-owned proof catalogue is checked in the caller's native client at each use.
+import {STATUS,report} from "./rules-compliance.mjs";
+import {checkRawItemProof,rawItemDigest} from "./workspace-proof-preflight.mjs";
+import {verifyNativeObservation} from "./native-projection-proof.mjs";
 const OLD=new Set(["dnd5e.classes","dnd5e.subclasses","dnd5e.races","dnd5e.backgrounds","dnd5e.classfeatures","dnd5e.spells","dnd5e.items","dnd5e.monsterfeatures"]);
-let catalogue=null, approved=new Map();
-export function setNativeCatalogue(value,worldId){
-  if(value!==null && (value?.version!==1||value.world_id!==worldId||!Array.isArray(value.entries)))throw new Error("Native catalogue world mismatch.");
-  catalogue=value;approved=new Map((value?.entries??[]).map(e=>[e.uuid,e]));
+const UUID=/^Compendium\.([^.]+)\.([^.]+)\.Item\.([A-Za-z0-9]{16})$/;
+const SHA=/^[a-f0-9]{64}$/;
+let catalogue=null, approved=new Map(),boundIdentity=null;
+const diagnostic=(code,status=STATUS.UNKNOWN,extra={})=>({code,status,blocking:status!==STATUS.OK,...extra});
+export function setNativeCatalogue(value,worldId,identity=null){
+  catalogue=null;approved.clear();boundIdentity=null;
+  if(value!==null && (value?.version!==2||value.world_id!==worldId||!SHA.test(value.revision??"")||!Array.isArray(value.entries)||!value.coverage))throw new Error("Native operator catalogue required for this world.");
+  catalogue=value;boundIdentity=identity;approved=new Map((value?.entries??[]).map(e=>[e.uuid,e]));
+  if(value&&approved.size!==value.entries.length){catalogue=null;approved.clear();throw new Error("Duplicate operator catalogue UUID.");}
 }
 export function nativeCatalogueRevision(){return catalogue?.revision??null;}
 export function sourceDeclaration(doc,uuid,user){
-  if(!doc?.pack||doc.uuid!==uuid||!doc.testUserPermission?.(user,"OBSERVER"))return {code:"exact_source_unavailable",status:STATUS.UNKNOWN,blocking:true};
+  if(!doc?.pack||doc.uuid!==uuid||!doc.testUserPermission?.(user,"OBSERVER"))return diagnostic("exact_source_unavailable");
   const edition=doc._source?.system?.source?.rules;
-  if(edition==="2014"||OLD.has(typeof doc.pack==="string"?doc.pack:doc.pack?.collection))return {code:"source_legacy_edition",status:STATUS.FAIL,blocking:true};
-  if(edition!=="2024")return {code:"source_edition_unverified",status:STATUS.UNKNOWN,blocking:true};
-  return {code:"source_edition_declared",status:STATUS.OK,blocking:false,scope:"declared_native_metadata_only"};
+  if(edition==="2014"||OLD.has(typeof doc.pack==="string"?doc.pack:doc.pack?.collection))return diagnostic("source_legacy_edition",STATUS.FAIL);
+  if(edition!=="2024")return diagnostic("source_edition_unverified");
+  return diagnostic("source_edition_declared",STATUS.OK,{scope:"declared_native_metadata_only"});
+}
+export function covered(uuid,domain){
+  const c=catalogue?.coverage?.[domain];
+  return c?.status==="reviewed_complete"&&c.uuids.includes(uuid);
 }
 export function reviewedSpellCandidate(uuid){
-  const e=approved.get(uuid);
-  return !!e&&checkProvenance({requestedUuid:uuid,resolvedUuid:uuid,edition:e.edition,kind:"spell",evidence:e,book:e.book}).status===STATUS.OK;
+  return approved.get(uuid)?.type==="spell"&&covered(uuid,"spells");
 }
-export function checkReviewedSpell(doc,uuid,user){
+async function checkOne(doc,uuid,user,domain,runtime,expectedType){
   const declared=sourceDeclaration(doc,uuid,user);
   if(declared.blocking)return declared;
+  const m=UUID.exec(uuid??"");
+  if(!catalogue||runtime?.world?.id!==catalogue.world_id||runtime.user!==user||
+     (!boundIdentity||user?.id!==boundIdentity.userId||Number(user.role)!==Number(boundIdentity.role)||!SHA.test(boundIdentity.profileDigest??"")||boundIdentity.profileDigest!==catalogue.profileDigest)||
+     (runtime.version??runtime.release?.version)!==catalogue.foundryVersion||runtime.system?.version!==catalogue.systemVersion)
+     return diagnostic("operator_catalogue_context_unverified");
+  if(!m||!runtime.packs?.get(m[1]+"."+m[2])?.testUserPermission?.(user,"OBSERVER"))
+     return diagnostic("source_pack_permission");
+  if(expectedType&&doc.type!==expectedType)return diagnostic("source_type_mismatch",STATUS.FAIL);
   const e=approved.get(uuid);
-  if(doc.type!=="spell")return {code:"source_type_mismatch",status:STATUS.FAIL,blocking:true};
-  return checkProvenance({requestedUuid:uuid,resolvedUuid:doc.uuid,edition:doc._source?.system?.source?.rules,kind:"spell",evidence:e,book:e?.book});
+  if(!e||!Object.hasOwn(e,"exportKey")||!covered(uuid,domain)||(doc.type==="spell"&&!covered(uuid,"spells")))
+     return diagnostic("source_not_reviewed_in_domain");
+  if(!e.nativeProjection||!Array.isArray(e.exportEffectKeys))return diagnostic("native_projection_unqualified");
+  const revision=catalogue,identity=boundIdentity;
+  let serverRaw;
+  try{serverRaw=await verifyNativeObservation({runtime,user,uuid,doc,entry:e});}
+  catch(error){return diagnostic(error.proofCode??"server_raw_read_unverified");}
+  if(catalogue!==revision||boundIdentity!==identity||runtime.user!==user||Number(user.role)!==Number(identity.role)||
+     !runtime.packs?.get(m[1]+"."+m[2])?.testUserPermission?.(user,"OBSERVER"))
+    return diagnostic("source_context_changed");
+  const proof=checkRawItemProof({doc,entry:e,requestedUuid:uuid,user,serverRaw});
+  if(proof.status!=="raw_consistent")return diagnostic(proof.reason,proof.status==="refused"?STATUS.FAIL:STATUS.UNKNOWN);
+  return diagnostic("runtime_source_verified",STATUS.OK,{scope:"server_raw_and_reviewed_native_projection_observed_not_cas",runtimeAdmission:true,revision:catalogue.revision});
 }
-export function sourceRefusal(diagnostic){
-  return {status:"invalid_decision",compliance:{status:diagnostic.status,blocking:true,scope:"evaluated_constraints_only",diagnostics:[diagnostic]},errors:[diagnostic.code]};
+// Each admission reads the server using the caller session. Index-only data cannot qualify.
+export async function checkRuntimeSource(doc,uuid,user,domain="sources",expectedType,runtime=globalThis.game){
+  const result=await checkOne(doc,uuid,user,domain,runtime,expectedType);
+  if(result.blocking)return result;
+  const e=approved.get(uuid);
+  if(!e)return diagnostic("source_context_changed");
+  if(e.origin==="verified_correction"){
+    const old=approved.get(e.replaces),m=UUID.exec(e.replaces??"");
+    const pack=m&&runtime.packs?.get(m[1]+"."+m[2]);
+    let original;try{original=await pack?.getDocument?.(m[3])??pack?.get?.(m[3]);}catch{}
+    if(old?.origin!=="official"||old.contentDigest!==e.originalContentDigest||old.type!==e.type||old.edition!==e.edition||old.book!==e.book||
+       (await checkOne(original,e.replaces,user,domain,runtime,e.type)).blocking)
+       return diagnostic("correction_original_live_unverified");
+  }
+  return result;
+}
+export function checkReviewedSpell(doc,uuid,user){return checkRuntimeSource(doc,uuid,user,"spells","spell");}
+export async function assertRuntimeSource(doc,uuid,user,domain,expectedType,runtime){
+ const d=await checkRuntimeSource(doc,uuid,user,domain,expectedType,runtime);
+ if(d.blocking)throw new Error("Runtime provenance: "+d.code);
+ return doc;
+}
+export function exactOwnedRef(item){
+ const refs=[...new Set([item?._stats?.compendiumSource,item?.flags?.dnd5e?.sourceId].filter(Boolean))];
+ return refs.length===1&&UUID.test(refs[0])?refs[0]:null;
+}
+// Explicitly allowed class-spell acquisition state from spellbook.mjs. Everything else in
+// raw system, effects and flags is checked. No activity/effect/description normalization.
+function spellMechanics(raw){
+ const system={...raw?.system};
+ for(const k of ["sourceItem","method","prepared"])delete system[k];
+ const flags={...raw?.flags};
+ if(flags.dnd5e){
+   flags.dnd5e={...flags.dnd5e};
+   for(const k of ["sourceId","advancementOrigin","advancementRoot","cachedFor"])delete flags.dnd5e[k];
+   if(!Object.keys(flags.dnd5e).length)delete flags.dnd5e;
+ }
+ return {type:raw?.type,system,effects:raw?.effects??[],flags};
+}
+export function checkOwnedSpellMechanics(item,source){
+ try{
+   const a=item._source.system,b=source._source.system;
+   // Method/sourceItem changes affect consumption and are not an unrestricted exception.
+   // Only the explicit native class acquisition workflow may change these two fields.
+   if(a.method!==b.method||a.sourceItem!==b.sourceItem){
+     const m=/^class:([^:]+)$/.exec(a.sourceItem??"");
+     const cls=m&&item.parent?.spellcastingClasses?.[m[1]];
+     const sc=cls?.spellcasting??cls?.system?.spellcasting;
+     if(!cls||a.method!==sc?.type)return false;
+   }
+   if(a.prepared!==b.prepared&&!Object.values(globalThis.CONFIG?.DND5E?.spellPreparationStates??{}).some(s=>s.value===a.prepared))return false;
+   return rawItemDigest(spellMechanics(item._source))===rawItemDigest(spellMechanics(source._source));
+ }
+ catch{return false;}
+}
+export async function checkRuntimeOwned(item,user,resolve,domain="sources",{spellMechanicsRequired=true}={}){
+ const uuid=exactOwnedRef(item);
+ if(!uuid||!item?.isOwner)return diagnostic("embedded_source_or_permission_unverified");
+ let doc;try{doc=await resolve(uuid);}catch{}
+ const d=await checkRuntimeSource(doc,uuid,user,domain,item.type);
+ if(d.blocking)return d;
+ if(item.system?.identifier!==doc.system?.identifier||
+    (item.type==="spell"&&(item.system?.level!==doc.system?.level||(spellMechanicsRequired&&!checkOwnedSpellMechanics(item,doc)))))
+   return diagnostic("embedded_mechanics_unverified",STATUS.UNKNOWN);
+ return d;
+}
+export function sourceRefusal(d){
+ return {status:"invalid_decision",compliance:{status:d.status,blocking:true,scope:"evaluated_constraints_only",diagnostics:[d]},errors:[d.code]};
+}
+export async function runtimeAdmissionReport(doc,uuid,user,type,domain="sources"){
+ return report([await checkRuntimeSource(doc,uuid,user,domain,type)]);
+}
+export async function runtimeOwnedReport(item,user,resolve,domain="sources"){
+ return report([await checkRuntimeOwned(item,user,resolve,domain)]);
 }
