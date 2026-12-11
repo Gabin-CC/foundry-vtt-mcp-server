@@ -33,12 +33,15 @@ export async function captureProjection({request,connection,runtime,boot,read=re
  const docValid=()=>valid()&&doc?.uuid===request.uuid&&doc.type===raw.type&&
   (doc.pack===packId||doc.pack===pack)&&doc.testUserPermission?.(user,"OBSERVER")&&typeof doc.toObject==="function";
  if(!docValid())throw Error("Projection capture exact document unavailable");
- const capture=()=>captureNativeProjectionEvidence(raw,doc._source,doc.toObject(),doc.toObject(false));
+ const Color=globalThis.foundry?.utils?.Color;
+ const capture=()=>captureNativeProjectionEvidence(raw,doc._source,doc.toObject(),doc.toObject(false),
+  {colorContext:{Color,foundryVersion:runtime.version??runtime.release?.version,systemVersion:runtime.system?.version}});
+ if(globalThis.foundry?.utils?.Color!==Color)throw Error("Projection capture native Color identity changed");
  const first=capture();
  const secondRaw=await read(runtime,user,request.uuid);
  if(!docValid()||rawItemDigest(secondRaw)!==rawItemDigest(raw))throw Error("Projection capture raw or caller changed");
  const second=capture();
- if(!docValid()||rawItemDigest(first)!==rawItemDigest(second))throw Error("Projection capture native evidence changed");
+ if(!docValid()||globalThis.foundry?.utils?.Color!==Color||rawItemDigest(first)!==rawItemDigest(second))throw Error("Projection capture native evidence changed");
  return {schema:"private-native-projection-observation-v1",runtimeAdmission:false,uuid:request.uuid,
   worldId:world,userId:user.id,role,profileDigest:profile,contentDigest:request.contentDigest,
   rawDigest:rawItemDigest(raw),capture:first,

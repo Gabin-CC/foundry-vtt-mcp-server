@@ -515,3 +515,49 @@ test("private capture brackets exact native views with two caller raw reads and 
  assert.equal(blocked.observationScope,"diagnostic_only");
  await assert.rejects(captureProjection({...options,request:{...request,contentDigest:"a".repeat(64)}}),/raw export mismatch/);
 });
+
+import {observeNativeTint} from "../native-client/projection-color-diagnostic.mjs";
+test("diagnostic native Color observation keeps exact numeric value without relaxing admission",()=>{
+ class Color extends Number {
+  valueOf(){throw Error("must not invoke user method");}
+  toJSON(){throw Error("must not serialize native object");}
+ }
+ const context={Color,foundryVersion:"14.371",systemVersion:"6.1.0"};
+ const a=structuredClone(raw),b=structuredClone(raw),c=structuredClone(raw);
+ c.effects[0].tint=new Color(0x123456);
+ const report=captureNativeProjectionEvidence(raw,a,b,c,{colorContext:context});
+ assert.equal(report.status,"blocked");
+ assert.equal(report.runtimeAdmission,false);
+ assert.equal(report.colorObservations.length,1);
+ assert.equal(report.colorObservations[0].rgb24,0x123456);
+ assert.equal(report.colorObservations[0].view,"prepared");
+ assert.ok(report.partialSnapshots.source);
+ assert.ok(report.partialSnapshots.serialized);
+ assert.equal(Object.hasOwn(report.partialSnapshots,"prepared"),false);
+ assert.throws(()=>qualifyNativeProjection(raw,report,{typed:true}),/Unsupported|evidence missing/);
+ assert.throws(()=>encodeNativeValue(c),/Unsupported/);
+ c.effects[0].tint=new Color(0);
+ assert.equal(observeNativeTint(c,"/effects/0/tint",context).rgb24,0);
+ for(const value of [new Number(1),new (class extends Color{})(1),new Color(-1),new Color(-0),new Color(0x1000000),new Color(1.5),Object.assign(new Color(1),{extra:1}),Object.create(Color.prototype)]) {
+  c.effects[0].tint=value;
+  assert.equal(observeNativeTint(c,"/effects/0/tint",context),null);
+ }
+ c.effects[0].tint=new Color(1);
+ assert.equal(observeNativeTint(c,"/effects/0/tint",{...context,foundryVersion:"14.372"}),null);
+ assert.equal(observeNativeTint(c,"/effects/0/tint",{...context,systemVersion:"6.2.0"}),null);
+ assert.equal(observeNativeTint(c,"/effects/0/tint",{...context,Color:undefined}),null);
+ let called=false;
+ Object.defineProperty(c.effects[0],"tint",{get(){called=true;return new Color(1);}});
+ assert.equal(observeNativeTint(c,"/effects/0/tint",context),null);
+ assert.equal(called,false);
+});
+test("blocked projection preserves supported view drift instead of comparing only failure categories",()=>{
+ const a=structuredClone(raw),b=structuredClone(raw),c=structuredClone(raw);
+ c.effects[0].tint=new Number(1);
+ const first=captureNativeProjectionEvidence(raw,a,b,c);
+ a.system.activities.abc.optional=undefined;
+ const second=captureNativeProjectionEvidence(raw,a,b,c);
+ assert.deepEqual(first.issues,second.issues);
+ assert.notEqual(rawItemDigest(first),rawItemDigest(second));
+ assert.equal(second.runtimeAdmission,false);
+});
