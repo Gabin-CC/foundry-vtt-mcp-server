@@ -87,7 +87,10 @@ test("worker requires a fresh parent receipt bound to its own PID and both indep
 });
 const proofUrl=new URL("../native-client/qualification-network-proof.mjs",import.meta.url).href;
 const clientDir=fileURLToPath(new URL("../native-client/",import.meta.url));
-const sandboxArgs=["--permission","--allow-fs-read="+clientDir,"--allow-worker",
+const stablePermission=process.allowedNodeEnvironmentFlags.has("--permission");
+// Node 20 offline CI exercises the equivalent experimental permission model.
+// Live probe must use the exact stable flag of the real worker (Node 22+).
+const sandboxArgs=[stablePermission?"--permission":"--experimental-permission","--allow-fs-read="+clientDir,"--allow-worker",
  ...(process.allowedNodeEnvironmentFlags.has("--allow-net")?["--allow-net"]:[]),"--input-type=module","-e"];
 test("pure worker validation runs under its unchanged Node read/process restrictions",()=>{
  const code="import {verifyWorkerQualificationEvidence} from "+JSON.stringify(proofUrl)+";"+
@@ -103,6 +106,7 @@ test("live non-root parent attests actual restricted child; wrong policy refuses
  skip:!process.env.FOUNDRY_QUALIFICATION_NETWORK_LIVE_ORIGIN,timeout:30000
 },async()=>{
  assert.equal(process.platform,"linux");
+ assert.equal(stablePermission,true,"real worker requires Node with --permission (Node 22+)");
  assert.notEqual(process.getuid(),0,"run as the existing unprivileged staging account");
  const {inspectQualificationNamespace}=await import("./character-qualification-network.mjs");
  const origin=process.env.FOUNDRY_QUALIFICATION_NETWORK_LIVE_ORIGIN;
