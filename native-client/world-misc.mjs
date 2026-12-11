@@ -135,7 +135,18 @@ export async function executeWorldCards(a, runtime = globalThis.game, constants 
       if (!key || !Object.hasOwn(constants?.CARD_DRAW_MODES ?? {}, key)) throw new Error("Native draw mode unavailable");
       const how = constants.CARD_DRAW_MODES[key];
       if (op === "draw") {
-        const result = await call(targets[0], "draw", from, n, { how,...(updateData?{updateData}:{}) });
+        // Foundry v14 Cards.draw has no chatNotification option. Use its documented
+        // native selection helper and native pass action instead; never expose selected faces.
+        // Staging only: actual hook/chat parity and persistence still require live qualification.
+        const selected = await call(from, "_drawCards", n, how);
+        if (!Array.isArray(selected) || selected.length !== n ||
+          selected.some(c => !c || typeof c.id !== "string" || !ID.test(c.id) ||
+            from.cards?.get(c.id) !== c || !c.canUserModify?.(runtime.user,"update")) ||
+          new Set(selected.map(c=>c.id)).size !== n)
+          throw new Error("Native card selection incomplete or not authorized");
+        if (!from.canUserModify?.(runtime.user,"update") || !targets[0].canUserModify?.(runtime.user,"update"))
+          throw new Error("Card transfer permission changed");
+        const result = await call(from, "pass", targets[0], selected.map(c=>c.id), { ...quiet, action:"draw" });
         if (!Array.isArray(result) || result.length !== n) throw new Error("Incomplete card draw; inspect Foundry before retrying");
       } else ack(await call(from, "deal", targets, n, { how, ...quiet }));
     } else {
