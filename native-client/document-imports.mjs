@@ -1,3 +1,4 @@
+import { tryNativeNpcConsumableStack } from "./consumable-stack.mjs";
 // Native import candidates; not wired to public tools until lifecycle/transaction parity is demonstrated.
 const UUID = /^Compendium\.([^.]+)\.([^.]+)\.Item\.([A-Za-z0-9]{16})$/;
 const ID = /^[A-Za-z0-9]{16}$/;
@@ -96,6 +97,13 @@ export async function executeNativeImport(a,env={}){
     if("attuned" in data.system)data.system.attuned=false;
     if("container" in data.system)data.system.container=null;
     if(data.flags?.dnd5e){delete data.flags.dnd5e.advancementOrigin;delete data.flags.dnd5e.advancementRoot;}
+  }
+  // Only a narrow, ordinary NPC consumable drop is eligible. Character inventory,
+  // scrolls, containers and grant paths retain their existing policy.
+  if(a.operation==="import" && actor?.type==="npc" && source.type==="consumable" &&
+     ![...(source.system?.activities??[])].some(x=>x.type==="cast")){
+    const stack=await tryNativeNpcConsumableStack({actor,source,data,user:runtime.user});
+    if(stack)return {status:"committed",id:stack.id,sourceUuid:a.sourceUuid,actorId:actor.id,cached:[],stacked:true};
   }
   const Item=config?.Item?.documentClass;
   if(!actor&&!Item?.canUserCreate?.(runtime.user))throw new Error("World Item creation not authorized");
