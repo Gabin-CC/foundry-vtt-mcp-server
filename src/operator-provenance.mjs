@@ -22,7 +22,7 @@ async function bytes(root,base,ref,max=128_000_000){
  const p=await fs.realpath(path.resolve(base,ref.file));
  need(p.startsWith(root+path.sep),"artifact_outside_private_root");
  const f=await fs.open(p,"r");try{
-  const s=await f.stat();need(s.isFile()&&s.size>0&&s.size<=max,"artifact_size");
+  const s=await f.stat();need(s.isFile()&&s.size>0&&s.size<=max&&(s.mode&0o022)===0,"artifact_size_or_permissions");
   const b=await f.readFile();need(b.length<=max&&sha(b)===ref.sha256,"artifact_digest");return {b,p};
  }finally{await f.close();}
 }
@@ -50,6 +50,10 @@ export async function loadOperatorProvenance(world,filename,operator){
  const provenance=audit.data?.provenance;
  need(audit.data?.schema===1&&provenance?.schema===1,"audit_shape");
  const audited=index(provenance.documents,"uuid","audit_documents"),splits=index(provenance.splits,"original_uuid","audit_splits"),aliases=index(provenance.aliases,"corrected_uuid","audit_aliases");
+ need(Array.isArray(audit.data.findings),"audit_findings");
+ for(const row of [...audited.values(),...reviewed.values()])need(decisions.has(row.uuid),"decision_inventory_missing");
+ for(const f of audit.data.findings)need(decisions.has(f.uuid)&&!entries.has(f.uuid),"unresolved_audit_finding");
+ for(const [u,a] of aliases)need(decisions.has(u)&&UUID.test(a.original_uuid??""),"alias_inventory");
  const splitMembers=new Set();
  for(const [root,split] of splits){
   need(UUID.test(root)&&split.status==="explicit_split_not_alias"&&Array.isArray(split.component_uuids)&&split.component_uuids.length>=2&&decisions.has(root)&&!entries.has(root),"split_root");
