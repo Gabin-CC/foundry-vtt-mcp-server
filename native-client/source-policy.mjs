@@ -46,7 +46,7 @@ async function checkOne(doc,uuid,user,domain,runtime,expectedType){
   const revision=catalogue,identity=boundIdentity;
   let serverRaw;
   try{serverRaw=await verifyNativeObservation({runtime,user,uuid,doc,entry:e});}
-  catch{return diagnostic("server_raw_or_native_projection_unverified");}
+  catch(error){return diagnostic(error.proofCode??"server_raw_read_unverified");}
   if(catalogue!==revision||boundIdentity!==identity||runtime.user!==user||Number(user.role)!==Number(identity.role)||
      !runtime.packs?.get(m[1]+"."+m[2])?.testUserPermission?.(user,"OBSERVER"))
     return diagnostic("source_context_changed");
@@ -59,6 +59,7 @@ export async function checkRuntimeSource(doc,uuid,user,domain="sources",expected
   const result=await checkOne(doc,uuid,user,domain,runtime,expectedType);
   if(result.blocking)return result;
   const e=approved.get(uuid);
+  if(!e)return diagnostic("source_context_changed");
   if(e.origin==="verified_correction"){
     const old=approved.get(e.replaces),m=UUID.exec(e.replaces??"");
     const pack=m&&runtime.packs?.get(m[1]+"."+m[2]);
