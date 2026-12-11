@@ -4,11 +4,12 @@ import {checkRawItemProof,rawItemDigest} from "./workspace-proof-preflight.mjs";
 const OLD=new Set(["dnd5e.classes","dnd5e.subclasses","dnd5e.races","dnd5e.backgrounds","dnd5e.classfeatures","dnd5e.spells","dnd5e.items","dnd5e.monsterfeatures"]);
 const UUID=/^Compendium\.([^.]+)\.([^.]+)\.Item\.([A-Za-z0-9]{16})$/;
 const SHA=/^[a-f0-9]{64}$/;
-let catalogue=null, approved=new Map();
+let catalogue=null, approved=new Map(),boundIdentity=null;
 const diagnostic=(code,status=STATUS.UNKNOWN,extra={})=>({code,status,blocking:status!==STATUS.OK,...extra});
-export function setNativeCatalogue(value,worldId){
+export function setNativeCatalogue(value,worldId,identity=null){
+  catalogue=null;approved.clear();boundIdentity=null;
   if(value!==null && (value?.version!==2||value.world_id!==worldId||!SHA.test(value.revision??"")||!Array.isArray(value.entries)||!value.coverage))throw new Error("Native operator catalogue required for this world.");
-  catalogue=value;approved=new Map((value?.entries??[]).map(e=>[e.uuid,e]));
+  catalogue=value;boundIdentity=identity;approved=new Map((value?.entries??[]).map(e=>[e.uuid,e]));
   if(value&&approved.size!==value.entries.length){catalogue=null;approved.clear();throw new Error("Duplicate operator catalogue UUID.");}
 }
 export function nativeCatalogueRevision(){return catalogue?.revision??null;}
@@ -31,6 +32,7 @@ function checkOne(doc,uuid,user,domain,runtime,expectedType){
   if(declared.blocking)return declared;
   const m=UUID.exec(uuid??"");
   if(!catalogue||runtime?.world?.id!==catalogue.world_id||runtime.user!==user||
+     (boundIdentity&&(user?.id!==boundIdentity.userId||Number(user.role)!==Number(boundIdentity.role)))||
      (runtime.version??runtime.release?.version)!==catalogue.foundryVersion||runtime.system?.version!==catalogue.systemVersion)
      return diagnostic("operator_catalogue_context_unverified");
   if(!m||!runtime.packs?.get(m[1]+"."+m[2])?.testUserPermission?.(user,"OBSERVER"))
@@ -82,7 +84,19 @@ function spellMechanics(raw){
  return {type:raw?.type,system,effects:raw?.effects??[],flags};
 }
 export function checkOwnedSpellMechanics(item,source){
- try{return rawItemDigest(spellMechanics(item._source))===rawItemDigest(spellMechanics(source._source));}
+ try{
+   const a=item._source.system,b=source._source.system;
+   // Method/sourceItem changes affect consumption and are not an unrestricted exception.
+   // Only the explicit native class acquisition workflow may change these two fields.
+   if(a.method!==b.method||a.sourceItem!==b.sourceItem){
+     const m=/^class:([^:]+)$/.exec(a.sourceItem??"");
+     const cls=m&&item.parent?.spellcastingClasses?.[m[1]];
+     const sc=cls?.spellcasting??cls?.system?.spellcasting;
+     if(!cls||a.method!==sc?.type)return false;
+   }
+   if(a.prepared!==b.prepared&&!Object.values(globalThis.CONFIG?.DND5E?.spellPreparationStates??{}).some(s=>s.value===a.prepared))return false;
+   return rawItemDigest(spellMechanics(item._source))===rawItemDigest(spellMechanics(source._source));
+ }
  catch{return false;}
 }
 export async function checkRuntimeOwned(item,user,resolve,domain="sources",{spellMechanicsRequired=true}={}){
