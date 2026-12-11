@@ -3,7 +3,7 @@ import { choiceAdmission } from "./rules-choice.mjs";
 import { report } from "./rules-compliance.mjs";
 import {checkRuntimeSource,exactOwnedRef,sourceRefusal} from "./source-policy.mjs";
 import {registerCompletionProof} from "./native-completion-provenance.mjs";
-import {rawItemDigest} from "./workspace-proof-preflight.mjs";
+import {nativeValueDigest} from "./native-projection-values.mjs";
 // Drive dnd5e's own AdvancementManager without a user interface.
 // - Steps, options, validation, application and the final write are dnd5e's.
 // - Options shown to the AI come from the same sources as dnd5e's screens: each flow's own context, the
@@ -257,19 +257,27 @@ export class AdvancementSession {
     const records=[];
     for(const item of manager.clone.items) {
       const old=original.get(item.id);
-      if(old){try{if(rawItemDigest(old._source)===rawItemDigest(item._source))continue;}catch{/* refuse below */}}
+      let digest;
+      try{
+        digest=nativeValueDigest(item._source);
+        if(old&&nativeValueDigest(old._source)===digest)continue;
+      }catch{
+        this.failed=true;
+        this.resolve({status:"invalid_decision",errors:["native_completion_snapshot_unsupported"]});
+        return false;
+      }
       const uuid=exactOwnedRef(item), parts=uuid?.split(".");
       const doc=uuid&&game.packs.get(parts.slice(1,3).join("."))?.get?.(parts[4]);
       if(!doc||typeof doc.toObject!=="function"){
         this.resolve({status:"invalid_decision",errors:["native_completion_exact_document_unavailable"]});return false;
       }
-      records.push({item,doc,uuid,domain:["class","race","background"].includes(item.type)?"sources":"grants",digest:rawItemDigest(item._source)});
+      records.push({item,doc,uuid,domain:["class","race","background"].includes(item.type)?"sources":"grants",digest});
     }
     const verify=async()=>{
       if(this.closed||this.failed||(this.commit&&!this.actor.canUserModify(game.user,"update")))throw new Error("Native completion permission or session changed");
       for(const row of records){
         const {item,doc,uuid,domain,digest}=row;
-        if(rawItemDigest(item._source)!==digest||manager.clone.items.get(item.id)!==item)throw new Error("Native completion clone changed");
+        if(nativeValueDigest(item._source)!==digest||manager.clone.items.get(item.id)!==item)throw new Error("Native completion clone changed");
         const proof=await checkRuntimeSource(doc,uuid,game.user,domain,item.type);
         if(proof.blocking)throw new Error("native_completion_"+proof.code);
       }

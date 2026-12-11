@@ -1,6 +1,7 @@
 // Server-owned proof catalogue is checked in the caller's native client at each use.
 import {STATUS,report} from "./rules-compliance.mjs";
 import {checkRawItemProof,rawItemDigest} from "./workspace-proof-preflight.mjs";
+import {nativeValueDigest,NATIVE_VALUE_FORMAT} from "./native-projection-values.mjs";
 import {verifyNativeObservation} from "./native-projection-proof.mjs";
 const OLD=new Set(["dnd5e.classes","dnd5e.subclasses","dnd5e.races","dnd5e.backgrounds","dnd5e.classfeatures","dnd5e.spells","dnd5e.items","dnd5e.monsterfeatures"]);
 const UUID=/^Compendium\.([^.]+)\.([^.]+)\.Item\.([A-Za-z0-9]{16})$/;
@@ -93,8 +94,9 @@ function spellMechanics(raw){
  }
  return {type:raw?.type,system,effects:raw?.effects??[],flags};
 }
-export function checkOwnedSpellMechanics(item,source){
+export function checkOwnedSpellMechanics(item,source,{typed=false}={}){
  try{
+   if(typed){nativeValueDigest(item._source);nativeValueDigest(source._source);}
    const a=item._source.system,b=source._source.system;
    // Method/sourceItem changes affect consumption and are not an unrestricted exception.
    // Only the explicit native class acquisition workflow may change these two fields.
@@ -105,7 +107,8 @@ export function checkOwnedSpellMechanics(item,source){
      if(!cls||a.method!==sc?.type)return false;
    }
    if(a.prepared!==b.prepared&&!Object.values(globalThis.CONFIG?.DND5E?.spellPreparationStates??{}).some(s=>s.value===a.prepared))return false;
-   return rawItemDigest(spellMechanics(item._source))===rawItemDigest(spellMechanics(source._source));
+   const digest=typed?nativeValueDigest:rawItemDigest;
+   return digest(spellMechanics(item._source))===digest(spellMechanics(source._source));
  }
  catch{return false;}
 }
@@ -116,7 +119,7 @@ export async function checkRuntimeOwned(item,user,resolve,domain="sources",{spel
  const d=await checkRuntimeSource(doc,uuid,user,domain,item.type);
  if(d.blocking)return d;
  if(item.system?.identifier!==doc.system?.identifier||
-    (item.type==="spell"&&(item.system?.level!==doc.system?.level||(spellMechanicsRequired&&!checkOwnedSpellMechanics(item,doc)))))
+    (item.type==="spell"&&(item.system?.level!==doc.system?.level||(spellMechanicsRequired&&!checkOwnedSpellMechanics(item,doc,{typed:approved.get(uuid)?.nativeProjection?.valueFormat===NATIVE_VALUE_FORMAT})))))
    return diagnostic("embedded_mechanics_unverified",STATUS.UNKNOWN);
  return d;
 }

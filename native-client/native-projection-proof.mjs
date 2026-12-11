@@ -1,6 +1,7 @@
 // Native admission needs two independent proofs: exact server bytes and a reviewed
 // projection of the native object that will actually be passed to dnd5e.
 import {rawItemDigest,withoutStorageKeys,liveItemProjection,canonical} from "./workspace-proof-preflight.mjs";
+import {NATIVE_VALUE_FORMAT,encodeNativeValue,decodeNativeValue,nativeValueDigest} from "./native-projection-values.mjs";
 const UUID=/^Compendium\.([^.]+)\.([^.]+)\.Item\.([A-Za-z0-9]{16})$/;
 const SHA=/^[a-f0-9]{64}$/;
 const own=(x,k)=>x!==null&&typeof x==="object"&&Object.hasOwn(x,k);
@@ -43,24 +44,97 @@ export function nativeProjection(raw,source,serialized,prepared){
  return {sourceDigest:rawItemDigest(source),nativeDigest:rawItemDigest(serialized),preparedDigest:rawItemDigest(prepared),
   differences,differenceDigest:rawItemDigest(differences)};
 }
-export function qualifyNativeProjection(raw,record){
- if(!record||!record.source||!record.serialized||!record.prepared||record.mechanicalEquivalenceReviewed!==true||!Array.isArray(record.reviewedDifferences)||
+// v2 accepts only the explicitly encoded plain-data subset. Native types
+// outside that subset remain refused; there is no JSON fallback or coercion.
+function typedDifferences(before,after,path=""){
+ const out=[];
+ function walk(a,b,p,ha=true,hb=true){
+  if(ha&&hb&&nativeValueDigest(a)===nativeValueDigest(b))return;
+  if(ha&&hb&&plain(a)&&plain(b)&&Object.getPrototypeOf(a)===Object.getPrototypeOf(b)){
+   for(const k of [...new Set([...Object.keys(a),...Object.keys(b)])].sort())
+    walk(a[k],b[k],p+"/"+pointer(k),own(a,k),own(b,k));
+  }else if(ha&&hb&&Array.isArray(a)&&Array.isArray(b)&&a.length===b.length){
+   for(let i=0;i<a.length;i++)walk(a[i],b[i],p+"/"+i);
+  }else out.push({path:p,before:ha?nativeValueDigest(a):null,after:hb?nativeValueDigest(b):null});
+ }
+ walk(before,after,path);return out;
+}
+function strictIdentity(value){
+ const activities=value.system?.activities??{};
+ if(!Array.isArray(activities)){
+  if(!plain(activities))throw Error("Unsupported activity identity");
+  for(const [id,a] of Object.entries(activities)){
+   if(!plain(a)||a._id!==undefined&&a._id!==id)throw Error("Conflicting activity identity");
+  }
+ }
+ return mechanicsIdentity(value);
+}
+export function nativeTypedProjection(raw,source,serialized,prepared){
+ const original=withoutStorageKeys(raw);
+ const views=[source,serialized,prepared];
+ // Validate and capture before inspecting identities; never invoke accessors.
+ const snapshots=Object.fromEntries(["source","serialized","prepared"].map((k,i)=>[k,encodeNativeValue(views[i])]));
+ const values=Object.values(snapshots).map(decodeNativeValue);
+ const identity=rawItemDigest(strictIdentity(original));
+ for(const view of values){
+  if(view?._id!==raw._id||view.type!==raw.type||rawItemDigest(strictIdentity(view))!==identity)
+   throw Error("Native activity, effect or Item identity changed");
+ }
+ const differences=values.flatMap((view,i)=>typedDifferences(original,view).map(d=>({view:["source","serialized","prepared"][i],...d})));
+ return {valueFormat:NATIVE_VALUE_FORMAT,snapshots,sourceDigest:nativeValueDigest(values[0]),nativeDigest:nativeValueDigest(values[1]),
+  preparedDigest:nativeValueDigest(values[2]),differences,differenceDigest:rawItemDigest(differences)};
+}
+// Operator-only capture from an already authenticated native runtime. It is
+// intentionally not an admission manifest and never fabricates review fields.
+// A refusal includes the first typed-value blocker in each view for triage.
+export function captureNativeProjectionEvidence(raw,source,serialized,prepared){
+ const views={source,serialized,prepared}, issues=[], snapshots={};
+ const original=withoutStorageKeys(raw);
+ const identity=strictIdentity(original);
+ for(const [view,value] of Object.entries(views)){
+  try{
+   snapshots[view]=encodeNativeValue(value);
+   const v=decodeNativeValue(snapshots[view]);
+   if(v?._id!==raw._id||v.type!==raw.type){
+    issues.push({view,reason:"item_identity_changed",path:""});
+   }else{
+    const observed=strictIdentity(v);
+    for(const category of ["effects","activities"]){
+     const missing=identity[category].filter(id=>!observed[category].includes(id));
+     const added=observed[category].filter(id=>!identity[category].includes(id));
+     if(missing.length||added.length)issues.push({view,reason:"mechanics_identity_changed",category,missing,added});
+    }
+   }
+  }catch(error){
+   issues.push({view,reason:error.projectionReason??"identity_or_shape_unverified",path:error.projectionPath??""});
+  }
+ }
+ const base={schema:"native-projection-capture-v2",valueFormat:NATIVE_VALUE_FORMAT,runtimeAdmission:false,mechanicalEquivalenceReviewed:false};
+ if(issues.length)return {...base,status:"blocked",issues};
+ return {...base,status:"pending_independent_review",issues:[],...nativeTypedProjection(raw,source,serialized,prepared)};
+}
+export function qualifyNativeProjection(raw,record,{typed=false}={}){
+ const views=typed?["source","serialized","prepared"].map(k=>decodeNativeValue(record?.snapshots?.[k])):[record?.source,record?.serialized,record?.prepared];
+ const [source,serialized,prepared]=views;
+ if(!record||!source||!serialized||!prepared||
+    (typed?record.valueFormat!==NATIVE_VALUE_FORMAT||["source","serialized","prepared"].some(k=>Object.hasOwn(record,k)):Object.hasOwn(record,"valueFormat")||Object.hasOwn(record,"snapshots"))||record.mechanicalEquivalenceReviewed!==true||!Array.isArray(record.reviewedDifferences)||
     typeof record.reviewer!=="string"||!record.reviewer.trim()||
     typeof record.reviewRef!=="string"||!record.reviewRef.trim()||
-    record.source._id!==raw._id||record.serialized._id!==raw._id||record.prepared._id!==raw._id||
-    record.source.type!==raw.type||record.serialized.type!==raw.type||record.prepared.type!==raw.type)throw new Error("Native projection evidence missing");
- const p=nativeProjection(raw,record.source,record.serialized,record.prepared);
+    source._id!==raw._id||serialized._id!==raw._id||prepared._id!==raw._id||
+    source.type!==raw.type||serialized.type!==raw.type||prepared.type!==raw.type)throw new Error("Native projection evidence missing");
+ const p=(typed?nativeTypedProjection:nativeProjection)(raw,source,serialized,prepared);
  const expected=record.reviewedDifferences.map(({reason,...d})=>{
   if(typeof reason!=="string"||!reason.trim())throw new Error("Native difference unexplained");
   return d;
  });
  if(rawItemDigest(expected)!==p.differenceDigest)throw new Error("Native difference review mismatch");
- return {sourceDigest:p.sourceDigest,nativeDigest:p.nativeDigest,preparedDigest:p.preparedDigest,differenceDigest:p.differenceDigest,reviewRef:record.reviewRef};
+ return {...(typed?{valueFormat:NATIVE_VALUE_FORMAT}:{}),sourceDigest:p.sourceDigest,nativeDigest:p.nativeDigest,preparedDigest:p.preparedDigest,differenceDigest:p.differenceDigest,reviewRef:record.reviewRef};
 }
 export function nativeProjectionMatches(raw,doc,qualification){
  try{
   if(!qualification||typeof doc?.toObject!=="function")return false;
-  const p=nativeProjection(raw,doc._source,doc.toObject(),doc.toObject(false));
+  if(qualification.valueFormat!==undefined&&qualification.valueFormat!==NATIVE_VALUE_FORMAT)return false;
+  const p=(qualification.valueFormat===NATIVE_VALUE_FORMAT?nativeTypedProjection:nativeProjection)(raw,doc._source,doc.toObject(),doc.toObject(false));
   return ["sourceDigest","nativeDigest","preparedDigest","differenceDigest"].every(k=>SHA.test(qualification[k]??"")&&qualification[k]===p[k]);
  }catch{return false;}
 }

@@ -126,11 +126,12 @@ export async function loadOperatorProvenance(world,filename,operator){
  }
  // Independent, private native projection review. Optional while qualifying, never
  // implicitly certified by the offline book review. No capture is generated here.
- let nativeRecords=new Map(), nativeEvidence=new Map(), profileDigest=null;
+ let nativeRecords=new Map(), nativeEvidence=new Map(), profileDigest=null, typedNative=false;
  if(operator.files.nativeProjection){
    const nativeManifest=await json(root,root,operator.files.nativeProjection);
    const n=nativeManifest.data;
-   need(n.schema==="native-mechanical-projection-v1"&&n.world_id===world&&n.captureRef===i.captureRef&&n.revision===operator.revision&&
+   typedNative=n.schema==="native-mechanical-projection-v2";
+   need((typedNative||n.schema==="native-mechanical-projection-v1")&&n.world_id===world&&n.captureRef===i.captureRef&&n.revision===operator.revision&&
      n.foundryVersion===i.foundryVersion&&n.systemVersion===i.systemVersion&&HASH.test(n.profileDigest??""),"native_projection_binding");
    profileDigest=n.profileDigest;
    nativeRecords=index(n.entries,"uuid","native_projection_entries");
@@ -167,7 +168,7 @@ export async function loadOperatorProvenance(world,filename,operator){
   if(record){
     need(record.contentDigest===e.contentDigest,"native_projection_raw_binding");
     need(nativeEvidence.has(record.reviewRef)&&nativeEvidence.get(record.reviewRef)===record.reviewDigest,"native_projection_review_evidence");
-    nativeProjection=qualifyNativeProjection(found.raw,record);
+    nativeProjection=qualifyNativeProjection(found.raw,record,{typed:typedNative});
   }
   result.push({...e,...found.storage,nativeProjection});
  }
