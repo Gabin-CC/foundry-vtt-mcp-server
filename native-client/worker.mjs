@@ -6,36 +6,67 @@ import { runAction } from "./actions.mjs";
 import {runWorld} from "./world-dispatch.mjs";
 import {observeCompletion} from "./completion-observer.mjs";
 import {setNativeCatalogue} from "./source-policy.mjs";
+import {assertRuntimeCompatibility, runtimeCompatibility, expectedMediaRejection} from "./runtime-compatibility.mjs";
+import {createBrowserEnvironment} from "./browser-env.mjs";
+import {register} from "node:module";
 
-// Browser semantics: a page reports an unhandled rejection in its console and keeps running. The Foundry
-// client rejects some promises with DOM events (e.g. a media file that fails to load); under Node's default
-// mode they would kill the worker. The operation itself is awaited below, so its own failures still surface.
-process.on("unhandledRejection", () => {});
+// Unknown detached rejections are not success. During boot they abort the ready wait;
+// after boot they terminate the worker, leaving any dispatched mutation uncertain.
+let rejectBoot = null, booting = false;
+process.on("unhandledRejection", reason => {
+  if (expectedMediaRejection(reason)) return;
+  if (booting && rejectBoot) rejectBoot(new Error("Fatal unhandled rejection during native initialization"));
+  else process.exit(1);
+});
+process.on("disconnect", () => process.exit(0));
 
-// One headless client per worker, bound to the Foundry user it booted as. The parent serializes requests,
-// reuses the worker only for that same user, and stops it when idle. Requests are answered by id.
 let booted = null;
 let userId = null;
 let sessionId = null;
+let busy = false;
 
-process.on("message", async ({ id, connection, request }) => {
-  let response, started = false;
+process.on("message", async ({ id, connection, request, bootOnly, probeOnly }) => {
+  if (busy) process.exit(1);
+  busy = true;
+  let response, started = false, phase = "startup";
   try {
-    if (!booted) {
-      userId = connection.userId;
-      sessionId = connection.session;
-      booted = bootFoundryClient({ ...connection, allowModules: new Set(connection.modules ?? []) });
-    } else if (connection.userId !== userId || connection.session !== sessionId) {
-      throw Object.assign(new Error("Native client bound to another user"), { restart: true });
-    }
-    await booted;
-    if (!globalThis.game?.socket?.connected) throw Object.assign(new Error("Foundry connection lost"), { restart: true });
+    if (probeOnly === true) {
+      const before = runtimeCompatibility(connection.coreVersion);
+      const {dom} = createBrowserEnvironment({url:"http://127.0.0.1/"});
+      const after = runtimeCompatibility(connection.coreVersion);
+      register("./http-loader-hooks.mjs", import.meta.url, {data:{origin:"http://127.0.0.1"}});
+      dom.window.close();
+      response = {id, result:{before, after, memory:process.memoryUsage()}};
+    } else {
+      if (bootOnly === true) {
+        if (booted || request !== undefined) throw new Error("Invalid native boot request");
+        assertRuntimeCompatibility(connection.coreVersion);
+        userId = connection.userId;
+        sessionId = connection.session;
+        booting = true;
+        const fatal = new Promise((_, reject) => { rejectBoot = reject; });
+        try {
+          booted = await Promise.race([bootFoundryClient({ ...connection, allowModules: new Set(connection.modules ?? []),
+            onPhase: value => { phase = value; }, onFatal: () => {
+              if (booting && rejectBoot) rejectBoot(new Error("Fatal browser initialization error"));
+              else process.exit(1);
+            } }), fatal]);
+        } finally { booting = false; rejectBoot = null; }
+      } else {
+        if (!booted) throw new Error("Native worker not booted");
+        if (connection.userId !== userId || connection.session !== sessionId)
+          throw Object.assign(new Error("Native client bound to another user"), { restart: true });
+      }
+      if (!globalThis.game?.socket?.connected) throw Object.assign(new Error("Foundry connection lost"), { restart: true });
+      if (globalThis.game?.user?.id !== userId ||
+          (connection.role !== undefined && Number(globalThis.game.user.role) !== Number(connection.role)) ||
+          (connection.worldId && globalThis.game.world?.id !== connection.worldId))
+        throw Object.assign(new Error("Native session identity, role or world changed."), { restart: true });
+      if (bootOnly === true) {
+        response = {id, result:{ready:true, metrics:{...booted.metrics, memory:process.memoryUsage()}}};
+      } else {
     const run = new Map([["advancement", runNativeAdvancement], ["spellbook", runSpellbook], ["build", runBuild], ["action", runAction], ["world",r=>runWorld(r,{approvedItems:connection.approvedItems??[]})]]).get(request.kind);
     if (!run) throw new Error("Unknown native request kind.");
-    if (globalThis.game?.user?.id !== userId ||
-        (connection.role !== undefined && Number(globalThis.game.user.role) !== Number(connection.role)) ||
-        (connection.worldId && globalThis.game.world?.id !== connection.worldId))
-      throw Object.assign(new Error("Native session identity, role or world changed."), { restart: true });
     if(request.kind==="world" && (!connection.observeCompletion || Number(game.user.role)!==4))throw new Error("Native world staging required.");
     setNativeCatalogue(connection.catalogue??null,game.world.id);
     started = true;
@@ -48,10 +79,15 @@ process.on("message", async ({ id, connection, request }) => {
       if(request.kind==="world" && request.domain==="combat" && ["begin","next","previous","next_round","previous_round","end","delete"].includes(request.request.operation))observed.completion.requires_reconciliation=true;
       response={id,...observed};
     } else response = { id, result: await run(request) };
+      }
+    }
   } catch (error) {
     // recycle: an action stopped by its headless guard (a window waiting for a user, a timeout) may have left dnd5e
     // waiting; the parent stops this client after answering, without retrying the operation.
-    response = { id, error: error.message, restart: !started && (Boolean(error.restart) || !globalThis.game?.ready), notStarted: !started, recycle: started || Boolean(error.recycle) };
+    response = { id, error: bootOnly ? (error.code === "native_runtime_incompatible" ? error.message : "Native initialization failed at " + phase + " (" + (error instanceof TypeError ? "TypeError" : error instanceof SyntaxError ? "SyntaxError" : "error") + ")") : String(error?.message ?? "Native operation failed"), restart: !started && (Boolean(error.restart) || !globalThis.game?.ready), notStarted: !started, recycle: started || Boolean(error.recycle) };
   }
-  process.send(response);
+  response.memory = process.memoryUsage();
+  if (!process.connected) process.exit(1);
+  busy = false; // Work is complete before the response is sent; the next request may arrive immediately.
+  process.send(response, error => { if (error) process.exit(1); });
 });
