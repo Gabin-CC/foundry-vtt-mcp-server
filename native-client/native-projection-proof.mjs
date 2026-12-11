@@ -66,7 +66,8 @@ export function nativeProjectionMatches(raw,doc,qualification){
 }
 export function nativeProfileDigest(runtime,boot){
  const modules=[...(runtime.modules?.values?.()??[])].filter(m=>m.active).map(m=>({id:m.id,version:m.version})).sort((a,b)=>a.id.localeCompare(b.id));
- return rawItemDigest({foundry:runtime.version??runtime.release?.version,system:runtime.system.version,modules,loaded:boot.loaded,skipped:[...boot.skipped].sort()});
+ boot.checkAdapters?.();
+ return rawItemDigest({foundry:runtime.version??runtime.release?.version,system:runtime.system.version,modules,loaded:boot.loaded,skipped:[...boot.skipped].sort(),...(boot.adapters?.length?{adapters:[...boot.adapters].sort()}:{})});
 }
 // Same socket that booted the caller's native client. Never elevate or use a
 // different session. No broad list query, no cache, no alternate API fallback.
