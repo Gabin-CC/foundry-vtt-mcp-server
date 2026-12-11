@@ -1,0 +1,91 @@
+{
+  "create-character": [
+    {
+      "action": "click",
+      "selector": "${create}"
+    },
+    {
+      "action": "fill",
+      "selector": "${name_input}",
+      "value": "${fixture}"
+    },
+    {
+      "action": "select",
+      "selector": "${type_input}",
+      "value": "character"
+    },
+    {
+      "action": "click",
+      "selector": "${submit}"
+    },
+    {
+      "action": "wait_hidden",
+      "selector": "${dialog}"
+    }
+  ],
+  "drop-source": [
+    {
+      "action": "drag",
+      "selector": "${source}",
+      "to": "${target}"
+    },
+    {
+      "action": "wait",
+      "selector": "${advancement_dialog}"
+    }
+  ],
+  "next-level": [
+    {
+      "action": "click",
+      "selector": "${level_control}"
+    },
+    {
+      "action": "wait",
+      "selector": "${advancement_dialog}"
+    }
+  ],
+  "choose-option": [
+    {
+      "action": "check",
+      "selector": "${exact_option}"
+    }
+  ],
+  "choose-select": [
+    {
+      "action": "select",
+      "selector": "${select_control}",
+      "value": "${exact_value}"
+    }
+  ],
+  "confirm-step": [
+    {
+      "action": "click",
+      "selector": "${confirm}"
+    },
+    {
+      "action": "wait_hidden",
+      "selector": "${step}"
+    }
+  ],
+  "finish-advancement": [
+    {
+      "action": "click",
+      "selector": "${finish}"
+    },
+    {
+      "action": "wait_hidden",
+      "selector": "${advancement_dialog}"
+    },
+    {
+      "action": "wait",
+      "selector": "${sheet_ready}"
+    }
+  ],
+  "set-number": [
+    {
+      "action": "fill",
+      "selector": "${input}",
+      "value": "${exact_value}"
+    }
+  ]
+}

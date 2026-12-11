@@ -1,4 +1,6 @@
+import {validateQualificationConnection} from "../native-client/qualification-boundary.mjs";
 import { fork } from "node:child_process";
+import {attestQualificationWorker} from "../scripts/character-qualification-network.mjs";
 import { fileURLToPath } from "node:url";
 import { FOUNDRY } from "./foundry.mjs";
 import {loadNativeCatalogue} from "./native-catalogue.mjs";
@@ -201,13 +203,35 @@ async function runNativeNow(session, request) {
   catch { throw notStarted("Native source catalogue invalid or unavailable; no native request sent."); }
   const payload = { connection: { url: FOUNDRY, session: session.session, userId: session.userId, role: session.user?.role, worldId: session.world?.id, modules: MODULES,
     observeCompletion:staging, catalogue, approvedItems:staging?(process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS??"").split(",").map(x=>x.trim()).filter(Boolean):[] }, request };
+  if(process.env.FOUNDRY_CHARACTER_QUALIFICATION_POLICY){
+    const policy=JSON.parse(process.env.FOUNDRY_CHARACTER_QUALIFICATION_POLICY);
+    validateQualificationConnection(policy,payload.connection);
+    if(session.world?.title!==policy.title)throw notStarted("Qualification world title mismatch");
+    payload.connection.qualification=policy;
+  }
   try {
     if (current && (current.userId !== session.userId || current.sessionId !== session.session || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
     let message;
     for (let attempt = 0; attempt < 2; attempt++) {
       current ??= spawn(session.userId, session.session, session.user?.role, session.world?.id);
       clearTimeout(current.idle);
-      message = await sendNativeRequest(current, payload);
+      // The worker has no /proc or child-process permission. The trusted parent
+      // observes the kernel namespace of its actual child, not a PID from tools.
+      const worker=current, policy=payload.connection.qualification;
+      let qualificationNetwork;
+      if(policy){
+        try{qualificationNetwork=attestQualificationWorker(worker.child,policy);}
+        catch(error){stop(worker);throw notStarted("Qualification network refused before IPC: "+error.message);}
+      }
+      message = await sendNativeRequest(worker,policy?{...payload,qualificationNetwork}:payload);
+      if(policy&&!message.error){
+        try{attestQualificationWorker(worker.child,policy);}
+        catch(error){
+          stop(worker);
+          if(nativeRequestMayWrite(request))markTransactionUncertain();
+          throw Error("Qualification network changed or unavailable after IPC; inspect Foundry, do not retry: "+error.message);
+        }
+      }
       // A lost connection or a client bound elsewhere is restarted once; operation errors are not retried.
       if (nativeRequestMayWrite(request) || !message.notStarted || !message.restart || message.timeout) break;
       stop(current);
