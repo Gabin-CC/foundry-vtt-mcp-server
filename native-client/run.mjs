@@ -42,7 +42,7 @@ export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level,
     }
     const declaration=sourceDeclaration(source,sourceUuid,user);
     if(declaration.blocking)return sourceRefusal(declaration);
-    const sourceCheck=admitDocument(source,sourceUuid,user);
+    const sourceCheck=await admitDocument(source,sourceUuid,user);
     if(sourceCheck.blocking)return refusal(sourceCheck);
     if(source.type==="feat"&&source.system?.type?.value==="feat")return refusal(report([issue("feat_acquisition_context_missing",STATUS.UNKNOWN,"D&D 2024 feat acquisition")]));
     const owned = actor.itemTypes[source.type];
@@ -57,7 +57,7 @@ export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level,
       if (denied) return denied;
     }
     const current=await fromUuid(sourceUuid);
-    assertRuntimeSource(current,sourceUuid,user,"sources",source.type);
+    await assertRuntimeSource(current,sourceUuid,user,"sources",source.type);
     const data = game.items.fromCompendium(current);
     if (source.type === "class") data.system.levels = 1;
     manager = Manager.forNewItem(actor, data, options);
