@@ -38,3 +38,26 @@ Local working diffs, statuses, branch tips, available unpublished history and ol
 | Cutover | BLOCKED | Requires reproducible releases, restored backup, qualifying receipts, rollback rehearsal, maintenance window and owner approval. |
 
 Only publish aggregate measurements and versioned code. Keep documents, source-book text, credentials, personal identities, snapshots and operation receipts in operator storage. Record a new dated entry after each live qualification. Before cutover, pin all artifacts and rehearse the offline return procedure using the pre-change world, module and service revisions.
+
+## 11 December 2026, 08:03 CET
+
+The production roster and sockets again showed only the automation account on loopback. The campaign and its services were active. The qualification Foundry instance was stopped. The previous day's logical restore round trip reproduced **6,424 of 6,424 documents**, including their fields, after excluding password hashes. There were zero additions and zero omissions.
+
+The new qualification world has ID `mcp-test-native-first`, its own manifest, separate on-disk databases, a loopback-only listener and synthetic account IDs. The first bootstrap omitted the Foundry CLI collection key from the synthetic users. Preflight rejected the login before spell import. After correcting the fixture and reading the users back from LevelDB, the operator verified the three credentials and roles. A production presence monitor stopped the test service on uncertainty or a human connection.
+
+| Scope | Status | Observed result |
+|---|---|---|
+| MCP integration history | PASS | #186 `b03f0c01bc4c4e02bd7e0b63e6f0948a6eda24b7` contains the exact final #179, #180, #181 and #182 heads. Each branch has zero commits missing from its history. |
+| Restored baseline | PASS | The four-book spell manifest found 410 present and 34 missing. Eleven TCE and 85 XGE documents were outside the playable spell policy. |
+| Isolated Plutonium import | PASS | On 2.20.7.v14 the installed spell importer planned 34, imported 34 through its native pack route and returned 34 distinct acknowledgements. Each receipt matched an added UUID on disk. |
+| Persistence and repeat planning | PASS | After stopping Foundry, all 506 original spell documents were structurally identical. The 34 additions all have activities and collectively 22 effects. The second plan reported 444 present and zero missing. |
+| Regenerated module | PASS | Candidate 1.7.1 contains nine class pages and two subclass pages. The list generator's check, LevelDB verification and the policy audit passed. Counts were 391 XPHB, 19 FRHoF, 33 AU and one EFA, with zero unlinked entries. |
+| Workspace test suite | FAIL | 181 of 183 tests passed at first regeneration. Two assertions expected the old snapshot to contain WoW or an unlinked ninth-level wizard spell. Keep the historical tests on their historical fixture and validate current coverage separately. |
+| Catalogue and raw references | BLOCKED | Across 29 installed Item packs and repository correction metadata, the audit inspected 8,348 UUIDs. One missing compendium origin occurs in an effect's metadata on a system monster feature. 776 other reference occurrences are unresolved within this scope. Reviewed catalogue admission and legal/historical parity require independent evidence. |
+| Agent service sandbox | PASS | Actual unprivileged LXC preflight passed filesystem and PID isolation and direct and PTY launches of OpenCode 2.4.2 with Bubblewrap 0.12.0. Repeated on #58 `2f8950360dcd0bb76ffec2cf813ea5f9b5628794`. No provider invocation in these tests. |
+| Previous timed-out character | BLOCKED | The preserved, stopped previous world contained zero actors under the eight exact target names. Other possible side effects of the uncertain first commit remain unreconciled. |
+| End-to-end models, character and transaction matrices | NOT RUN | The #187 character driver includes #185. The operator is qualifying the #186 MCP and #58 agent. #188 `43a110c9466a7869954626d1dfc7148f1e2d87cd` provides a non-authorizing proof predicate. |
+
+Installed dnd5e source confirms detached calls to combat recovery on turn/round hooks and an unawaited embedded Item creation in `onCreateActivities`. The installed server backend uses LevelDB write batches and stamps modification times. An atomic, caller-visible conditional update has not been demonstrated. Keep online restoration disabled.
+
+For module cutover, preserve the native import UUIDs or regenerate against a newly verified index. Never install a staging-specific list against a different pack without resolving every UUID. Asset backups, import receipts, local source captures and pack exports remain in the private operator directory. The owner designated the server operator to merge reviewed PRs and reserved separate approval for production cutover.
