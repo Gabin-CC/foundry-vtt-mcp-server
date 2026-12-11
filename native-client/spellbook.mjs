@@ -12,7 +12,7 @@ import {report,STATUS} from "./rules-compliance.mjs";
 // from several compendiums, the world's (Plutonium) copy is preferred over the system's SRD copy.
 import { installAdvancementDriver } from "./advancement-driver.mjs";
 import { recoverSpellbook, recoverySource } from "./recovery.mjs";
-import {reviewedSpellCandidate,checkReviewedSpell,nativeCatalogueRevision,sourceRefusal} from "./source-policy.mjs";
+import {reviewedSpellCandidate,checkReviewedSpell,nativeCatalogueRevision,sourceRefusal,checkRuntimeOwned,assertRuntimeSource} from "./source-policy.mjs";
 
 const FULL_LIST = new Set(["cleric", "druid", "paladin", "ranger"]);
 const rank = uuid => uuid.startsWith("Compendium.world.") ? 0 : uuid.startsWith("Compendium.dnd5e.") ? 2 : 1;
@@ -62,7 +62,7 @@ async function planClass(actor, identifier, cls, choices) {
     if (!previous || rank(entry.uuid) < rank(previous.uuid)) candidates.set(id, entry);
   }
   const unlinked = [...list.identifiers].filter(id => !candidates.has(id)).length;
-  if (unlinked) plan.notes.push(`${unlinked} spell(s) of this list are not imported in the world (unlinked list entries).`);
+  if (unlinked) plan.unverified.push(`${unlinked} native spell list identifiers lack verified and visible options; source coverage incomplete`);
   const owned = new Map(actor.itemTypes.spell.filter(s => s.system.classIdentifier === identifier).map(s => [s.system.identifier, s]));
   const ordinaryClassSpells = actor.itemTypes.spell.filter(s => s.system.sourceItem === `class:${identifier}` && !s.flags?.dnd5e?.advancementOrigin);
   const states = CONFIG.DND5E.spellPreparationStates;
@@ -134,6 +134,10 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   if (actor.type !== "character") throw new Error("The native spellbook applies to characters");
   await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
   if(Object.keys(actor.spellcastingClasses).length&&!nativeCatalogueRevision())return sourceRefusal({code:"approved_spell_catalogue_missing",status:"NON_VERIFIABLE",blocking:true});
+  for(const owned of actor.itemTypes.spell??[]){
+    const proof=await checkRuntimeOwned(owned,game.user,fromUuid,"spells");
+    if(proof.blocking)return sourceRefusal(proof);
+  }
   const known = new Set(Object.entries(actor.spellcastingClasses).map(([id]) => `spellbook:${id}:`));
   const stray = Object.keys(choices).filter(k => ![...known].some(prefix => k.startsWith(prefix)) || !/:(cantrips|prepared|spellbook)$/.test(k));
   if (stray.length) return { status: "invalid_decision", errors: [`Unknown decision key(s): ${stray.join(", ")}`] };
@@ -189,6 +193,8 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
       const owned=actor.items.get(s.item);
       if (!owned?.isOwner || owned.system.sourceItem !== `class:${p.class}` || owned.system.identifier !== s.identifier || !owned.system.canPrepare || owned.system.prepared !== CONFIG.DND5E.spellPreparationStates.unprepared.value)
         throw new Error("Native spell preparation target changed before apply");
+      const proof=await checkRuntimeOwned(owned,game.user,fromUuid,"spells");
+      if(proof.blocking)return sourceRefusal(proof);
     }
   }
   if (!actor.canUserModify(game.user,"update")) throw new Error("Actor ownership changed before apply");
@@ -197,7 +203,9 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
     const toPrepare = new Set(p.prepare.map(s => s.identifier));
     const data = [];
     for (const s of p.add) {
-      const source = sources.get(s.uuid);
+      const source=await fromUuid(s.uuid);
+      assertRuntimeSource(source,s.uuid,game.user,"spells","spell");
+      if(source.system.level!==s.level||ident(source)!==s.identifier)throw new Error("Native spell changed before creation");
       const item = game.items.fromCompendium(source);
       // Compendium copies may store another preparation state (Plutonium imports: "always"): a class cantrip is
       // prepared (dnd5e's own default for a creature's cantrip), a list spell is prepared only if chosen.
@@ -206,12 +214,16 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
       data.push(item);
     }
     if (data.length) {
+      for(const s of p.add)assertRuntimeSource(await fromUuid(s.uuid),s.uuid,game.user,"spells","spell");
+      if(!actor.canUserModify(game.user,"update"))throw new Error("Actor permission changed");
       const docs=await actor.createEmbeddedDocuments("Item",data);
       if (docs.length!==data.length) throw new Error("Native spell creation incomplete; inspect Foundry before retrying");
       created.push(...docs.map(i=>i.name));
     }
     const updates = p.prepare.filter(s => s.item).map(s => ({ _id: s.item, "system.prepared": states.prepared.value }));
     if (updates.length) {
+      for(const u of updates){const proof=await checkRuntimeOwned(actor.items.get(u._id),game.user,fromUuid,"spells");if(proof.blocking)throw new Error(proof.code);}
+      if(!actor.canUserModify(game.user,"update"))throw new Error("Actor permission changed");
       const docs=await actor.updateEmbeddedDocuments("Item",updates);
       if (docs.length!==updates.length || updates.some(u=>actor.items.get(u._id)?.system.prepared!==states.prepared.value)) throw new Error("Native spell preparation incomplete; inspect Foundry before retrying");
       prepared.push(...docs.map(i=>i.name));
