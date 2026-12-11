@@ -3,6 +3,7 @@
 import {readFile,stat,mkdir,open,readlink} from "node:fs/promises";
 import {resolve,join} from "node:path";
 import {networkInterfaces} from "node:os";
+import {inspectQualificationNamespace} from "./character-qualification-network.mjs";
 import {execFileSync} from "node:child_process";
 import {pathToFileURL} from "node:url";
 import {isDeepStrictEqual as equal} from "node:util";
@@ -28,6 +29,7 @@ if(process.env.FOUNDRY_URL!==m.origin||process.env.FOUNDRY_TEST_WORLD_ID!==m.wor
 // Operator must also ensure no other Foundry service is bound on its loopback.
 if(process.platform!=="linux"||await readlink("/proc/self/ns/net")===await readlink("/proc/1/ns/net")||
    Object.values(networkInterfaces()).flat().some(n=>!n.internal))throw Error("Separate loopback-only Linux network namespace required");
+const namespaceEvidence=inspectQualificationNamespace(m.origin);
 const storage=resolve(process.env.FOUNDRY_UI_STORAGE_STATE||"");
 await privateFile(storage);
 const pw=process.env.FOUNDRY_QUALIFICATION_PLAYWRIGHT;
@@ -42,7 +44,7 @@ async function persist(kind,data){
   previous=digest;
 }
 const names=side=>m.paths.map(p=>fixtureName(m,p.key,side));
-const policy=side=>({version:1,origin:m.origin,worldId:m.world_id,title:m.title,userId:side==="ui"?m.ui_user_id:m.mcp_user_id,names:names(side)});
+const policy=side=>({version:1,netNamespace:namespaceEvidence.netNamespace,origin:m.origin,worldId:m.world_id,title:m.title,userId:side==="ui"?m.ui_user_id:m.mcp_user_id,names:names(side)});
 process.env.FOUNDRY_CHARACTER_QUALIFICATION_POLICY=JSON.stringify(policy("mcp"));
 process.env.NO_LISTEN="1";process.env.MCP_LOCALE="fr";process.env.MAX_OUT="20000000";
 process.env.SNAPSHOT_DIR=join(out,"receipts");
@@ -50,6 +52,7 @@ const approved=m.approved_items.join(",");
 if(process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS!==undefined&&process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS!==approved)throw Error("Gear allowlist mismatch");
 process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS=approved;
 await persist("manifest",m);
+await persist("network-preflight",namespaceEvidence);
 const {FoundrySession}=await import("../src/foundry.mjs");
 const {handleTool}=await import("../src/server.mjs");
 const {loadNativeCatalogue}=await import("../src/native-catalogue.mjs");

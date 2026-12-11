@@ -1,4 +1,5 @@
-import {validateQualificationConnection,installQualificationSocket} from "./qualification-boundary.mjs";
+import {validateQualificationConnection,installQualificationSocket,qualificationRequestScope} from "./qualification-boundary.mjs";
+import {readlinkSync} from "node:fs";
 import { bootFoundryClient } from "./foundry-client.mjs";
 import { runNativeAdvancement } from "./run.mjs";
 import { runSpellbook } from "./spellbook.mjs";
@@ -24,7 +25,10 @@ let qualificationFence = null;
 process.on("message", async ({ id, connection, request }) => {
   let response, started = false;
   try {
-    if(connection.qualification)validateQualificationConnection(connection.qualification,connection);
+    if(connection.qualification){
+      validateQualificationConnection(connection.qualification,connection);
+      if(process.platform!=="linux"||!connection.qualification.netNamespace||readlinkSync("/proc/self/ns/net")!==connection.qualification.netNamespace||readlinkSync("/proc/1/ns/net")===connection.qualification.netNamespace)throw Error("Qualification worker network namespace mismatch");
+    }
     if(booted&&JSON.stringify(connection.qualification??null)!==JSON.stringify(qualification))throw Error("Qualification policy changed");
     if (!booted) {
       qualification=connection.qualification??null;
@@ -36,14 +40,7 @@ process.on("message", async ({ id, connection, request }) => {
     }
     await booted;
     if(qualification&&!qualificationFence)qualificationFence=installQualificationSocket(qualification,globalThis.game);
-    if(qualificationFence){
-      const read=request.kind==="action"&&request.action==="sheet"||["build","advancement","spellbook"].includes(request.kind)&&request.apply===false||request.kind==="action"&&request.action==="edit"&&request.apply===false;
-      const importGear=request.kind==="world"&&request.domain==="import"&&request.request?.operation==="inventory"&&connection.approvedItems?.includes(request.request?.sourceUuid);
-      const name=request.kind==="build"?request.name:globalThis.game.actors.get(importGear?request.request.actorId:request.actorId)?.name;
-      if(!read&&!importGear&&(!["build","advancement","spellbook","action"].includes(request.kind)||request.kind==="action"&&request.action!=="edit"||request.apply!==true))throw Error("Qualification request kind refused");
-      if(!read&&!name)throw Error("Qualification target missing");
-      qualificationFence.scope(read?null:name);
-    }
+    if(qualificationFence)qualificationFence.scope(qualificationRequestScope(request,connection,globalThis.game.actors));
     if (!globalThis.game?.socket?.connected) throw Object.assign(new Error("Foundry connection lost"), { restart: true });
     const run = new Map([["advancement", runNativeAdvancement], ["spellbook", runSpellbook], ["build", runBuild], ["action", runAction], ["world",r=>runWorld(r,{approvedItems:connection.approvedItems??[]})]]).get(request.kind);
     if (!run) throw new Error("Unknown native request kind.");

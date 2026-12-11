@@ -69,3 +69,18 @@ export function qualificationOrigin(origin,target,websocket=false){
   else if(u.origin!==expected.origin)throw Error("Qualification HTTP origin refused");
   return u.href;
 }
+
+/** Return null for explicitly read-only native requests; otherwise a fixture name. */
+export function qualificationRequestScope(request,connection,actors){
+  const read=request.kind==="action"&&request.action==="sheet"||
+    ["build","advancement","spellbook"].includes(request.kind)&&request.apply===false||
+    request.kind==="action"&&request.action==="edit"&&request.apply===false;
+  if(read)return null;
+  const importGear=request.kind==="world"&&request.domain==="import"&&request.request?.operation==="inventory"&&
+    connection.approvedItems?.includes(request.request?.sourceUuid);
+  if(!importGear&&(!["build","advancement","spellbook","action"].includes(request.kind)||
+    request.kind==="action"&&request.action!=="edit"||request.apply!==true))throw Error("Qualification request kind refused");
+  const name=request.kind==="build"?request.name:actors.get(importGear?request.request.actorId:request.actorId)?.name;
+  if(!name||!connection.qualification?.names.includes(name))throw Error("Qualification target missing or unapproved");
+  return name;
+}
