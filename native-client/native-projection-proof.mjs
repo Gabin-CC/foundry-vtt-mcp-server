@@ -1,6 +1,7 @@
 // Native admission needs two independent proofs: exact server bytes and a reviewed
 // projection of the native object that will actually be passed to dnd5e.
 import {rawItemDigest,withoutStorageKeys,liveItemProjection,canonical} from "./workspace-proof-preflight.mjs";
+import {observeNativeTint} from "./projection-color-diagnostic.mjs";
 import {NATIVE_VALUE_FORMAT,encodeNativeValue,decodeNativeValue,nativeValueDigest} from "./native-projection-values.mjs";
 const UUID=/^Compendium\.([^.]+)\.([^.]+)\.Item\.([A-Za-z0-9]{16})$/;
 const SHA=/^[a-f0-9]{64}$/;
@@ -87,8 +88,8 @@ export function nativeTypedProjection(raw,source,serialized,prepared){
 // Operator-only capture from an already authenticated native runtime. It is
 // intentionally not an admission manifest and never fabricates review fields.
 // A refusal includes the first typed-value blocker in each view for triage.
-export function captureNativeProjectionEvidence(raw,source,serialized,prepared){
- const views={source,serialized,prepared}, issues=[], snapshots={};
+export function captureNativeProjectionEvidence(raw,source,serialized,prepared,{colorContext}={}){
+ const views={source,serialized,prepared}, issues=[], snapshots={}, colorObservations=[];
  const original=withoutStorageKeys(raw);
  const identity=strictIdentity(original);
  for(const [view,value] of Object.entries(views)){
@@ -106,11 +107,19 @@ export function captureNativeProjectionEvidence(raw,source,serialized,prepared){
     }
    }
   }catch(error){
-   issues.push({view,reason:error.projectionReason??"identity_or_shape_unverified",path:error.projectionPath??""});
+   const path=error.projectionPath??"";
+   issues.push({view,reason:error.projectionReason??"identity_or_shape_unverified",path});
+   if(error.projectionReason==="non_plain_prototype"&&colorContext){
+    const color=observeNativeTint(value,path,colorContext);
+    if(color)colorObservations.push({view,...color});
+   }
   }
  }
  const base={schema:"native-projection-capture-v2",valueFormat:NATIVE_VALUE_FORMAT,runtimeAdmission:false,mechanicalEquivalenceReviewed:false};
- if(issues.length)return {...base,status:"blocked",issues};
+ if(issues.length)return {...base,status:"blocked",issues,
+  // These are partial, exact snapshots of views that encoded successfully.
+  // Never label the incomplete report as an admission or whole-view proof.
+  partialSnapshots:snapshots,colorObservations};
  return {...base,status:"pending_independent_review",issues:[],...nativeTypedProjection(raw,source,serialized,prepared)};
 }
 export function qualifyNativeProjection(raw,record,{typed=false}={}){
