@@ -4,6 +4,7 @@ import vm from "node:vm";
 import { register } from "node:module";
 import { createBrowserEnvironment, installBrowserFetch, installQualificationWebAPIs } from "./browser-env.mjs";
 import { assertRuntimeCompatibility } from "./runtime-compatibility.mjs";
+import { waitForBabele } from "./babele-readiness.mjs";
 
 export async function bootFoundryClient({ url, session, userId, skipPackages = [], allowModules = null, timeoutMs = 180000, log = () => {}, qualification = null, coreVersion, onPhase = () => {}, onFatal = () => {} }) {
   const metrics = { start: performance.now() };
@@ -71,14 +72,29 @@ export async function bootFoundryClient({ url, session, userId, skipPackages = [
   };
   Hooks.on("error", onHookError);
   const ready = new Promise(resolve => Hooks.once("ready", resolve));
-  window.document.dispatchEvent(new window.Event("DOMContentLoaded", { bubbles: true }));
+  const babele = loaded.some(src => /^\/modules\/babele\/script\/babele\.js(?:\?|$)/.test(src))
+    ? waitForBabele(Hooks) : null;
   let timer;
-  const outcome = await Promise.race([ready.then(() => "ready"),
-    new Promise(resolve => { timer = setTimeout(() => resolve("timeout"), timeoutMs); })]);
-  clearTimeout(timer);
-  Hooks.off("error", onHookError);
-  if (outcome !== "ready") throw new Error("Foundry client did not reach ready");
+  const adapters = [];
+  try {
+    window.document.dispatchEvent(new window.Event("DOMContentLoaded", { bubbles: true }));
+    const complete = ready.then(async () => {
+      if (babele) {
+        onPhase("babele_ready");
+        adapters.push(await babele.ready);
+        babele.check();
+      }
+      return "ready";
+    });
+    const outcome = await Promise.race([complete,
+      new Promise(resolve => { timer = setTimeout(() => resolve("timeout"), timeoutMs); })]);
+    if (outcome !== "ready") throw new Error("Foundry client did not reach ready");
+  } finally {
+    clearTimeout(timer);
+    Hooks.off("error", onHookError);
+    babele?.close();
+  }
   if (!userId || globalThis.game.user.id !== userId) throw new Error("Foundry client identity mismatch");
   metrics.ready = performance.now() - metrics.start;
-  return { game: globalThis.game, window, dom, loaded, skipped: [...skipped], metrics };
+  return { game: globalThis.game, window, dom, loaded, skipped: [...skipped], metrics, adapters, checkAdapters: () => babele?.check() };
 }
