@@ -1,0 +1,93 @@
+// Native admission needs two independent proofs: exact server bytes and a reviewed
+// projection of the native object that will actually be passed to dnd5e.
+import {rawItemDigest,withoutStorageKeys,liveItemProjection,canonical} from "./workspace-proof-preflight.mjs";
+const UUID=/^Compendium\.([^.]+)\.([^.]+)\.Item\.([A-Za-z0-9]{16})$/;
+const SHA=/^[a-f0-9]{64}$/;
+const own=(x,k)=>x!==null&&typeof x==="object"&&Object.hasOwn(x,k);
+const plain=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
+const pointer=k=>String(k).replaceAll("~","~0").replaceAll("/","~1");
+const valueHash=(present,value)=>present?rawItemDigest(value):null;
+// Include all fields, including module flags, activity fields, effect changes, arrays
+// and order. A missing value is distinct from null. No wildcard allowlists.
+export function exactDifferences(before,after,path=""){
+ const out=[];
+ function walk(a,b,p,ha=true,hb=true){
+  if(ha&&hb&&rawItemDigest(a)===rawItemDigest(b))return;
+  if(ha&&hb&&plain(a)&&plain(b)){
+   for(const k of [...new Set([...Object.keys(a),...Object.keys(b)])].sort())
+    walk(a[k],b[k],p+"/"+pointer(k),own(a,k),own(b,k));
+  }else if(ha&&hb&&Array.isArray(a)&&Array.isArray(b)&&a.length===b.length){
+   for(let i=0;i<a.length;i++)walk(a[i],b[i],p+"/"+i);
+  }else out.push({path:p,before:valueHash(ha,a),after:valueHash(hb,b)});
+ }
+ walk(canonical(before),canonical(after),path);return out;
+}
+export function nativeProjection(raw,source,serialized){
+ // Storage keys are allowed only at the two proven positions in the CLI export.
+ // Native snapshots themselves are hashed without any exclusions.
+ const original=withoutStorageKeys(raw);
+ const differences=[
+  ...exactDifferences(original,source).map(d=>({view:"source",...d})),
+  ...exactDifferences(original,serialized).map(d=>({view:"serialized",...d}))
+ ];
+ return {sourceDigest:rawItemDigest(source),nativeDigest:rawItemDigest(serialized),
+  differences,differenceDigest:rawItemDigest(differences)};
+}
+export function qualifyNativeProjection(raw,record){
+ if(!record||!record.source||!record.serialized||!Array.isArray(record.reviewedDifferences)||
+    typeof record.reviewer!=="string"||!record.reviewer.trim()||
+    typeof record.reviewRef!=="string"||!record.reviewRef.trim()||
+    record.source._id!==raw._id||record.serialized._id!==raw._id||
+    record.source.type!==raw.type||record.serialized.type!==raw.type)throw new Error("Native projection evidence missing");
+ const p=nativeProjection(raw,record.source,record.serialized);
+ const expected=record.reviewedDifferences.map(({reason,...d})=>{
+  if(typeof reason!=="string"||!reason.trim())throw new Error("Native difference unexplained");
+  return d;
+ });
+ if(rawItemDigest(expected)!==p.differenceDigest)throw new Error("Native difference review mismatch");
+ return {sourceDigest:p.sourceDigest,nativeDigest:p.nativeDigest,differenceDigest:p.differenceDigest,reviewRef:record.reviewRef};
+}
+export function nativeProjectionMatches(raw,doc,qualification){
+ try{
+  if(!qualification||typeof doc?.toObject!=="function")return false;
+  const p=nativeProjection(raw,doc._source,doc.toObject());
+  return ["sourceDigest","nativeDigest","differenceDigest"].every(k=>SHA.test(qualification[k]??"")&&qualification[k]===p[k]);
+ }catch{return false;}
+}
+export function nativeProfileDigest(runtime,boot){
+ const modules=[...(runtime.modules?.values?.()??[])].filter(m=>m.active).map(m=>({id:m.id,version:m.version})).sort((a,b)=>a.id.localeCompare(b.id));
+ return rawItemDigest({foundry:runtime.version??runtime.release?.version,system:runtime.system.version,modules,loaded:boot.loaded,skipped:[...boot.skipped].sort()});
+}
+// Same socket that booted the caller's native client. Never elevate or use a
+// different session. No broad list query, no cache, no alternate API fallback.
+export async function readServerItem(runtime,user,uuid,{timeoutMs=10000}={}){
+ const m=UUID.exec(uuid??"");
+ const socket=runtime?.socket, socketId=socket?.id, role=user?.role, userId=user?.id,world=runtime?.world?.id;
+ const packId=m&&m[1]+"."+m[2], pack=packId&&runtime.packs?.get(packId);
+ const valid=()=>m&&userId&&runtime.user===user&&user.id===userId&&user.role===role&&runtime.world?.id===world&&
+  runtime.socket===socket&&socket?.connected&&socketId&&socket.id===socketId&&
+  runtime.packs?.get(packId)===pack&&pack?.documentName==="Item"&&pack.testUserPermission?.(user,"OBSERVER");
+ if(!valid())throw new Error("Raw server caller or pack unavailable");
+ const operation={action:"get",documentName:"Item",broadcast:false,pack:packId,query:{_id:m[3]},index:false};
+ let timer;
+ const response=await new Promise((resolve,reject)=>{
+  timer=setTimeout(()=>reject(new Error("Raw server read timeout")),timeoutMs);
+  try{socket.emit("modifyDocument",{type:"Item",action:"get",broadcast:false,userId,operation},resolve);}catch(e){reject(e);}
+ }).finally(()=>clearTimeout(timer));
+ if(!valid()||response?.error||response?.action!=="get"||response?.type!=="Item"||response?.userId!==userId||
+    response.operation?.pack!==packId||response.operation?.index===true||
+    !Array.isArray(response.result)||response.result.length!==1||response.result[0]?._id!==m[3])
+  throw new Error("Raw server response identity or permission unverified");
+ return canonical(response.result[0]);
+}
+// Bracket the exact object with two authenticated server reads. Detect observed
+// drift; this is not CAS and cannot exclude an external mutation after the read.
+export async function verifyNativeObservation({runtime,user,uuid,doc,entry,read=readServerItem}){
+ const initial=await read(runtime,user,uuid);
+ if(rawItemDigest(liveItemProjection(initial,entry))!==entry.contentDigest)throw new Error("Server raw digest mismatch");
+ if(!nativeProjectionMatches(initial,doc,entry.nativeProjection))throw new Error("Native projection unqualified");
+ const final=await read(runtime,user,uuid);
+ if(rawItemDigest(initial)!==rawItemDigest(final)||!nativeProjectionMatches(final,doc,entry.nativeProjection))
+  throw new Error("Concurrent raw or native change");
+ return final;
+}
