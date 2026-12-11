@@ -123,12 +123,14 @@ test("starting equipment selects native groups, exact quantities, wealth and nat
   let count=0;
   const createWithContents=async ([doc],{transformAll,transformFirst})=>{
     const root=transformFirst(transformAll(doc));const id="id"+(++count);
+    if(doc.type==="container")transformAll(item);
     return [{_id:id,quantity:root.quantity},...(doc.type==="container"?[{_id:"child"+count,container:id}]:[])];
   };
   const nativeOptions={...options,createWithContents};
   const data=await prepareEquipmentDocuments(plan,nativeOptions);
   assert.equal(data.length,5);assert.equal(data[0].quantity,2);
   assert.equal(data[1].quantity,1);assert.equal(data[2].container,data[1]._id);
+  await assert.rejects(prepareEquipmentDocuments(plan,{...nativeOptions,createWithContents:async([doc],{transformAll})=>{transformAll(doc);return [{_id:"unchecked"},{_id:"unvisited"}];}}),/preparation failed/);
   const actor={items:new Map(),system:{currency:{gp:0}},canUserModify:()=>true,flag:null,
     getFlag(){return this.flag;},async setFlag(a,b,c){this.flag=c;},
     async createEmbeddedDocuments(type,rows,opt){assert.equal(type,"Item");assert.equal(opt.keepId,true);return rows.map(r=>{const i={id:r._id};this.items.set(i.id,i);return i;});},
