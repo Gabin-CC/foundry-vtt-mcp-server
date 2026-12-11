@@ -72,7 +72,11 @@ export async function choiceAdmission(step,value,description,{user,resolve}={}) 
   const distinct=new Set();
   for(const doc of docs) {
     const canonical=canonicalRef(doc.uuid);
-    if(distinct.has(canonical)&&!(doc.type==="feat"&&doc.system?.prerequisites?.repeatable===true)) ds.push(issue("duplicate_canonical_choice",S.FAIL));
+    if(distinct.has(canonical)) {
+      if(!(doc.type==="feat"&&doc.system?.prerequisites?.repeatable===true)) ds.push(issue("duplicate_canonical_choice",S.FAIL));
+      else ds.push(issue("feat_same_step_repeatability_unverified",S.UNKNOWN,RULE,
+        {scope:"official_coverage_pending",blocking:false}));
+    }
     distinct.add(canonical);
     if(doc.type!=="feat"||doc.system?.type?.value!=="feat") continue;
     // The native actor clone is the current acquisition state. Do not substitute class level for
@@ -80,7 +84,10 @@ export async function choiceAdmission(step,value,description,{user,resolve}={}) 
     const actor=adv.actor, level=actor?.system?.details?.level;
     const context=type==="ItemGrant"?"grant":"choice";
     const restriction=type==="ItemChoice"&&adv.configuration?.restriction?.type==="feat"?adv.configuration.restriction.subtype:undefined;
-    const result=featAcquisition(doc,actor,{level,context,category:restriction||undefined,added:docs});
+    // A simultaneous selection is not a chronology. In particular a feat must not
+    // satisfy its own prerequisite, nor may two selected feats certify each other.
+    // Later choices can use documents actually applied to the native actor clone.
+    const result=featAcquisition(doc,actor,{level,context,category:restriction||undefined,added:[]});
     ds.push(...result.diagnostics.filter(d=>d.status!==S.OK));
   }
   return ds;

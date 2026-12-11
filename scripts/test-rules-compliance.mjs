@@ -73,7 +73,9 @@ test("grant and history: missing mandatory item vs missing proof; inferred is no
   assert.equal(checkMandatoryGrant({ required: true, sourceVerified: true, present: false }).status, S.FAIL);
   assert.equal(checkMandatoryGrant({ required: true, present: false }).status, S.UNKNOWN);
   assert.equal(checkMandatoryGrant({ required: true, sourceVerified: true, present: true, record: "RECORDED" }).status, S.OK);
-  assert.equal(checkHistoricalChoices([{ provenance: "RECORDED", evidenceRef: "value" }]).fidelity, "PROVEN_FOR_LISTED_CHOICES");
+  assert.equal(checkHistoricalChoices([{ provenance: "RECORDED", evidenceRef: "value", verified:true }]).fidelity, "PROVEN_FOR_LISTED_CHOICES");
+  assert.equal(checkHistoricalChoices([{ provenance: "RECORDED", evidenceRef: "value" }]).fidelity, "UNPROVEN");
+  assert.equal(checkHistoricalChoices([{ provenance: "DETERMINISTIC", evidenceRef: "value", verified:true }]).fidelity, "UNPROVEN");
   for (const provenance of ["INFERRED","MISSING","CONFLICTING","USER_SELECTED"])
     assert.equal(checkHistoricalChoices([{ provenance, evidenceRef: "value" }]).fidelity, "UNPROVEN");
   assert.equal(checkHistoricalChoices([]).status, S.UNKNOWN);
@@ -342,4 +344,34 @@ test("reviewed catalogue requires pinned revision, unique exact aliases and corr
  assert.equal(check({...catalogue,entries:[{...entry,book:"WoW"}]}).status,S.FAIL);
  assert.equal(check({...catalogue,entries:[{...entry,origin:"verified_correction"}]}).status,S.UNKNOWN);
  assert.equal(check({...catalogue,entries:[{...entry,origin:"verified_correction",replaces:spellRef("d"),correctionReviewRef:"review-2"}]}).status,S.OK);
+});
+
+test("same-step feats cannot bootstrap native prerequisites",async()=>{
+  const d=feat(), actor=choiceActor(), step={flow:{advancement:{actor,configuration:{restriction:{type:"feat",subtype:"general"}},_validateItemType:()=>true}}};
+  d.system.validatePrerequisites=({added})=>new Map([["items",{valid:added.includes(d)}]]);
+  const findings=await choiceAdmission(step,{selected:[d.uuid]},{type:"ItemChoice"},{user:owner,resolve:async()=>d});
+  assert.ok(findings.some(x=>x.code==="feat_native_items"&&x.status===S.FAIL&&x.blocking));
+  const other=feat("general","grappler",true);
+  const repeats=await choiceAdmission(step,{selected:[other.uuid,other.uuid]},{type:"ItemChoice"},{user:owner,resolve:async()=>other});
+  assert.ok(repeats.some(x=>x.code==="feat_same_step_repeatability_unverified"&&x.status===S.UNKNOWN));
+  assert.ok(!repeats.some(x=>x.code==="duplicate_canonical_choice"));
+});
+test("native ItemChoice audit distinguishes count, lineage, replacement and history",async()=>{
+  const {actor,root,source,granted,lookup,user}=nativeFixture();
+  class Choice {static typeName="ItemChoice";constructor(value={}){Object.assign(this,
+    {id:"choice",levels:[4],configuration:{choices:{4:{count:2}}},value});}}
+  source.system.advancement.set("choice",new Choice());
+  root.system.advancement.set("choice",new Choice({added:{4:{granted:granted._stats.compendiumSource}}}));
+  const audit=()=>auditNativeEvidence(actor,{user,resolve:async u=>lookup.get(u)});
+  let result=await audit();
+  assert.ok(result.diagnostics.some(d=>d.code==="native_choice_record_count_unverified"&&d.status===S.UNKNOWN));
+  source.system.advancement.get("choice").configuration.choices[4].count=1;
+  result=await audit();
+  assert.ok(result.diagnostics.some(d=>d.code==="native_choice_record_lineage_unverified"&&d.status===S.UNKNOWN));
+  granted.flags.dnd5e.advancementOrigin="root.choice";
+  result=await audit();
+  assert.ok(result.diagnostics.some(d=>d.code==="native_choice_record_present"&&d.advancement==="choice"&&d.status===S.UNKNOWN));
+  root.system.advancement.get("choice").value.replaced={5:{original:"granted",replacement:"other"}};
+  result=await audit();
+  assert.ok(result.diagnostics.some(d=>d.code==="native_choice_replacement_history_unverified"&&d.status===S.UNKNOWN));
 });

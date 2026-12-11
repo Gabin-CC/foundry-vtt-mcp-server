@@ -103,7 +103,7 @@ function grantFindings(actor, root, official, saved) {
   return out;
 }
 
-function choiceFindings(root, official, saved, level) {
+function choiceFindings(actor, root, official, saved, level) {
   const type = typeOf(official), extra = { advancement: official.id, level, scope: "record_presence_only" };
   const value = dataValue(saved);
   let required = false, present = false;
@@ -116,8 +116,31 @@ function choiceFindings(root, official, saved, level) {
     required = true;
     present = Boolean(value.uuid && value.document);
   } else if (type === "ItemChoice") {
-    required = Number(official.configuration?.choices?.[level]?.count) > 0;
-    present = rawRecord(value.added?.[level]) && Object.keys(value.added[level]).length > 0;
+    const configured = official.configuration?.choices?.[level]?.count;
+    required = Number.isInteger(configured) && configured > 0;
+    if (!required) return [];
+    const entries = rawRecord(value.added?.[level]) ? Object.entries(value.added[level]) : [];
+    if (!entries.length) return [diag("native_choice_record_missing", S.UNKNOWN, ADV, root,
+      { ...extra, history:"MISSING" })];
+    // Replacements change the meaning of older records. Do not treat a removed
+    // historical choice as an illegal missing item without native replay evidence.
+    if (Object.keys(value.replaced ?? {}).length)
+      return [diag("native_choice_replacement_history_unverified", S.UNKNOWN, ADV, root,
+        { ...extra, history:"RECORDED", scope:"replacement_chronology_unverified" })];
+    if (entries.length !== configured)
+      return [diag("native_choice_record_count_unverified", S.UNKNOWN, ADV, root,
+        { ...extra, history:"RECORDED", observed:entries.length, constraint:configured })];
+    const origin = root.id + "." + official.id;
+    for (const [id, uuid] of entries) {
+      const owned = mapGet(actor.items,id);
+      // Exact technical lineage, not catalogue admission or eligibility at acquisition.
+      if (!UUID.test(uuid ?? "") || !owned || sourceRefs(owned).length !== 1 ||
+          sourceRefs(owned)[0] !== canonicalRef(uuid) ||
+          owned.flags?.dnd5e?.advancementOrigin !== origin)
+        return [diag("native_choice_record_lineage_unverified", S.UNKNOWN, ADV, root,
+          { ...extra, history:"CONFLICTING", observed:{item_id:id} })];
+    }
+    present = true;
   } else if (type === "Trait") {
     // The native flow may automatically satisfy a trait or have no selectable options. Only inspect
     // recorded nonempty choices; do not declare a missing trait invalid by guessing its legal configuration.
@@ -127,7 +150,7 @@ function choiceFindings(root, official, saved, level) {
   }
   if (!required) return [];
   return [diag(present ? "native_choice_record_present" : "native_choice_record_missing",
-    present ? S.OK : S.UNKNOWN, ADV, root, { ...extra, history: present ? "RECORDED" : "MISSING",
+    S.UNKNOWN, ADV, root, { ...extra, history: present ? "RECORDED" : "MISSING",
       corrective_action: "Review actual recorded choice and acquisition chronology; no inference from final scores." })];
 }
 
@@ -152,7 +175,7 @@ function advancementFindings(actor, root, doc) {
         out.push(diag("native_advancement_type_conflicting", S.FAIL, ADV, root, { advancement: adv.id, level: l })); continue;
       }
       if (typeOf(adv) === "ItemGrant") out.push(...grantFindings(actor,root,adv,saved));
-      else out.push(...choiceFindings(root,adv,saved,l));
+      else out.push(...choiceFindings(actor,root,adv,saved,l));
     }
   }
   return out;
