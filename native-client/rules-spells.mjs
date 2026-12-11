@@ -5,7 +5,11 @@ const RULE="https://www.dndbeyond.com/sources/dnd/br-2024/creating-a-character";
 const issueFor=(code,status,extra={})=>issue(code,status,RULE,extra);
 export function nativeListContains(list,uuid) {
   if(!list?.uuids||typeof list.uuids[Symbol.iterator]!=="function"||!uuid) return null;
-  return Array.from(list.uuids).some(u=>canonicalRef(u)===canonicalRef(uuid));
+  const refs=Array.from(list.uuids);
+  if(refs.includes(uuid)) return true;
+  // Native redirect registration is not an operator-reviewed equivalence proof.
+  // A plausible alias is an explicit unknown, never positive membership.
+  return refs.some(u=>canonicalRef(u)===canonicalRef(uuid)) ? null : false;
 }
 export function checkClassSpell({uuid,level,list,maxLevel}={}) {
   const member=nativeListContains(list,uuid);

@@ -375,3 +375,31 @@ test("native ItemChoice audit distinguishes count, lineage, replacement and hist
   result=await audit();
   assert.ok(result.diagnostics.some(d=>d.code==="native_choice_replacement_history_unverified"&&d.status===S.UNKNOWN));
 });
+
+test("spell choices refuse same-identifier distinct verified documents without pack ranking",async()=>{
+  const {indexVerifiedSpellOptions,exactSpellDecision}=await import("../native-client/spellbook.mjs");
+  const a=visibleDoc(spellRef("a"),"spell"), b=visibleDoc(spellRef("b"),"spell");
+  const only=indexVerifiedSpellOptions([a,a]);
+  assert.equal(only.candidates.get("test"),a);
+  assert.equal(only.ambiguous.size,0);
+  for(const docs of [[a,b],[b,a],[a,b,a]]) {
+    const index=indexVerifiedSpellOptions(docs);
+    assert.equal(index.candidates.has("test"),false);
+    assert.equal(index.ambiguous.has("test"),true);
+  }
+  const plan={incomplete:[],required:[],errors:[]};
+  const decision={key:"spellbook:wizard:prepared",count:1,options:[{identifier:"test",uuid:a.uuid},{identifier:"test",uuid:b.uuid}]};
+  assert.equal(exactSpellDecision(plan,decision,["test"]),null);
+  assert.equal(plan.incomplete[0].reason,"native_spell_options_ambiguous");
+  assert.deepEqual(exactSpellDecision({incomplete:[],required:[],errors:[]},{...decision,options:[decision.options[1]]},["test"]),[decision.options[1]]);
+});
+test("native registry redirect alone does not demonstrate exact spell membership",()=>{
+  const old=globalThis.CONFIG;
+  try {
+    globalThis.CONFIG={compendium:{uuidRedirects:{"Compendium.dnd-players-handbook.spells":"Compendium.dnd5e.spells24"}}};
+    const alias="Compendium.dnd-players-handbook.spells.Item."+"a".repeat(16);
+    const exact="Compendium.dnd5e.spells24.Item."+"a".repeat(16);
+    assert.equal(checkClassSpell({uuid:exact,level:1,maxLevel:1,list:{uuids:new Set([alias])}}).status,S.UNKNOWN);
+    assert.equal(checkClassSpell({uuid:exact,level:1,maxLevel:1,list:{uuids:new Set([exact,alias])}}).status,S.OK);
+  } finally {globalThis.CONFIG=old;}
+});
