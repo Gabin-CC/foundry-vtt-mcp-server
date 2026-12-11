@@ -561,3 +561,51 @@ test("blocked projection preserves supported view drift instead of comparing onl
  assert.notEqual(rawItemDigest(first),rawItemDigest(second));
  assert.equal(second.runtimeAdmission,false);
 });
+
+import {validateSourceMode} from "../native-client/source-policy.mjs";
+test("ordinary native mode accepts only exact visible non-spell 2024 sources without claiming certification",async t=>{
+ const user={id:"u",role:1},pack={documentName:"Item",testUserPermission:()=>true};
+ const runtime={user,world:{id:"world"},packs:new Map([["synthetic.items",pack]])};
+ const identity={userId:"u",role:1,worldId:"world",profileDigest:"a".repeat(64)};
+ const doc={uuid,pack:"synthetic.items",type:"class",system:{identifier:"synthetic"},
+  _source:{system:{source:{rules:"2024"}}},testUserPermission:()=>true};
+ t.after(()=>setNativeCatalogue(null,"world"));
+ setNativeCatalogue(null,"world",identity);
+ assert.equal((await checkRuntimeSource(doc,uuid,user,"sources","class",runtime)).blocking,true);
+ setNativeCatalogue(null,"world",identity,"native-declared");
+ for(const domain of ["sources","grants","equipment","imports"]){
+  const result=await checkRuntimeSource(doc,uuid,user,domain,"class",runtime);
+  assert.equal(result.blocking,false);
+  assert.equal(result.runtimeAdmission,false);
+  assert.equal(result.certified,false);
+ }
+ for(const changed of [
+  {...doc,uuid:"wrong"},{...doc,pack:"other.items"},{...doc,testUserPermission:()=>false},
+  {...doc,_source:{system:{source:{rules:"2014"}}}},{...doc,_source:{system:{source:{}}}},
+  {...doc,type:"spell"}
+ ])assert.equal((await checkRuntimeSource(changed,uuid,user,"sources","class",runtime)).blocking,true);
+ for(const domain of ["spells","unknown"])
+  assert.equal((await checkRuntimeSource(doc,uuid,user,domain,"class",runtime)).blocking,true);
+ assert.equal((await checkRuntimeSource({...doc,type:"spell"},uuid,user,"grants","spell",runtime)).blocking,true);
+ assert.equal((await checkRuntimeSource(doc,uuid,user,"sources","race",runtime)).blocking,true);
+ assert.equal((await checkRuntimeSource(doc,uuid,{...user},"sources","class",runtime)).blocking,true);
+ pack.testUserPermission=()=>false;
+ assert.equal((await checkRuntimeSource(doc,uuid,user,"sources","class",runtime)).blocking,true);
+ pack.testUserPermission=()=>true;
+ runtime.world.id="other";
+ assert.equal((await checkRuntimeSource(doc,uuid,user,"sources","class",runtime)).blocking,true);
+ runtime.world.id="world";user.role=4;
+ assert.equal((await checkRuntimeSource(doc,uuid,user,"sources","class",runtime)).blocking,true);
+ user.role=1;
+ const owned={type:"class",isOwner:true,_stats:{compendiumSource:uuid},system:{identifier:"synthetic"}};
+ const saved=globalThis.game;globalThis.game=runtime;
+ try{
+  assert.equal((await checkRuntimeOwned(owned,user,async()=>doc)).blocking,false);
+  assert.equal((await checkRuntimeOwned({...owned,isOwner:false},user,async()=>doc)).blocking,true);
+  assert.equal((await checkRuntimeOwned({...owned,_stats:{}},user,async()=>doc)).blocking,true);
+  assert.equal((await checkRuntimeOwned({...owned,system:{identifier:"other"}},user,async()=>doc)).blocking,true);
+ }finally{globalThis.game=saved;}
+ assert.throws(()=>validateSourceMode("anything"),/Invalid/);
+ assert.throws(()=>setNativeCatalogue(null,"world",identity,"anything"),/Invalid/);
+ assert.equal((await checkRuntimeSource(doc,uuid,user,"sources","class",runtime)).blocking,true);
+});
