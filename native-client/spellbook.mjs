@@ -1,5 +1,5 @@
 import {operationHistory} from "./rules-history.mjs";
-import {spellBookDeclaration,refusal} from "./rules-admission.mjs";
+import {refusal} from "./rules-admission.mjs";
 import {spellPlanAdmission,preparationContext,nativeSpellClassFacts,checkWizardAcquisition} from "./rules-spells.mjs";
 import {report,STATUS} from "./rules-compliance.mjs";
 // Class spellbook completion with dnd5e's own data: the registered class spell lists, the spellcasting model's slot
@@ -53,8 +53,6 @@ async function planClass(actor, identifier, cls, choices) {
     if(!pack?.testUserPermission?.(game.user,"OBSERVER"))continue;
     const entry=fromUuidSync(uuid);
     if (!entry || entry.uuid!==uuid || entry.type !== "spell" || !ident(entry)) continue;
-    const declared=spellBookDeclaration({pack:typeof entry.pack==="string"?entry.pack:uuid.split(".").slice(1,3).join("."),_source:entry._source??{system:entry.system},flags:entry.flags});
-    if(declared.status!==STATUS.OK)continue;
     const source = await fromUuid(uuid);
     if (!source || source.uuid !== uuid || !source.testUserPermission(game.user,"OBSERVER") || checkReviewedSpell(source,uuid,game.user).blocking) continue;
     const id = ident(entry);
