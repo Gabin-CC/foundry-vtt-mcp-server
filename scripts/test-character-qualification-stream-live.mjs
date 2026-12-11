@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // Real-browser qualification, no mocks, no fallback, no resume after uncertainty.
-import {readFile,stat,mkdir,open,readlink} from "node:fs/promises";
+import {readFile,stat,mkdir,open} from "node:fs/promises";
 import {resolve,join} from "node:path";
-import {networkInterfaces} from "node:os";
 import {inspectQualificationNamespace} from "./character-qualification-network.mjs";
 import {execFileSync} from "node:child_process";
 import {pathToFileURL} from "node:url";
@@ -27,8 +26,6 @@ if(process.env.FOUNDRY_URL!==m.origin||process.env.FOUNDRY_TEST_WORLD_ID!==m.wor
   throw Error("Missing explicit isolation and staging consent");
 // The worker shares this namespace. No external interface or host namespace permitted.
 // Operator must also ensure no other Foundry service is bound on its loopback.
-if(process.platform!=="linux"||await readlink("/proc/self/ns/net")===await readlink("/proc/1/ns/net")||
-   Object.values(networkInterfaces()).flat().some(n=>!n.internal))throw Error("Separate loopback-only Linux network namespace required");
 const namespaceEvidence=inspectQualificationNamespace(m.origin);
 const storage=resolve(process.env.FOUNDRY_UI_STORAGE_STATE||"");
 await privateFile(storage);
@@ -44,7 +41,7 @@ async function persist(kind,data){
   previous=digest;
 }
 const names=side=>m.paths.map(p=>fixtureName(m,p.key,side));
-const policy=side=>({version:1,netNamespace:namespaceEvidence.netNamespace,origin:m.origin,worldId:m.world_id,title:m.title,userId:side==="ui"?m.ui_user_id:m.mcp_user_id,names:names(side)});
+const policy=side=>({version:1,netNamespace:namespaceEvidence.netNamespace,initNamespace:namespaceEvidence.initNamespace,origin:m.origin,worldId:m.world_id,title:m.title,userId:side==="ui"?m.ui_user_id:m.mcp_user_id,names:names(side)});
 process.env.FOUNDRY_CHARACTER_QUALIFICATION_POLICY=JSON.stringify(policy("mcp"));
 process.env.NO_LISTEN="1";process.env.MCP_LOCALE="fr";process.env.MAX_OUT="20000000";
 process.env.SNAPSHOT_DIR=join(out,"receipts");
@@ -79,6 +76,9 @@ try{
   await page.evaluate(({source,policy})=>{globalThis.__qualificationController=(0,eval)("("+source+")")(policy,game);},{source:installQualificationSocket.toString(),policy:policy("ui")});
   await page.evaluate(oracleScript);
   const identity=async()=> {
+    const network=inspectQualificationNamespace(m.origin);
+    if(network.netNamespace!==namespaceEvidence.netNamespace||network.initNamespace!==namespaceEvidence.initNamespace)
+      throw Error("Runner network namespace changed");
     if(new URL(page.url()).origin!==m.origin)throw Error("Browser origin changed");
     const x=await page.evaluate(()=>({id:game.world.id,title:game.world.title,user:game.user.id,role:game.user.role,core:game.version,system:game.system.version,guard:game.socket.__qualificationGuard===true,fence:globalThis.__qualificationController.check(),active:game.users.filter(u=>u.active).map(u=>u.id)}));
     if(x.id!==m.world_id||x.title!==m.title||x.user!==m.ui_user_id||x.role!==4||x.core!=="14.371"||x.system!=="6.1.0"||!x.guard||
