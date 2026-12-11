@@ -1,3 +1,4 @@
+import {validateQualificationConnection} from "../native-client/qualification-boundary.mjs";
 import { fork } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { FOUNDRY } from "./foundry.mjs";
@@ -201,6 +202,12 @@ async function runNativeNow(session, request) {
   catch { throw notStarted("Native source catalogue invalid or unavailable; no native request sent."); }
   const payload = { connection: { url: FOUNDRY, session: session.session, userId: session.userId, role: session.user?.role, worldId: session.world?.id, modules: MODULES,
     observeCompletion:staging, catalogue, approvedItems:staging?(process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS??"").split(",").map(x=>x.trim()).filter(Boolean):[] }, request };
+  if(process.env.FOUNDRY_CHARACTER_QUALIFICATION_POLICY){
+    const policy=JSON.parse(process.env.FOUNDRY_CHARACTER_QUALIFICATION_POLICY);
+    validateQualificationConnection(policy,payload.connection);
+    if(session.world?.title!==policy.title)throw notStarted("Qualification world title mismatch");
+    payload.connection.qualification=policy;
+  }
   try {
     if (current && (current.userId !== session.userId || current.sessionId !== session.session || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
     let message;

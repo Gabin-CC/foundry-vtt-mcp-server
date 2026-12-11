@@ -2,10 +2,10 @@
 // logged in as one Foundry user, exactly as a browser does. Returns once Foundry fires its "ready" hook.
 import vm from "node:vm";
 import { register } from "node:module";
-import { createBrowserEnvironment, installBrowserFetch } from "./browser-env.mjs";
+import { createBrowserEnvironment, installBrowserFetch, installQualificationWebAPIs } from "./browser-env.mjs";
 
 
-export async function bootFoundryClient({ url, session, userId, skipPackages = [], allowModules = null, timeoutMs = 180000, log = () => {} }) {
+export async function bootFoundryClient({ url, session, userId, skipPackages = [], allowModules = null, timeoutMs = 180000, log = () => {}, qualification = null }) {
   const metrics = { start: performance.now() };
   const jar = new Map();
   const cookieHeader = () => [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
@@ -23,7 +23,8 @@ export async function bootFoundryClient({ url, session, userId, skipPackages = [
   // 2. Browser environment with the server-rendered page.
   const { dom, window } = createBrowserEnvironment({ url: `${url}/game`, html, log });
   for (const [k, v] of jar) dom.cookieJar.setCookieSync(`${k}=${v}`, url);
-  installBrowserFetch(dom);
+  installBrowserFetch(dom,qualification);
+  if(qualification)installQualificationWebAPIs(window,qualification);
   register("./http-loader-hooks.mjs", import.meta.url, { data: { origin: new URL(url).origin, headers: { cookie: cookieHeader() } } });
   localStorage.setItem("core.noCanvas", "true");   // the "Disable Game Canvas" client setting
 
