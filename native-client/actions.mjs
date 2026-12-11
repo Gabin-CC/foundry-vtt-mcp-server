@@ -487,7 +487,7 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
   }
   if (activity.type === "cast") {
     if (game.system.version !== "6.1.0") fail("Linked activity adapter requires dnd5e 6.1.0");
-    const admission = admitDocument(await fromUuid(activity.spell.uuid), activity.spell.uuid, game.user, "spell","spells");
+    const admission = await admitDocument(await fromUuid(activity.spell.uuid), activity.spell.uuid, game.user, "spell","spells");
     if (admission.blocking) return refusal(admission);
     castPlan = await planCastSpell(activity, actor);
     spell = castPlan.spell;
@@ -528,7 +528,7 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
   if(formPlan && (await planForm(activity,actor,transformProfile,game.user)).result) fail("Native form changed before use");
   const verifyCast=async current=>{
     const uuid=activity.spell.uuid;
-    assertRuntimeSource(await fromUuid(uuid),uuid,game.user,"spells","spell");
+    await assertRuntimeSource(await fromUuid(uuid),uuid,game.user,"spells","spell");
     const proof=await checkRuntimeOwned(current,game.user,fromUuid,"spells");
     if(proof.blocking||exactOwnedRef(current)!==uuid||current.flags?.dnd5e?.cachedFor!==activity.relativeUUID)fail("Linked spell proof changed: "+proof.code);
   };
