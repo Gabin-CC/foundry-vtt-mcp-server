@@ -11,7 +11,7 @@ import {createBrowserEnvironment} from "./browser-env.mjs";
 import {register} from "node:module";
 
 // Unknown detached rejections are not success. During boot they abort the ready wait;
- // after boot they terminate the worker, leaving any dispatched mutation uncertain.
+// after boot they terminate the worker, leaving any dispatched mutation uncertain.
 let rejectBoot = null, booting = false;
 process.on("unhandledRejection", reason => {
   if (expectedMediaRejection(reason)) return;
@@ -47,7 +47,10 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly }) =
         const fatal = new Promise((_, reject) => { rejectBoot = reject; });
         try {
           booted = await Promise.race([bootFoundryClient({ ...connection, allowModules: new Set(connection.modules ?? []),
-            onPhase: value => { phase = value; }, onFatal: () => rejectBoot?.(new Error("Fatal browser initialization error")) }), fatal]);
+            onPhase: value => { phase = value; }, onFatal: () => {
+              if (booting && rejectBoot) rejectBoot(new Error("Fatal browser initialization error"));
+              else process.exit(1);
+            } }), fatal]);
         } finally { booting = false; rejectBoot = null; }
       } else {
         if (!booted) throw new Error("Native worker not booted");
@@ -85,5 +88,6 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly }) =
   }
   response.memory = process.memoryUsage();
   if (!process.connected) process.exit(1);
-  process.send(response, error => { if (error) process.exit(1); else busy = false; });
+  busy = false; // Work is complete before the response is sent; the next request may arrive immediately.
+  process.send(response, error => { if (error) process.exit(1); });
 });

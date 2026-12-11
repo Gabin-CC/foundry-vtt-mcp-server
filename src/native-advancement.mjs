@@ -30,7 +30,6 @@ const queue = createQueue({ max: QUEUE_MAX, waitMs: QUEUE_WAIT_MS });
 let current = null;
 let sequence = 0;
 let retiring = null;
-const BOOT_MS = 120_000;
 const RETIRE_MS = 5_000;
 
 function stop(worker) {
@@ -249,9 +248,10 @@ async function runNativeNow(session, request) {
     observeCompletion:staging, catalogue, approvedItems:staging?(process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS??"").split(",").map(x=>x.trim()).filter(Boolean):[] }, request };
   try {
     if (current && (current.userId !== session.userId || current.sessionId !== session.session || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
+    const deadline = performance.now() + REQUEST_MS;
     const mayWrite = nativeRequestMayWrite(request);
     try { assertRuntimeCompatibility(session.world?.coreVersion); }
-    catch (error) { throw notStarted("[native_runtime_incompatible] " + error.message); }
+    catch (error) { throw Object.assign(notStarted("[native_runtime_incompatible] " + error.message), {code:"native_runtime_incompatible"}); }
     await awaitRetirement();
     if (!current) {
       try { current = spawn(session.userId, session.session, session.user?.role, session.world?.id); }
@@ -260,7 +260,9 @@ async function runNativeNow(session, request) {
     const worker = current;
     clearTimeout(worker.idle);
     if (!worker.ready) {
-      const boot = await sendNativeRequest(worker, { connection: payload.connection, bootOnly: true }, { timeoutMs: BOOT_MS });
+      // Do not send the catalogue or an executable request during initialization.
+      const { catalogue: _catalogue, approvedItems: _approvedItems, ...bootConnection } = payload.connection;
+      const boot = await sendNativeRequest(worker, { connection: bootConnection, bootOnly: true }, { timeoutMs: Math.max(1, Math.floor(deadline - performance.now())) });
       if (boot.error || boot.result?.ready !== true || worker.closed || worker.stopping) {
         stop(worker);
         throw nativeFailure({ ...boot, error: boot.error ?? "Native boot acknowledgement missing or worker exited." }, "boot", mayWrite);
@@ -269,7 +271,12 @@ async function runNativeNow(session, request) {
       diagnostic("boot", boot.result.metrics);
     }
     const begin = performance.now();
-    const message = await sendNativeRequest(worker, payload);
+    const remaining = Math.floor(deadline - begin);
+    if (remaining <= 0) {
+      stop(worker);
+      throw nativeFailure({error:"Native deadline exhausted before operation dispatch.", timeout:true}, "boot", mayWrite);
+    }
+    const message = await sendNativeRequest(worker, payload, {timeoutMs: remaining});
     diagnostic("operation", { elapsed_ms: Math.round(performance.now() - begin), status: message.error ? "error" : "response", memory: message.memory });
     if (message.recycle || message.restart || message.error || !message.result) stop(worker);
     if (message.error || !message.result)
