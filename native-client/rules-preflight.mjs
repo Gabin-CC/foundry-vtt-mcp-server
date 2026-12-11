@@ -1,6 +1,6 @@
 // Runs under the caller's native Foundry session, before constructing the advancement manager.
 // No writes; no alternate engine; no lookups using a different identity.
-import { embeddedSource, admitDocument } from "./rules-admission.mjs";
+import {exactOwnedRef as embeddedSource,runtimeAdmissionReport as admitDocument} from "./source-policy.mjs";
 import { checkClassProgress, STATUS } from "./rules-compliance.mjs";
 
 // Minimal reviewed regulatory constraints, not a progression table. Basic Rules 2024,
