@@ -19,15 +19,18 @@ async function fixture(t){
  const save=async(file,v)=>{const b=Buffer.from(JSON.stringify(v));await fs.writeFile(path.join(dir,file),b,{mode:0o600});return {file,sha256:sha(b)};};
  const evidence=async(ref)=>({ref,...await save(ref+".json",{synthetic:ref})});
  const world_id="synthetic-world",captureRef="capture",reviewBatchRef="batch";
- const packFile=await save("pack.json",[exportRaw]);
+ const typed={schema:"foundry-item-pack-export-v1",pack:"synthetic.items",documentName:"Item",
+  extractedCount:2,itemCount:1,folderCount:1,folderKeys:["!folders!FFFFFFFFFFFFFFFF"],documents:[exportRaw]};
+ const packFile=await save("pack.json",typed);
  const installation={schema:1,world_id,captureRef,capturedAt:"2026-01-01T00:00:00Z",foundryVersion:"14.371",systemVersion:"6.1.0",
-   packs:[{pack:"synthetic.items",...packFile,complete:true,installationRef:"install"}],evidenceFiles:await Promise.all(["capture","install"].map(evidence))};
+   packs:[{pack:"synthetic.items",...packFile,complete:true,installationRef:"install",itemCount:1,folderCount:1,extractedCount:2}],evidenceFiles:await Promise.all(["capture","install"].map(evidence))};
  const doc={uuid,pack:"synthetic.items",type:"spell",_source:structuredClone(raw),system:raw.system,testUserPermission:()=>true};
  doc.toObject=()=>structuredClone(doc._source);
  const entry=syntheticEntry(doc,{exportKey:exportRaw._key});
  delete entry.exportKey;
  entry.contentDigest=rawItemDigest(exportRaw);
  entry.evidence.packDigest=packFile.sha256;
+ Object.assign(entry.evidence,{exportSchema:typed.schema,itemCount:1,folderCount:1,extractedCount:2});
  entry.evidence.installationEvidenceDigests=Object.fromEntries(installation.evidenceFiles.map(e=>[e.ref,e.sha256]));
  const reviews={schema:1,world_id,captureRef,reviewBatchRef,entries:[{uuid,type:"spell",edition:"2024",book:"XPHB",observedBook:raw.system.source.book,origin:"official",
    reviewRef:"review",reviewer:"synthetic",bookSection:"synthetic",bookEvidenceRef:"book",editionEvidenceRef:"edition",typeEvidenceRef:"type",contentDigest:entry.contentDigest}],
@@ -202,4 +205,80 @@ test("completion boundary awaits proof and blocks before native write on concurr
  });
  assert.equal(backend.update,original);
  assert.throws(()=>registerCompletionProof(async()=>{}),/unavailable/);
+});
+
+ // Recompute the outer producer revision and every changed file hash, so failures
+ // cannot be attributed merely to a stale digest or revision.
+async function rebindPack(f,{mutateExport=()=>{},mutateReceipt=()=>{},mutateProof=()=>{}}={}){
+ const data=JSON.parse(await fs.readFile(path.join(f.dir,"pack.json"),"utf8"));
+ const changed=mutateExport(data)??data;
+ const receipt=f.installation.packs[0],entry=f.projection.proposedCatalogue.entries[0];
+ Object.assign(receipt,await f.save("pack.json",changed));
+ mutateReceipt(receipt);
+ Object.assign(entry.evidence,{packDigest:receipt.sha256,itemCount:receipt.itemCount,folderCount:receipt.folderCount,extractedCount:receipt.extractedCount});
+ mutateProof(entry.evidence);
+ const revision=rawItemDigest({contract:"native-catalogue-bridge-v1",installation:f.installation,entries:[entry],decisions:f.report.decisions});
+ f.operator.revision=f.report.revision=f.projection.proposedCatalogue.revision=revision;
+ for(const [key,data] of [["installation",f.installation],["report",f.report],["projection",f.projection]])
+  f.operator.files[key]=await f.save(key+".json",data);
+ delete f.operator.files.nativeProjection;
+ for(const domain of domains)f.operator.coverage[domain]={status:"pending"};
+ await f.write();
+}
+test("typed envelope rejects legacy, wrong pack/type, unknown or duplicate keys and mixed records even with rebound outer proofs",async t=>{
+ for(const [mutateExport,reason] of [
+  [d=>d.documents,/typed_pack_export/],
+  [d=>({...d,pack:"other.items"}),/typed_pack_export/],
+  [d=>({...d,schema:"other"}),/typed_pack_export/],
+  [d=>({...d,documentName:"Actor"}),/typed_pack_export/],
+  [d=>({...d,documents:[{...d.documents[0],_key:undefined}]}),/pack_item_key/],
+  [d=>({...d,documents:[{...d.documents[0],_key:"!items!BBBBBBBBBBBBBBBB"}]}),/pack_item_key/],
+  [d=>({...d,documents:[{...d.documents[0],_key:"!folders!"+id}]}),/pack_item_key/],
+  [d=>({...d,documents:[{...d.documents[0],_key:"!actors!"+id}]}),/pack_item_key/],
+  [d=>({...d,documents:[...d.documents,...d.documents]}),/pack_item_key/],
+  [d=>({...d,documents:[{...d.documents[0],system:[]}]}),/pack_item_key/],
+  [d=>({...d,folderKeys:["!items!"+id]}),/pack_folder_key/],
+  [d=>({...d,folderKeys:[d.folderKeys[0]+"\n"]}),/pack_folder_key/],
+  [d=>({...d,folderKeys:[...d.folderKeys,...d.folderKeys]}),/pack_folder_key/],
+  [d=>({...d,folderKeys:[]}),/pack_export_count:folderCount/],
+  [d=>({...d,itemCount:"1"}),/pack_export_count:itemCount/],
+  [d=>({...d,extractedCount:1}),/pack_export_count:extractedCount/],
+  [d=>({...d,documents:[],itemCount:0,extractedCount:1}),/pack_receipt_count:itemCount/]
+ ]){
+  const f=await fixture(t);await rebindPack(f,{mutateExport});
+  await assert.rejects(loadNativeCatalogue(f.world_id,f.filename),reason);
+ }
+});
+test("independent receipt and per-entry evidence must each match every recounted field",async t=>{
+ for(const key of ["itemCount","folderCount","extractedCount"]){
+  for(const value of [undefined,-1,1.5,"1",999]){
+   const f=await fixture(t);
+   await rebindPack(f,{mutateReceipt:r=>{if(value===undefined)delete r[key];else r[key]=value;}});
+   await assert.rejects(loadNativeCatalogue(f.world_id,f.filename),new RegExp("pack_receipt_count:"+key));
+  }
+  const f=await fixture(t);
+  await rebindPack(f,{mutateProof:p=>{p[key]=999;}});
+  await assert.rejects(loadNativeCatalogue(f.world_id,f.filename),/entry_pack_export_binding/);
+ }
+ const f=await fixture(t);await rebindPack(f,{mutateProof:p=>{delete p.exportSchema;}});
+ await assert.rejects(loadNativeCatalogue(f.world_id,f.filename),/entry_pack_export_binding/);
+});
+test("folder identity namespace is distinct and never produces an installed Item",async t=>{
+ const f=await fixture(t);
+ await rebindPack(f,{mutateExport:d=>({...d,folderKeys:["!folders!"+id]})});
+ const cat=await loadNativeCatalogue(f.world_id,f.filename);
+ assert.equal(cat.entries.length,1);assert.equal(cat.decisions.length,1);
+ assert.equal(cat.entries[0].uuid,uuid);assert.equal(cat.entries[0].contentDigest,rawItemDigest(exportRaw));
+});
+test("oversized audit and pack are rejected before reading or hashing",async t=>{
+ for(const target of ["audit.json","pack.json"]){
+  const f=await fixture(t);
+  await fs.truncate(path.join(f.dir,target),128_000_001);
+  await assert.rejects(loadNativeCatalogue(f.world_id,f.filename),/artifact_size_or_permissions/);
+ }
+});
+test("pack digest binds exact bytes, not canonical JSON equivalence",async t=>{
+ const f=await fixture(t);
+ await fs.appendFile(path.join(f.dir,"pack.json"),"\n");
+ await assert.rejects(loadNativeCatalogue(f.world_id,f.filename),/artifact_digest/);
 });
