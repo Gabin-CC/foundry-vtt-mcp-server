@@ -4,6 +4,7 @@ import {attestQualificationWorker} from "../scripts/character-qualification-netw
 import { assertRuntimeCompatibility } from "../native-client/runtime-compatibility.mjs";
 import { fileURLToPath } from "node:url";
 import { FOUNDRY } from "./foundry.mjs";
+import {validateSourceMode} from "../native-client/source-policy.mjs";
 import {loadNativeCatalogue} from "./native-catalogue.mjs";
 import { saveSnapshot, finalizeActorSnapshot } from "./snapshots.mjs";
 import { captureActorState, sameActorState } from "./actor-progress.mjs";
@@ -243,11 +244,14 @@ async function runNativeNow(session, request) {
     session.world?.title === process.env.FOUNDRY_TEST_WORLD_TITLE &&
     session.world?.title?.startsWith("[MCP TEST]") && session.world?.coreVersion === "14.371" &&
     process.env.FOUNDRY_TEST_WRITE === "yes" && session.world?.id === process.env.FOUNDRY_TEST_CONFIRM_WORLD_ID;
-  let catalogue;
-  try { catalogue=await loadNativeCatalogue(session.world?.id); }
+  let catalogue,sourceMode;
+  try {
+    sourceMode=validateSourceMode(process.env.FOUNDRY_NATIVE_SOURCE_MODE??"certified");
+    catalogue=await loadNativeCatalogue(session.world?.id);
+  }
   catch { throw notStarted("Native source catalogue invalid or unavailable; no native request sent."); }
   const payload = { connection: { coreVersion: session.world?.coreVersion, url: FOUNDRY, session: session.session, userId: session.userId, role: session.user?.role, worldId: session.world?.id, modules: MODULES,
-    observeCompletion:staging, catalogue, approvedItems:staging?(process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS??"").split(",").map(x=>x.trim()).filter(Boolean):[] }, request };
+    observeCompletion:staging, catalogue, sourceMode, approvedItems:staging?(process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS??"").split(",").map(x=>x.trim()).filter(Boolean):[] }, request };
   if(process.env.FOUNDRY_CHARACTER_QUALIFICATION_POLICY){
     const policy=JSON.parse(process.env.FOUNDRY_CHARACTER_QUALIFICATION_POLICY);
     validateQualificationConnection(policy,payload.connection);

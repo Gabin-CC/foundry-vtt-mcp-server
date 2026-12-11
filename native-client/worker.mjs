@@ -7,7 +7,7 @@ import { runBuild } from "./build.mjs";
 import { runAction } from "./actions.mjs";
 import {runWorld} from "./world-dispatch.mjs";
 import {observeCompletion} from "./completion-observer.mjs";
-import {setNativeCatalogue} from "./source-policy.mjs";
+import {setNativeCatalogue,validateSourceMode} from "./source-policy.mjs";
 import {captureProjection,validateCaptureRequest} from "./projection-capture.mjs";
 import {nativeProfileDigest} from "./native-projection-proof.mjs";
 import {withCompletionProvenance} from "./native-completion-provenance.mjs";
@@ -31,6 +31,7 @@ let sessionId = null;
 let qualification = null;
 let qualificationFence = null;
 let captureBinding = null;
+let sourceModeBinding = null;
 let busy = false;
 
 process.on("message", async ({ id, connection, request, bootOnly, probeOnly, qualificationNetwork }) => {
@@ -53,7 +54,10 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, qua
         verifyWorkerQualificationEvidence(connection.qualification,qualificationNetwork,process.pid,process.env);
       }else if(qualificationNetwork!==undefined)throw Error("Unexpected qualification network evidence");
       if(booted&&JSON.stringify(connection.qualification??null)!==JSON.stringify(qualification))throw Error("Qualification policy changed");
+      const sourceMode=validateSourceMode(connection.sourceMode??"certified");
+      if(booted&&sourceMode!==sourceModeBinding)throw Object.assign(Error("Native source policy changed; restart required"),{restart:true});
       const captureMode=connection.projectionCapture===true;
+      if(captureMode&&sourceMode!=="certified")throw Error("Private capture requires certified diagnostic profile");
       if(captureMode&&(!connection.qualification||connection.catalogue!=null||
          !Array.isArray(connection.captureUuids)||connection.captureUuids.length!==1||
          !/^Compendium\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.Item\.[A-Za-z0-9]{16}$/.test(connection.captureUuids[0])))
@@ -65,6 +69,7 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, qua
         assertRuntimeCompatibility(connection.coreVersion);
         qualification=connection.qualification??null;
         captureBinding=binding;
+        sourceModeBinding=sourceMode;
         userId = connection.userId;
         sessionId = connection.session;
         booting = true;
@@ -111,7 +116,7 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, qua
     const run = new Map([["advancement", runNativeAdvancement], ["spellbook", runSpellbook], ["build", runBuild], ["action", runAction], ["world",r=>runWorld(r,{approvedItems:connection.approvedItems??[]})]]).get(request.kind);
     if (!run) throw new Error("Unknown native request kind.");
     if(request.kind==="world" && (!connection.observeCompletion || Number(game.user.role)!==4))throw new Error("Native world staging required.");
-    setNativeCatalogue(connection.catalogue??null,game.world.id,{userId,role:connection.role??game.user.role,profileDigest:nativeProfileDigest(game,boot)});
+    setNativeCatalogue(connection.catalogue??null,game.world.id,{userId,role:connection.role??game.user.role,profileDigest:nativeProfileDigest(game,boot),worldId:game.world.id},sourceMode);
     started = true;
     await withCompletionProvenance(CONFIG.DatabaseBackend,async()=>{
     if(connection.observeCompletion) {
@@ -125,6 +130,8 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, qua
     } else response = { id, result: await run(request) };
     });
     if(qualificationFence)qualificationFence.scope(null);
+    if(sourceMode==="native-declared"&&response.result&&typeof response.result==="object"&&!Array.isArray(response.result))
+      response.result={...response.result,source_policy:{mode:sourceMode,non_spell_certification:"not_claimed",spell_policy:"certified"}};
       }
     }
   } catch (error) {

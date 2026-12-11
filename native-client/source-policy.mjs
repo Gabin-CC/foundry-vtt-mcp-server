@@ -6,13 +6,20 @@ import {verifyNativeObservation} from "./native-projection-proof.mjs";
 const OLD=new Set(["dnd5e.classes","dnd5e.subclasses","dnd5e.races","dnd5e.backgrounds","dnd5e.classfeatures","dnd5e.spells","dnd5e.items","dnd5e.monsterfeatures"]);
 const UUID=/^Compendium\.([^.]+)\.([^.]+)\.Item\.([A-Za-z0-9]{16})$/;
 const SHA=/^[a-f0-9]{64}$/;
-let catalogue=null, approved=new Map(),boundIdentity=null;
+let catalogue=null, approved=new Map(),boundIdentity=null,sourceMode="certified";
+export const SOURCE_MODES=Object.freeze(["certified","native-declared"]);
+export function validateSourceMode(mode){
+ if(!SOURCE_MODES.includes(mode))throw Error("Invalid server native source mode");
+ return mode;
+}
 const diagnostic=(code,status=STATUS.UNKNOWN,extra={})=>({code,status,blocking:status!==STATUS.OK,...extra});
-export function setNativeCatalogue(value,worldId,identity=null){
-  catalogue=null;approved.clear();boundIdentity=null;
+export function setNativeCatalogue(value,worldId,identity=null,mode="certified"){
+  catalogue=null;approved.clear();boundIdentity=null;sourceMode="certified";
+  validateSourceMode(mode);
   if(value!==null && (value?.version!==2||value.world_id!==worldId||!SHA.test(value.revision??"")||!Array.isArray(value.entries)||!value.coverage))throw new Error("Native operator catalogue required for this world.");
   catalogue=value;boundIdentity=identity;approved=new Map((value?.entries??[]).map(e=>[e.uuid,e]));
   if(value&&approved.size!==value.entries.length){catalogue=null;approved.clear();throw new Error("Duplicate operator catalogue UUID.");}
+  sourceMode=mode;
 }
 export function nativeCatalogueRevision(){return catalogue?.revision??null;}
 export function sourceDeclaration(doc,uuid,user){
@@ -55,8 +62,28 @@ async function checkOne(doc,uuid,user,domain,runtime,expectedType){
   if(proof.status!=="raw_consistent")return diagnostic(proof.reason,proof.status==="refused"?STATUS.FAIL:STATUS.UNKNOWN);
   return diagnostic("runtime_source_verified",STATUS.OK,{scope:"server_raw_and_reviewed_native_projection_observed_not_cas",runtimeAdmission:true,revision:catalogue.revision});
 }
+// Ordinary use accepts an exact caller-visible installed 2024 non-spell document,
+// not an assertion of publisher authenticity or independently reviewed mechanics.
+// Existing certified spell policy stays mandatory; unknown or mixed source type refuses.
+function checkDeclaredNative(doc,uuid,user,domain,runtime,expectedType){
+ const identity=boundIdentity,m=UUID.exec(uuid??"");
+ if(!identity||!user?.id||user.id!==identity.userId||Number(user.role)!==Number(identity.role)||
+    runtime?.user!==user||runtime.world?.id!==identity.worldId||!SHA.test(identity.profileDigest??""))
+  return diagnostic("native_source_context_unverified");
+ if(!m||doc?.pack!==m[1]+"."+m[2]||runtime.packs?.get(doc.pack)?.documentName!=="Item"||!runtime.packs?.get(doc.pack)?.testUserPermission?.(user,"OBSERVER"))
+  return diagnostic("source_pack_permission");
+ if(!["sources","grants","equipment","imports"].includes(domain)||doc.type==="spell"||!doc.type)
+  return diagnostic("native_source_domain_unverified");
+ if(expectedType&&doc.type!==expectedType)return diagnostic("source_type_mismatch",STATUS.FAIL);
+ const declared=sourceDeclaration(doc,uuid,user);
+ if(declared.blocking)return declared;
+ return diagnostic("native_source_declared",STATUS.OK,{scope:"exact_installed_identity_and_declared_edition_only",
+  runtimeAdmission:false,certified:false,sourceMode:"native-declared"});
+}
 // Each admission reads the server using the caller session. Index-only data cannot qualify.
 export async function checkRuntimeSource(doc,uuid,user,domain="sources",expectedType,runtime=globalThis.game){
+  if(sourceMode==="native-declared"&&domain!=="spells"&&expectedType!=="spell"&&doc?.type!=="spell")
+    return checkDeclaredNative(doc,uuid,user,domain,runtime,expectedType);
   const result=await checkOne(doc,uuid,user,domain,runtime,expectedType);
   if(result.blocking)return result;
   const e=approved.get(uuid);
