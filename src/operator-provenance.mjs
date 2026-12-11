@@ -39,7 +39,7 @@ function verifyRefs(map,refs,declared){
 export async function loadOperatorProvenance(world,filename,operator){
  need(operator?.schema==="native-catalogue-operator-v1"&&operator.world_id===world&&HASH.test(operator.revision??"")&&text(operator.captureRef),"operator_identity");
  const root=await fs.realpath(path.dirname(filename));
- const [projection,report,installation,reviews]=await Promise.all(["projection","report","installation","reviews"].map(k=>json(root,root,operator.files?.[k])));
+ const [projection,report,installation,reviews,audit]=await Promise.all(["projection","report","installation","reviews","audit"].map(k=>json(root,root,operator.files?.[k])));
  const p=projection.data.proposedCatalogue,r=report.data,i=installation.data,v=reviews.data;
  need(projection.data.qualification==="offline_only"&&p?.schemaVersion===1&&p.qualification==="offline_only"&&p.complete===false&&p.digestAlgorithm==="sha256-canonical-json-v1","offline_projection_shape");
  for(const x of [p,r,i,v])need(x?.world_id===world&&x.captureRef===operator.captureRef,"world_capture_binding");
@@ -47,6 +47,14 @@ export async function loadOperatorProvenance(world,filename,operator){
  need(i.schema===1&&v.schema===1&&text(i.foundryVersion)&&text(i.systemVersion)&&text(i.capturedAt)&&text(v.reviewBatchRef),"manifest_shape");
  need(Array.isArray(r.packIssues)&&r.packIssues.length===0,"pack_issues");
  const entries=index(p.entries,"uuid","entries"),decisions=index(r.decisions,"uuid","decisions"),reviewed=index(v.entries,"uuid","reviews");
+ const provenance=audit.data?.provenance;
+ need(audit.data?.schema===1&&provenance?.schema===1,"audit_shape");
+ const audited=index(provenance.documents,"uuid","audit_documents"),splits=index(provenance.splits,"original_uuid","audit_splits"),aliases=index(provenance.aliases,"corrected_uuid","audit_aliases");
+ const splitMembers=new Set();
+ for(const [root,split] of splits){
+  need(UUID.test(root)&&split.status==="explicit_split_not_alias"&&Array.isArray(split.component_uuids)&&split.component_uuids.length>=2&&decisions.has(root)&&!entries.has(root),"split_root");
+  for(const u of split.component_uuids){need(UUID.test(u)&&u!==root&&!splitMembers.has(u)&&decisions.has(u)&&!entries.has(u),"split_component");splitMembers.add(u);}
+ }
  need(entries.size>0&&entries.size<=10000,"entries_size");
  need(rawItemDigest({contract:"native-catalogue-bridge-v1",installation:i,entries:p.entries,decisions:r.decisions})===operator.revision,"producer_revision_digest");
  const [installEvidence,reviewEvidence]=await Promise.all([evidence(root,installation),evidence(root,reviews)]);
@@ -69,7 +77,10 @@ export async function loadOperatorProvenance(world,filename,operator){
  }
  const result=[];
  for(const [uuid,e] of entries){
-  const found=installed.get(uuid),review=reviewed.get(uuid),proof=e.evidence;
+  const found=installed.get(uuid),review=reviewed.get(uuid),proof=e.evidence,declared=audited.get(uuid);
+  need(declared&&found&&declared.type===found.raw.type&&declared.edition===found.raw.system?.source?.rules&&declared.book===found.raw.system?.source?.book&&
+    (declared.plutonium?.source??null)===(found.raw.flags?.plutonium?.source??null)&&(declared.plutonium?.hash??null)===(found.raw.flags?.plutonium?.hash??null)&&
+    (declared.replaces??null)===(found.raw.flags?.vecna?.custom?.remplace??null),"audit_installed_binding");
   need(found&&review&&proof&&review.uuid===uuid&&proof.captureRef===i.captureRef&&proof.installationRef===found.receipt.installationRef&&proof.packDigest===found.receipt.sha256&&proof.reviewBatchRef===v.reviewBatchRef,"entry_manifest_binding");
   for(const k of ["type","edition","book","origin","reviewRef","contentDigest"])need(e[k]===review[k],"review_field:"+k);
   for(const k of ["reviewer","bookSection","bookEvidenceRef","editionEvidenceRef","typeEvidenceRef","observedBook"])need(proof[k]===review[k],"review_evidence_field:"+k);
@@ -77,12 +88,12 @@ export async function loadOperatorProvenance(world,filename,operator){
   const refs=[v.reviewBatchRef,e.reviewRef,proof.bookEvidenceRef,proof.editionEvidenceRef,proof.typeEvidenceRef];
   const replaces=found.raw.flags?.vecna?.custom?.remplace??null;
   if(e.origin==="verified_correction"){
-   need(replaces===e.replaces&&review.replaces===e.replaces&&review.equivalenceReviewed===true&&review.correctionReviewRef===e.correctionReviewRef&&review.originalContentDigest===e.originalContentDigest,"correction_binding");
+   need(["structurally_corroborated","historically_corroborated"].includes(aliases.get(uuid)?.status)&&aliases.get(uuid).original_uuid===e.replaces&&replaces===e.replaces&&review.replaces===e.replaces&&review.equivalenceReviewed===true&&review.correctionReviewRef===e.correctionReviewRef&&review.originalContentDigest===e.originalContentDigest,"correction_binding");
    const old=entries.get(e.replaces);
    need(old?.origin==="official"&&old.type===e.type&&old.book===e.book&&old.edition===e.edition&&old.contentDigest===e.originalContentDigest,"original_review");
    need([...installed.values()].filter(x=>x.raw.flags?.vecna?.custom?.remplace===e.replaces).length===1,"ambiguous_correction");
    refs.push(e.correctionReviewRef);
-  }else need(replaces===null&&e.replaces===undefined,"unexpected_replacement");
+  }else need(replaces===null&&e.replaces===undefined&&!aliases.has(uuid),"unexpected_replacement");
   verifyRefs(installEvidence,[i.captureRef,found.receipt.installationRef],proof.installationEvidenceDigests);
   verifyRefs(reviewEvidence,refs,proof.reviewEvidenceDigests);
   const m=UUID.exec(uuid);
@@ -103,7 +114,17 @@ export async function loadOperatorProvenance(world,filename,operator){
   // Retain every unresolved decision and require explicit acknowledgement in the coverage evidence.
   const unresolved=[...decisions.values()].filter(d=>d.status!=="verified_offline").map(d=>d.uuid).sort();
   need(Array.isArray(c.unresolved)&&equal([...c.unresolved].sort(),unresolved),"coverage_unresolved:"+domain);
-  coverage[domain]={status:"reviewed_complete",uuids:c.uuids,reviewRef:c.reviewRef,evidenceDigest:row.evidence.sha256};
+  // Every producer decision is classified; omissions or pending in-scope sources
+  // cannot silently become absence of a legal option. This remains operator attestation.
+  const inventory=index(c.inventory,"uuid","coverage_inventory:"+domain);
+  need(inventory.size===decisions.size,"coverage_inventory_size:"+domain);
+  for(const [u,d] of decisions){
+   const rec=inventory.get(u);
+   need(rec&&["admit","outside_scope","excluded_policy"].includes(rec.disposition)&&text(rec.reason),"coverage_disposition:"+domain);
+   need((rec.disposition==="admit")===c.uuids.includes(u),"coverage_admit_binding:"+domain);
+   if(rec.disposition==="excluded_policy")need(d.reasons.some(x=>["spell_book_excluded","legacy_edition"].includes(x.code)),"coverage_policy_exclusion:"+domain);
+  }
+  coverage[domain]={status:"reviewed_complete",uuids:c.uuids,reviewRef:c.reviewRef,evidenceDigest:row.evidence.sha256,inventory:c.inventory};
  }
- return {version:2,world_id:world,revision:operator.revision,captureRef:i.captureRef,foundryVersion:i.foundryVersion,systemVersion:i.systemVersion,entries:result,coverage,decisions:r.decisions};
+ return {version:2,world_id:world,revision:operator.revision,captureRef:i.captureRef,foundryVersion:i.foundryVersion,systemVersion:i.systemVersion,entries:result,coverage,decisions:r.decisions,splits:[...splits.values()]};
 }
