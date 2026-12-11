@@ -11,7 +11,7 @@ export async function exactCompendiumItem(uuid, { runtime = globalThis.game, res
   if (typeof resolve !== "function") throw new Error("Native UUID resolver unavailable");
   const item = await resolve(uuid);
   if (!item || item.uuid !== uuid || item.documentName !== "Item" || !item.testUserPermission?.(runtime.user, "OBSERVER")) throw new Error("Exact compendium item unavailable");
-  assertRuntimeSource(item,uuid,runtime.user,"imports",item.type,runtime);
+  await assertRuntimeSource(item,uuid,runtime.user,"imports",item.type,runtime);
   return item;
 }
 
@@ -156,7 +156,7 @@ async function importNativeContainer(a,source,actor,env){
     if(++seen>50)throw new Error("Container import exceeds staged size limit");
     if(!doc?.uuid||!doc.testUserPermission?.(runtime.user,"OBSERVER")||doc.system?.source?.rules!=="2024")throw new Error("Container child unavailable or unverified");
     if(doc.pack&&!runtime.packs.get(doc.pack)?.testUserPermission?.(runtime.user,"OBSERVER"))throw new Error("Container child pack unavailable");
-    assertRuntimeSource(doc,doc.uuid,runtime.user,"imports",doc.type,runtime);sources.add(doc.uuid);
+    await assertRuntimeSource(doc,doc.uuid,runtime.user,"imports",doc.type,runtime);sources.add(doc.uuid);
     if(!["weapon","equipment","consumable","tool","loot","container"].includes(doc.type)||doc.system?.advancement?.size)throw new Error("Container child requires separate workflow");
     await authorizeCastReferences(doc,env);
     const converted=runtime.items.fromCompendium(doc,{keepId:true,clearSort:false});

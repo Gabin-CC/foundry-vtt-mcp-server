@@ -54,7 +54,7 @@ async function planClass(actor, identifier, cls, choices) {
     const entry=fromUuidSync(uuid);
     if (!entry || entry.uuid!==uuid || entry.type !== "spell" || !ident(entry)) continue;
     const source = await fromUuid(uuid);
-    if (!source || source.uuid !== uuid || !source.testUserPermission(game.user,"OBSERVER") || checkReviewedSpell(source,uuid,game.user).blocking) continue;
+    if (!source || source.uuid !== uuid || !source.testUserPermission(game.user,"OBSERVER") || (await checkReviewedSpell(source,uuid,game.user)).blocking) continue;
     const id = ident(entry);
     const previous = candidates.get(id);
     if (!previous || rank(entry.uuid) < rank(previous.uuid)) candidates.set(id, entry);
@@ -171,7 +171,7 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   const selective=plans.some(p=>p.prepare.length||p.add.some(s=>s.level===0||!FULL_LIST.has(p.class)));
   const context=preparationContext({changes:selective,initialBuild});
   if(apply&&context.blocking)return {...refusal(report([context])),plan:summary,...extra};
-  for(const p of plans)for(const e of p.add){const evidence=checkReviewedSpell(checked.sources.get(e.uuid),e.uuid,game.user);if(evidence.blocking)return sourceRefusal(evidence);}
+  for(const p of plans)for(const e of p.add){const evidence=await checkReviewedSpell(checked.sources.get(e.uuid),e.uuid,game.user);if(evidence.blocking)return sourceRefusal(evidence);}
   if (!apply) return { status: "preview", compliance:report([context]), plan: plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level,
     add: p.add.map(s => `${s.name} (${s.level})`), prepare: p.prepare.map(s => s.name), notes: p.notes })), ...extra };
 
@@ -183,7 +183,7 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
       const source = await fromUuid(s.uuid);
       if (!source || source.uuid !== s.uuid || source.type !== "spell" || !source.testUserPermission(game.user,"OBSERVER") || source.system.level !== s.level || ident(source) !== s.identifier)
         throw new Error("Native spell source changed before apply");
-      const evidence=checkReviewedSpell(source,s.uuid,game.user);
+      const evidence=await checkReviewedSpell(source,s.uuid,game.user);
       if(evidence.blocking)return sourceRefusal(evidence);
       sources.set(s.uuid,source);
     }
@@ -202,7 +202,7 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
     const data = [];
     for (const s of p.add) {
       const source=await fromUuid(s.uuid);
-      assertRuntimeSource(source,s.uuid,game.user,"spells","spell");
+      await assertRuntimeSource(source,s.uuid,game.user,"spells","spell");
       if(source.system.level!==s.level||ident(source)!==s.identifier)throw new Error("Native spell changed before creation");
       const item = game.items.fromCompendium(source);
       // Compendium copies may store another preparation state (Plutonium imports: "always"): a class cantrip is
@@ -212,7 +212,7 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
       data.push(item);
     }
     if (data.length) {
-      for(const s of p.add)assertRuntimeSource(await fromUuid(s.uuid),s.uuid,game.user,"spells","spell");
+      for(const s of p.add)await assertRuntimeSource(await fromUuid(s.uuid),s.uuid,game.user,"spells","spell");
       if(!actor.canUserModify(game.user,"update"))throw new Error("Actor permission changed");
       const docs=await actor.createEmbeddedDocuments("Item",data);
       if (docs.length!==data.length) throw new Error("Native spell creation incomplete; inspect Foundry before retrying");

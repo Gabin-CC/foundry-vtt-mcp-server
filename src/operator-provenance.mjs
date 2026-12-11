@@ -3,7 +3,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import {createHash} from "node:crypto";
-import {rawItemDigest,checkRawItemProof} from "../native-client/workspace-proof-preflight.mjs";
+import {rawItemDigest,checkRawItemProof,storageDescriptor} from "../native-client/workspace-proof-preflight.mjs";
+import {qualifyNativeProjection} from "../native-client/native-projection-proof.mjs";
 const HASH=/^[a-f0-9]{64}$/;
 const UUID=/^Compendium\.([^.]+)\.([^.]+)\.Item\.([A-Za-z0-9]{16})$/;
 const DOMAINS=["sources","grants","equipment","spells","imports"];
@@ -70,14 +71,26 @@ export async function loadOperatorProvenance(world,filename,operator){
   for(const raw of data){
    const uuid="Compendium."+pack+".Item."+raw?._id;
    need(UUID.test(uuid)&&!installed.has(uuid)&&decisions.has(uuid),"installed_inventory");
-   // Only the exact CLI root storage key is recognized. No recursive stripping or default filling.
-   if(Object.hasOwn(raw,"_key"))need(raw._key==="!items!"+raw._id,"unrecognized_cli_storage_key");
-   installed.set(uuid,{raw,receipt});
+   const storage=storageDescriptor(raw);
+   installed.set(uuid,{raw,receipt,storage});
   }
  }
  for(const [uuid,d] of decisions){
   need(UUID.test(uuid)&&["verified_offline","refused","pending"].includes(d.status)&&Array.isArray(d.reasons),"decision_shape");
   need((d.status==="verified_offline")===entries.has(uuid),"decision_entry_binding");
+ }
+ // Independent, private native projection review. Optional while qualifying, never
+ // implicitly certified by the offline book review. No capture is generated here.
+ let nativeRecords=new Map(), nativeEvidence=new Map(), profileDigest=null;
+ if(operator.files.nativeProjection){
+   const nativeManifest=await json(root,root,operator.files.nativeProjection);
+   const n=nativeManifest.data;
+   need(n.schema==="native-mechanical-projection-v1"&&n.world_id===world&&n.captureRef===i.captureRef&&n.revision===operator.revision&&
+     n.foundryVersion===i.foundryVersion&&n.systemVersion===i.systemVersion&&HASH.test(n.profileDigest??""),"native_projection_binding");
+   profileDigest=n.profileDigest;
+   nativeRecords=index(n.entries,"uuid","native_projection_entries");
+   nativeEvidence=await evidence(root,nativeManifest);
+   for(const u of nativeRecords.keys())need(entries.has(u),"native_projection_unknown_entry");
  }
  const result=[];
  for(const [uuid,e] of entries){
@@ -103,7 +116,14 @@ export async function loadOperatorProvenance(world,filename,operator){
   const m=UUID.exec(uuid);
   const doc={uuid,pack:m[1]+"."+m[2],type:found.raw.type,_source:found.raw,testUserPermission:()=>true};
   need(checkRawItemProof({doc,entry:e,requestedUuid:uuid,user:{}}).status==="raw_consistent","installed_raw_proof");
-  result.push({...e,exportKey:found.raw._key??null});
+  const record=nativeRecords.get(uuid);
+  let nativeProjection=null;
+  if(record){
+    need(record.contentDigest===e.contentDigest,"native_projection_raw_binding");
+    need(nativeEvidence.has(record.reviewRef)&&nativeEvidence.get(record.reviewRef)===record.reviewDigest,"native_projection_review_evidence");
+    nativeProjection=qualifyNativeProjection(found.raw,record);
+  }
+  result.push({...e,...found.storage,nativeProjection});
  }
  // Coverage is a separate operator attestation, not derived from the count of verified entries.
  // Incomplete domains stay explicit, and no unknown/refused UUID can be in an admitted scope.
@@ -130,5 +150,5 @@ export async function loadOperatorProvenance(world,filename,operator){
   }
   coverage[domain]={status:"reviewed_complete",uuids:c.uuids,reviewRef:c.reviewRef,evidenceDigest:row.evidence.sha256,inventory:c.inventory};
  }
- return {version:2,world_id:world,revision:operator.revision,captureRef:i.captureRef,foundryVersion:i.foundryVersion,systemVersion:i.systemVersion,entries:result,coverage,decisions:r.decisions,splits:[...splits.values()]};
+ return {version:2,world_id:world,revision:operator.revision,captureRef:i.captureRef,foundryVersion:i.foundryVersion,systemVersion:i.systemVersion,entries:result,profileDigest,coverage,decisions:r.decisions,splits:[...splits.values()]};
 }

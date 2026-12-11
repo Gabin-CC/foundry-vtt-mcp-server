@@ -59,11 +59,11 @@ test("approved spell policy requires operator proof, exact caller and live diges
  attachSyntheticPolicy(runtime,[doc]);
  t.after(()=>{setNativeCatalogue(null,runtime.world.id);globalThis.game=previous;});
  assert.equal(reviewedSpellCandidate(uuid),true);assert.equal(reviewedSpellCandidate(other),false);
- assert.equal(checkReviewedSpell(doc,uuid,runtime.user).status,"CONFORME");
- assert.equal(checkReviewedSpell({...doc,testUserPermission:()=>false},uuid,runtime.user).status,"NON_VERIFIABLE");
+ assert.equal((await checkReviewedSpell(doc,uuid,runtime.user)).status,"CONFORME");
+ assert.equal((await checkReviewedSpell({...doc,testUserPermission:()=>false},uuid,runtime.user)).status,"NON_VERIFIABLE");
  assert.equal(sourceDeclaration({...doc,_source:{system:{source:{rules:"2014"}}}},uuid,runtime.user).status,"NON_CONFORME");
  setNativeCatalogue(null,runtime.world.id);assert.equal(reviewedSpellCandidate(uuid),false);
- assert.equal(checkReviewedSpell(doc,uuid,runtime.user).status,"NON_VERIFIABLE");
+ assert.equal((await checkReviewedSpell(doc,uuid,runtime.user)).status,"NON_VERIFIABLE");
 });
 
 test("workspace #34 offline preview is rejected even when proposedCatalogue is extracted",async()=>{

@@ -17,28 +17,70 @@ export function canonical(value){
 export function rawItemDigest(value){
  return createHash("sha256").update(JSON.stringify(canonical(value)),"utf8").digest("hex");
 }
-// The server verifies the exact exported root storage key against its installed pack.
- // Runtime reconstruction is permitted only for this one explained difference.
-export function liveItemProjection(raw,entry){
- if(!raw||typeof raw!=="object")throw new Error("Missing raw native Item");
- const key=entry.exportKey;
- if(key===undefined)return raw; // producer raw preflight, not runtime
- if(key===null){
-   if(Object.hasOwn(raw,"_key"))throw new Error("Unexpected native storage key");
-   return raw;
+// Only the two storage locations observed in the real CLI export are reconstructed.
+// The descriptor is derived from the verified export, not inferred from a live document.
+const ID=/^[A-Za-z0-9]{16}$/;
+function effects(raw){
+ if(!Object.hasOwn(raw,"effects"))return [];
+ if(!Array.isArray(raw.effects))throw new Error("Unexplained effects shape");
+ const ids=new Set();
+ for(const effect of raw.effects){
+   if(!effect||typeof effect!=="object"||typeof effect._id!=="string"||!effect._id||ids.has(effect._id))throw new Error("Unexplained effect identity");
+   ids.add(effect._id);
  }
- if(key!=="!items!"+raw._id || (Object.hasOwn(raw,"_key")&&raw._key!==key))
-   throw new Error("Unexplained storage key");
- return {...raw,_key:key};
+ return raw.effects;
 }
-export function checkRawItemProof({doc,entry,requestedUuid,user}){
+function effectKey(raw,effect){
+ if(!ID.test(raw._id)||!ID.test(effect._id))throw new Error("Unexplained storage identity");
+ return "!items.effects!"+raw._id+"."+effect._id;
+}
+export function storageDescriptor(raw){
+ if(!raw||!ID.test(raw._id))throw new Error("Unexplained Item identity");
+ const exportKey=Object.hasOwn(raw,"_key")?raw._key:null;
+ if(Object.hasOwn(raw,"_key")&&exportKey!=="!items!"+raw._id)throw new Error("Unexplained Item storage key");
+ const exportEffectKeys=[];
+ for(const effect of effects(raw))if(Object.hasOwn(effect,"_key")){
+   if(effect._key!==effectKey(raw,effect))throw new Error("Unexplained effect storage key");
+   exportEffectKeys.push(effect._id);
+ }
+ return {exportKey,exportEffectKeys};
+}
+export function liveItemProjection(raw,entry){
+ if(!raw||typeof raw!=="object")throw new Error("Missing raw server Item");
+ const key=entry.exportKey;
+ if(key===undefined)return raw; // offline proof of the export itself
+ const observed=storageDescriptor(raw);
+ if(key!==null&&key!=="!items!"+raw._id)throw new Error("Unexplained Item storage key");
+ if(observed.exportKey!==null&&observed.exportKey!==key)throw new Error(key===null?"Unexpected native storage key":"Unexplained Item storage key");
+ const expected=entry.exportEffectKeys??[];
+ if(!Array.isArray(expected)||new Set(expected).size!==expected.length||expected.some(id=>!ID.test(id)))throw new Error("Unexplained effect storage descriptor");
+ if(observed.exportEffectKeys.some(id=>!expected.includes(id)))throw new Error("Unexplained effect storage key");
+ const found=new Set();
+ const result={...raw};
+ if(key!==null)result._key=key;
+ if(Object.hasOwn(raw,"effects"))result.effects=effects(raw).map(effect=>{
+   if(!expected.includes(effect._id))return effect;
+   found.add(effect._id);
+   return {...effect,_key:effectKey(raw,effect)};
+ });
+ if(found.size!==expected.length)throw new Error("Unexplained missing effect");
+ return result;
+}
+// For native comparison only; never used for the installed content digest.
+export function withoutStorageKeys(raw){
+ storageDescriptor(raw);
+ const out={...raw};delete out._key;
+ if(Object.hasOwn(raw,"effects"))out.effects=effects(raw).map(effect=>{const e={...effect};delete e._key;return e;});
+ return out;
+}
+export function checkRawItemProof({doc,entry,requestedUuid,user,serverRaw}){
  const fail=reason=>({status:"refused",reason,runtimeAdmission:false});
  const pending=reason=>({status:"pending",reason,runtimeAdmission:false});
  const m=UUID.exec(requestedUuid??"");
  if(!m||entry?.uuid!==requestedUuid||doc?.uuid!==requestedUuid||doc.pack!==m[1]+"."+m[2]||!doc.testUserPermission?.(user,"OBSERVER"))
    return fail("exact_uuid_or_permission");
  if(!Array.isArray(entry.aliases)||entry.aliases.length)return fail("alias_not_allowed");
- const raw=doc._source,proof=entry.evidence,type=entry.type,book=entry.sourceBook??entry.book;
+ const raw=serverRaw??doc._source,proof=entry.evidence,type=entry.type,book=entry.sourceBook??entry.book;
  if(!raw||!proof||!SHA.test(entry.contentDigest??""))return pending("raw_or_evidence_missing");
  if(raw._id!==m[3]||doc.type!==type||raw.type!==type||(entry.kind!==undefined&&entry.kind!==type))return fail("type_or_id_mismatch");
  if(entry.edition!=="2024"||raw.system?.source?.rules!=="2024")return fail("edition_mismatch");

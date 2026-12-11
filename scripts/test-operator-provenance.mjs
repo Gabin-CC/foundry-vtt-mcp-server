@@ -7,11 +7,13 @@ import {createHash} from "node:crypto";
 import {loadNativeCatalogue} from "../src/native-catalogue.mjs";
 import {rawItemDigest,liveItemProjection,checkRawItemProof} from "../native-client/workspace-proof-preflight.mjs";
 import {setNativeCatalogue,checkRuntimeSource,checkRuntimeOwned,reviewedSpellCandidate} from "../native-client/source-policy.mjs";
-import {domains,syntheticEntry} from "./native-provenance-fixture.mjs";
+import {nativeProjection,qualifyNativeProjection,verifyNativeObservation,readServerItem} from "../native-client/native-projection-proof.mjs";
+import {withCompletionProvenance,registerCompletionProof} from "../native-client/native-completion-provenance.mjs";
+import {domains,syntheticEntry,attachSyntheticSocket} from "./native-provenance-fixture.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex");
-const id="AAAAAAAAAAAAAAAA",uuid="Compendium.synthetic.items.Item."+id;
-const raw={_id:id,type:"spell",name:"Synthetic spell",system:{source:{rules:"2024",book:"Synthetic label"},identifier:"synthetic",level:1,activities:{abc:{type:"damage",damage:{parts:[{formula:"1d4"}]}}}},effects:[{_id:"effect",changes:[{key:"system.foo",value:"1"}]}],flags:{synthetic:{mechanical:true}}};
-const exportRaw={...raw,_key:"!items!"+id};
+const id="AAAAAAAAAAAAAAAA",effectId="EEEEEEEEEEEEEEEE",uuid="Compendium.synthetic.items.Item."+id;
+const raw={_id:id,type:"spell",name:"Synthetic spell",system:{source:{rules:"2024",book:"Synthetic label"},identifier:"synthetic",level:1,activities:{abc:{type:"damage",damage:{parts:[{formula:"1d4"}]}}}},effects:[{_id:effectId,changes:[{key:"system.foo",value:"1"}]}],flags:{synthetic:{mechanical:true}}};
+const exportRaw={...raw,_key:"!items!"+id,effects:raw.effects.map(e=>({...e,_key:"!items.effects!"+id+"."+effectId}))};
 async function fixture(t){
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),"synthetic-operator-"));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
  const save=async(file,v)=>{const b=Buffer.from(JSON.stringify(v));await fs.writeFile(path.join(dir,file),b,{mode:0o600});return {file,sha256:sha(b)};};
@@ -21,8 +23,10 @@ async function fixture(t){
  const installation={schema:1,world_id,captureRef,capturedAt:"2026-01-01T00:00:00Z",foundryVersion:"14.371",systemVersion:"6.1.0",
    packs:[{pack:"synthetic.items",...packFile,complete:true,installationRef:"install"}],evidenceFiles:await Promise.all(["capture","install"].map(evidence))};
  const doc={uuid,pack:"synthetic.items",type:"spell",_source:structuredClone(raw),system:raw.system,testUserPermission:()=>true};
+ doc.toObject=()=>structuredClone(doc._source);
  const entry=syntheticEntry(doc,{exportKey:exportRaw._key});
  delete entry.exportKey;
+ entry.contentDigest=rawItemDigest(exportRaw);
  entry.evidence.packDigest=packFile.sha256;
  entry.evidence.installationEvidenceDigests=Object.fromEntries(installation.evidenceFiles.map(e=>[e.ref,e.sha256]));
  const reviews={schema:1,world_id,captureRef,reviewBatchRef,entries:[{uuid,type:"spell",edition:"2024",book:"XPHB",observedBook:raw.system.source.book,origin:"official",
@@ -40,36 +44,40 @@ async function fixture(t){
  const coverage={};
  for(const domain of domains)coverage[domain]={status:"reviewed_complete",evidence:await save("coverage-"+domain+".json",{
   schema:"native-domain-coverage-v1",domain,world_id,captureRef,revision,reviewer:"synthetic",reviewRef:"coverage",uuids:[uuid],unresolved:[],inventory:[{uuid,disposition:"admit",reason:"synthetic"}]})};
+ const projected=nativeProjection(exportRaw,raw,raw,raw);
+ const nativeReview=await evidence("synthetic-native");
+ files.nativeProjection=await save("native.json",{schema:"native-mechanical-projection-v1",world_id,captureRef,revision,foundryVersion:"14.371",systemVersion:"6.1.0",profileDigest:"a".repeat(64),evidenceFiles:[nativeReview],entries:[{uuid,contentDigest:entry.contentDigest,source:raw,serialized:raw,prepared:raw,mechanicalEquivalenceReviewed:true,reviewer:"synthetic",reviewRef:"synthetic-native",reviewDigest:nativeReview.sha256,reviewedDifferences:projected.differences.map(d=>({...d,reason:"synthetic"}))}]});
  const operator={schema:"native-catalogue-operator-v1",world_id,captureRef,revision,files,coverage};
  const filename=path.join(dir,"operator.json");
  const write=()=>save("operator.json",operator);
  await write();
- const user={id:"synthetic",role:1},pack={testUserPermission:()=>true,get:()=>doc};
+ const user={id:"synthetic",role:1},pack={documentName:"Item",testUserPermission:()=>true,get:()=>doc};
  const runtime={world:{id:world_id},version:"14.371",system:{version:"6.1.0"},user,packs:new Map([["synthetic.items",pack]])};
- return {dir,save,operator,write,filename,world_id,doc,user,pack,runtime,projection,report,audit,installation,reviews};
+ const server=attachSyntheticSocket(runtime,[doc]);
+ return {dir,save,operator,write,filename,world_id,doc,user,pack,runtime,server,projection,report,audit,installation,reviews};
 }
 test("operator loader verifies real file bytes then exact live CLI projection; v1 cannot authorize",async t=>{
  const f=await fixture(t);
  const cat=await loadNativeCatalogue(f.world_id,f.filename);
  assert.equal(cat.version,2);assert.equal(cat.entries[0].exportKey,exportRaw._key);
  assert.equal(cat.entries[0].contentDigest,rawItemDigest(exportRaw));
- setNativeCatalogue(cat,f.world_id);t.after(()=>setNativeCatalogue(null,f.world_id));
- assert.equal(checkRuntimeSource(f.doc,uuid,f.user,"spells","spell",f.runtime).runtimeAdmission,true);
+ setNativeCatalogue(cat,f.world_id,{userId:f.user.id,role:f.user.role,profileDigest:cat.profileDigest});t.after(()=>setNativeCatalogue(null,f.world_id));
+ assert.equal((await checkRuntimeSource(f.doc,uuid,f.user,"spells","spell",f.runtime)).runtimeAdmission,true);
  assert.equal(reviewedSpellCandidate(uuid),true);
- assert.equal(checkRuntimeSource({...f.doc,_source:{...f.doc._source,name:"Changed"}},uuid,f.user,"spells","spell",f.runtime).blocking,true);
- assert.equal(checkRuntimeSource(f.doc,uuid,{}, "spells","spell",f.runtime).blocking,true);
+ assert.equal((await checkRuntimeSource({...f.doc,_source:{...f.doc._source,name:"Changed"}},uuid,f.user,"spells","spell",f.runtime)).blocking,true);
+ assert.equal((await checkRuntimeSource(f.doc,uuid,{}, "spells","spell",f.runtime)).blocking,true);
  f.pack.testUserPermission=()=>false;
- assert.equal(checkRuntimeSource(f.doc,uuid,f.user,"spells","spell",f.runtime).blocking,true);
+ assert.equal((await checkRuntimeSource(f.doc,uuid,f.user,"spells","spell",f.runtime)).blocking,true);
  f.pack.testUserPermission=()=>true;
  f.doc.testUserPermission=()=>false;
- assert.equal(checkRuntimeSource(f.doc,uuid,f.user,"spells","spell",f.runtime).blocking,true);
+ assert.equal((await checkRuntimeSource(f.doc,uuid,f.user,"spells","spell",f.runtime)).blocking,true);
  assert.throws(()=>setNativeCatalogue({version:1,world_id:f.world_id,entries:[]},f.world_id),/operator catalogue/);
  await assert.rejects(loadNativeCatalogue("wrong-world",f.filename),/operator_identity/);
  await f.save("legacy.json",{version:1,world_id:f.world_id,revision:"label",entries:[]});
  await assert.rejects(loadNativeCatalogue(f.world_id,path.join(f.dir,"legacy.json")),/Legacy metadata-only/);
 });
 test("projection changes only the exact root CLI storage key; every mechanical or unknown change blocks",()=>{
- const e={exportKey:exportRaw._key};
+ const e={exportKey:exportRaw._key,exportEffectKeys:[effectId]};
  assert.equal(rawItemDigest(liveItemProjection(raw,e)),rawItemDigest(exportRaw));
  assert.equal(rawItemDigest(liveItemProjection(exportRaw,e)),rawItemDigest(exportRaw));
  assert.throws(()=>liveItemProjection({...raw,_key:"unexpected"},e),/Unexplained/);
@@ -84,7 +92,7 @@ test("projection changes only the exact root CLI storage key; every mechanical o
  ]){const x=structuredClone(raw);modify(x);assert.notEqual(rawItemDigest(liveItemProjection(x,e)),rawItemDigest(exportRaw));}
 });
 test("changed or missing evidence, altered installed export, changed projection and missing coverage refuse",async t=>{
- for(const target of ["book.json","capture.json","pack.json","projection.json","coverage-spells.json"]){
+ for(const target of ["book.json","capture.json","pack.json","projection.json","coverage-spells.json","native.json","synthetic-native.json"]){
    const f=await fixture(t);await fs.appendFile(path.join(f.dir,target),"tampered");
    await assert.rejects(loadNativeCatalogue(f.world_id,f.filename),/artifact_digest/);
  }
@@ -94,13 +102,13 @@ test("changed or missing evidence, altered installed export, changed projection 
 });
 test("a pending domain cannot authorize even a byte-identical verified offline document",async t=>{
  const f=await fixture(t);f.operator.coverage.spells={status:"pending"};await f.write();
- const cat=await loadNativeCatalogue(f.world_id,f.filename);setNativeCatalogue(cat,f.world_id);t.after(()=>setNativeCatalogue(null,f.world_id));
- assert.equal(checkRuntimeSource(f.doc,uuid,f.user,"imports","spell",f.runtime).blocking,true);
+ const cat=await loadNativeCatalogue(f.world_id,f.filename);setNativeCatalogue(cat,f.world_id,{userId:f.user.id,role:f.user.role,profileDigest:cat.profileDigest});t.after(()=>setNativeCatalogue(null,f.world_id));
+ assert.equal((await checkRuntimeSource(f.doc,uuid,f.user,"imports","spell",f.runtime)).blocking,true);
  assert.equal(reviewedSpellCandidate(uuid),false);
 });
 test("owned spell rechecks caller and mechanical content, not source identity alone",async t=>{
  const f=await fixture(t);const cat=await loadNativeCatalogue(f.world_id,f.filename);
- const original=globalThis.game;globalThis.game=f.runtime;setNativeCatalogue(cat,f.world_id);t.after(()=>{globalThis.game=original;setNativeCatalogue(null,f.world_id);});
+ const original=globalThis.game;globalThis.game=f.runtime;setNativeCatalogue(cat,f.world_id,{userId:f.user.id,role:f.user.role,profileDigest:cat.profileDigest});t.after(()=>{globalThis.game=original;setNativeCatalogue(null,f.world_id);});
  const owned={type:"spell",isOwner:true,_stats:{compendiumSource:uuid},system:structuredClone(raw.system),_source:structuredClone(raw)};
  const resolve=async()=>f.doc;
  assert.equal((await checkRuntimeOwned(owned,f.user,resolve,"spells")).blocking,false);
@@ -112,10 +120,10 @@ test("owned spell rechecks caller and mechanical content, not source identity al
 
 test("worker-bound identity cannot change role between admissions",async t=>{
  const f=await fixture(t);const cat=await loadNativeCatalogue(f.world_id,f.filename);
- setNativeCatalogue(cat,f.world_id,{userId:f.user.id,role:f.user.role});t.after(()=>setNativeCatalogue(null,f.world_id));
- assert.equal(checkRuntimeSource(f.doc,uuid,f.user,"spells","spell",f.runtime).blocking,false);
+ setNativeCatalogue(cat,f.world_id,{userId:f.user.id,role:f.user.role,profileDigest:cat.profileDigest});t.after(()=>setNativeCatalogue(null,f.world_id));
+ assert.equal((await checkRuntimeSource(f.doc,uuid,f.user,"spells","spell",f.runtime)).blocking,false);
  f.user.role=4;
- assert.equal(checkRuntimeSource(f.doc,uuid,f.user,"spells","spell",f.runtime).blocking,true);
+ assert.equal((await checkRuntimeSource(f.doc,uuid,f.user,"spells","spell",f.runtime)).blocking,true);
 });
 test("split root/components cannot be admitted even with an otherwise valid projection",async t=>{
  const f=await fixture(t);
@@ -129,4 +137,69 @@ test("coverage cannot omit or silently admit an unreviewed UUID",async t=>{
  c.inventory=[];
  f.operator.coverage.spells.evidence=await f.save("coverage-spells.json",c);await f.write();
  await assert.rejects(loadNativeCatalogue(f.world_id,f.filename),/coverage_inventory_size/);
+});
+
+test("known effect storage locations are reconstructed without dropping any mechanics",()=>{
+ const e={exportKey:exportRaw._key,exportEffectKeys:[effectId]};
+ assert.deepEqual(liveItemProjection(raw,e),exportRaw);
+ assert.throws(()=>liveItemProjection({...raw,effects:[{...raw.effects[0],_key:"!items.effects!BBBBBBBBBBBBBBBB."+effectId}]},e),/Unexplained/);
+ assert.throws(()=>liveItemProjection({...raw,effects:[]},e),/missing effect/);
+ assert.throws(()=>liveItemProjection({...raw,effects:[raw.effects[0],raw.effects[0]]},e),/identity/);
+ assert.throws(()=>liveItemProjection(exportRaw,{exportKey:exportRaw._key,exportEffectKeys:[]}),/Unexplained/);
+ const changed=structuredClone(raw);changed.effects[0].changes[0].value="999";
+ assert.notEqual(rawItemDigest(liveItemProjection(changed,e)),rawItemDigest(exportRaw));
+});
+test("native defaults and dropped midi fields need an exact separate review; no blanket path exceptions",()=>{
+ const server=structuredClone(exportRaw);
+ server.system.activities.abc.midi={special:true};
+ const native=structuredClone(raw);
+ native.system.activities.abc.defaulted=false;
+ const p=nativeProjection(server,native,native,native);
+ assert.ok(p.differences.some(d=>d.path.endsWith("/midi")&&d.after===null));
+ assert.ok(p.differences.some(d=>d.path.endsWith("/defaulted")&&d.before===null));
+ const record={source:native,serialized:native,prepared:native,mechanicalEquivalenceReviewed:true,reviewer:"synthetic",reviewRef:"review",reviewedDifferences:p.differences.map(d=>({...d,reason:"synthetic only"}))};
+ assert.equal(qualifyNativeProjection(server,record).nativeDigest,p.nativeDigest);
+ assert.throws(()=>qualifyNativeProjection(server,{...record,reviewedDifferences:record.reviewedDifferences.slice(1)}),/review mismatch/);
+ assert.throws(()=>qualifyNativeProjection(server,{...record,reviewedDifferences:record.reviewedDifferences.map(d=>({...d,reason:""}))}),/unexplained/);
+});
+test("authenticated raw read refuses wrong user, wrong pack, duplicate result and lost permission",async t=>{
+ const f=await fixture(t);
+ assert.deepEqual(await readServerItem(f.runtime,f.user,uuid),raw);
+ const emit=f.runtime.socket.emit;
+ for(const modify of [r=>({...r,userId:"other"}),r=>({...r,operation:{...r.operation,pack:"other.items"}}),r=>({...r,result:[...r.result,...r.result]})]){
+  f.runtime.socket.emit=(event,req,ack)=>emit(event,req,r=>ack(modify(r)));
+  await assert.rejects(readServerItem(f.runtime,f.user,uuid),/identity/);
+ }
+ f.runtime.socket.emit=(event,req,ack)=>emit(event,req,r=>{f.pack.testUserPermission=()=>false;ack(r);});
+ await assert.rejects(readServerItem(f.runtime,f.user,uuid),/permission/);
+});
+test("server raw drift and native object drift between reads are not admitted",async t=>{
+ const f=await fixture(t),cat=await loadNativeCatalogue(f.world_id,f.filename),entry=cat.entries[0];
+ let calls=0;
+ const read=async()=>{const out=structuredClone(raw);if(++calls===2)out.system.activities.abc.damage.parts[0].formula="9d9";return out;};
+ await assert.rejects(verifyNativeObservation({runtime:f.runtime,user:f.user,uuid,doc:f.doc,entry,read}),/Concurrent/);
+ calls=0;
+ const nativeDrift=async()=>{if(++calls===2)f.doc._source.effects[0].changes[0].value="2";return structuredClone(raw);};
+ await assert.rejects(verifyNativeObservation({runtime:f.runtime,user:f.user,uuid,doc:f.doc,entry,read:nativeDrift}),/Concurrent/);
+});
+test("missing independent projection or wrong boot profile cannot admit",async t=>{
+ const f=await fixture(t);delete f.operator.files.nativeProjection;await f.write();
+ const cat=await loadNativeCatalogue(f.world_id,f.filename);
+ setNativeCatalogue(cat,f.world_id,{userId:f.user.id,role:f.user.role,profileDigest:"a".repeat(64)});
+ t.after(()=>setNativeCatalogue(null,f.world_id));
+ assert.equal((await checkRuntimeSource(f.doc,uuid,f.user,"spells","spell",f.runtime)).blocking,true);
+});
+test("completion boundary awaits proof and blocks before native write on concurrent drift",async()=>{
+ let writes=0,checks=0;
+ const backend=Object.fromEntries(["create","update","delete","modifyDocumentBatch"].map(k=>[k,async()=>++writes]));
+ const original=backend.update;
+ await withCompletionProvenance(backend,async()=>{
+  const token=registerCompletionProof(async()=>{if(++checks===2)throw new Error("changed");});
+  assert.equal(await backend.update(),1);assert.equal(token.verified,1);
+  await assert.rejects(backend.update(),/changed/);assert.equal(writes,1);
+  await assert.rejects(backend.create(),/previously refused/);assert.equal(writes,1);
+  token.release();
+ });
+ assert.equal(backend.update,original);
+ assert.throws(()=>registerCompletionProof(async()=>{}),/unavailable/);
 });
