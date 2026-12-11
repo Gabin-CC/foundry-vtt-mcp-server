@@ -73,7 +73,17 @@ export async function planOrder(activity, size, quote, config=CONFIG.DND5E.facil
 
 // Native form-mode transform uses the card's original callback, including #transformToForm and modifyBatch.
 // No token geometry or transformation data reconstruction. Scope to the owned world actor, without canvas targets.
-export async function planForm(activity, actor, profileRef, user) {
+const FORMLESS="formless";
+function removableForms(activity,actor,user,relative) {
+  if(!activity.transform.formless || !activity.item.isOwner || !actor.canUserModify?.(user,"update"))return null;
+  const origin=relative(activity.uuid,actor.uuid);
+  const related=[...actor.effects].filter(e=>e.system.origin?.activity===origin);
+  const declared=new Set([...activity.effects].map(p=>p._id));
+  if(!related.length || related.some(e=>!declared.has(e.system.origin.profile) ||
+    !e.canUserModify?.(user,"delete")))return null;
+  return related.map(e=>e.id).sort();
+}
+export async function planForm(activity, actor, profileRef, user, relative=(uuid,parent)=>foundry.utils.buildRelativeUuid(uuid,parent)) {
   if (activity.transform.mode!=="form" || !activity.canTransform || !actor.isOwner || actor.isToken ||
       activity.actor!==actor || actor.getActiveTokens().length)
     throw new Error("Transform requires native form mode on the owned actor without active canvas targets");
@@ -82,12 +92,20 @@ export async function planForm(activity, actor, profileRef, user) {
     const effect=activity.item.effects.get(p._id);
     if(effect?.testUserPermission(user,"OBSERVER")) profiles.push({id:p._id,name:effect.name});
   }
-  if(!profiles.some(p=>p.id===profileRef)) return result(activity,"transform_profile",profiles,profileRef);
+  // The actual 6.1.0 TransformUsageDialog offers value "" for NoForm.
+  // Expose an explicit nonempty MCP decision, map it to that native value only.
+  const remove=activity.transform.formless?removableForms(activity,actor,user,relative):null;
+  if(remove)profiles.push({id:FORMLESS,name:"No Form"});
+  if(profileRef===FORMLESS && remove)return {profile:FORMLESS,nativeProfile:"",effectIds:remove};
+  if(profileRef===FORMLESS || !profiles.some(p=>p.id===profileRef)) return result(activity,"transform_profile",profiles,profileRef);
   return {profile:profileRef};
 }
 export async function applyNativeForm(activity, actor, plan, message, user, relative=(uuid,parent)=>foundry.utils.buildRelativeUuid(uuid,parent)) {
-  const current=await planForm(activity,actor,plan.profile,user);
-  if(current.result || message.getFlag("dnd5e","transform.profile")!==plan.profile)
+  const current=await planForm(activity,actor,plan.profile,user,relative);
+  const formless=plan.profile===FORMLESS;
+  const flag=message.getFlag("dnd5e","transform.profile");
+  if(current.result || (formless ? (flag!=null&&flag!=="") ||
+      JSON.stringify(current.effectIds)!==JSON.stringify(plan.effectIds) : flag!==plan.profile))
     throw new Error("Native transform changed after usage; inspect Foundry before retrying");
   const action=activity.metadata.usage.actions?.transformActor;
   if(typeof action!=="function") throw new Error("Native form action unavailable after usage; inspect Foundry before retrying");
@@ -95,6 +113,10 @@ export async function applyNativeForm(activity, actor, plan, message, user, rela
   await action.call(activity,undefined,undefined,message);
   const origin=relative(activity.uuid,actor.uuid);
   const effects=[...actor.effects].filter(e=>e.system.origin?.activity===origin);
+  if(formless){
+    if(effects.length)throw Error("Native formless outcome uncertain; inspect Foundry before retrying");
+    return {profile:FORMLESS,effect:null,actor:actor.id,removed:plan.effectIds};
+  }
   const active=effects.filter(e=>e.system.origin.profile===plan.profile && !e.disabled);
   if(active.length!==1 || effects.some(e=>e.system.origin.profile!==plan.profile))
     throw new Error("Native form outcome uncertain; inspect Foundry before retrying");

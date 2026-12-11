@@ -72,7 +72,7 @@ export const TOOL_DEFINITIONS = [
       cast_activity: { type: "string", description: "ID de l’activité du sort natif lié à Cast" },
       enchantment_profile: { type:"string", description:"ID du profil natif d’enchantement" },
       enchantment_item: { type:"string", description:"ID de l’objet à enchanter sur le même acteur" },
-      transform_profile: {type:"string",description:"ID du profil natif de transformation de type form"},
+      transform_profile: {type:"string",description:"ID du profil natif de transformation de type form, ou formless si proposé"},
       order_size: {type:"string",description:"Taille native sélectionnée pour un ordre de construction"},
       order_quote: {type:"object",properties:{days:{type:"integer",minimum:0},gold:{type:"integer",minimum:0}},required:["days","gold"],additionalProperties:false,description:"Confirmer les coûts exacts calculés par le dialogue natif"},
       slot_level: { type: "number", description: "Niveau d'emplacement (sort lancé à plus haut niveau, ou activité qui dépense un emplacement de sort)" },
