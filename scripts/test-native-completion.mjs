@@ -49,18 +49,21 @@ test("staging route requires exact disposable world, explicit consent and full G
  await assert.rejects(runWorld({kind:"world",domain:"arbitrary",request:{}},{runtime:{user:{role:4}}}),/Unknown native world/);
 });
 
-test("approved spell policy uses exact caller-visible native document and reviewed four-book evidence",async()=>{
+test("approved spell policy requires operator proof, exact caller and live digest",async t=>{
  const {setNativeCatalogue,reviewedSpellCandidate,checkReviewedSpell,sourceDeclaration}=await import("../native-client/source-policy.mjs");
+ const {attachSyntheticPolicy}=await import("./native-provenance-fixture.mjs");
  const uuid="Compendium.world.spells.Item.abcdefghijklmnop", other="Compendium.world.spells.Item.1234567890123456";
- const e={uuid,kind:"spell",edition:"2024",origin:"verified_import",book:"PHB2024"};
- setNativeCatalogue({version:1,world_id:"test",revision:"fixture",entries:[e,{...e,uuid:other,book:"WOW"}]},"test");
- const doc={uuid,pack:"world.spells",type:"spell",_source:{system:{source:{rules:"2024"}}},testUserPermission:()=>true};
+ const doc={uuid,pack:"world.spells",type:"spell",testUserPermission:()=>true};
+ const runtime={user:{id:"synthetic"}};
+ const previous=globalThis.game;globalThis.game=runtime;
+ attachSyntheticPolicy(runtime,[doc]);
+ t.after(()=>{setNativeCatalogue(null,runtime.world.id);globalThis.game=previous;});
  assert.equal(reviewedSpellCandidate(uuid),true);assert.equal(reviewedSpellCandidate(other),false);
- assert.equal(checkReviewedSpell(doc,uuid,{}).status,"CONFORME");
- assert.equal(checkReviewedSpell({...doc,testUserPermission:()=>false},uuid,{}).status,"NON_VERIFIABLE");
- assert.equal(sourceDeclaration({...doc,_source:{system:{source:{rules:"2014"}}}},uuid,{}).status,"NON_CONFORME");
- setNativeCatalogue(null,"test");assert.equal(reviewedSpellCandidate(uuid),false);
- assert.equal(checkReviewedSpell(doc,uuid,{}).status,"NON_VERIFIABLE");
+ assert.equal(checkReviewedSpell(doc,uuid,runtime.user).status,"CONFORME");
+ assert.equal(checkReviewedSpell({...doc,testUserPermission:()=>false},uuid,runtime.user).status,"NON_VERIFIABLE");
+ assert.equal(sourceDeclaration({...doc,_source:{system:{source:{rules:"2014"}}}},uuid,runtime.user).status,"NON_CONFORME");
+ setNativeCatalogue(null,runtime.world.id);assert.equal(reviewedSpellCandidate(uuid),false);
+ assert.equal(checkReviewedSpell(doc,uuid,runtime.user).status,"NON_VERIFIABLE");
 });
 
 test("workspace #34 offline preview is rejected even when proposedCatalogue is extracted",async()=>{
