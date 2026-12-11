@@ -1,3 +1,4 @@
+import {attachSyntheticPolicy} from "./native-provenance-fixture.mjs";
 // Native option resolution: replaced entries and duplicate copies are resolved from data, and reported.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -99,17 +100,19 @@ test("starting equipment exposes only readable native entries, without rolling o
   await assert.rejects(startingEquipmentOptions([{...source,testUserPermission:()=>false}],{user}),/unavailable/);
 });
 
-test("starting equipment selects native groups, exact quantities, wealth and native kit data; replay refuses", async()=>{
+test("starting equipment selects native groups, exact quantities, wealth and native kit data; replay refuses", async t=>{
   const {planStartingEquipment,prepareEquipmentDocuments,acquireStartingEquipment}=await import("../native-client/starting-equipment.mjs");
-  const user={}, config={currencies:{gp:{}},defaultCurrency:"gp",weaponIds:{sword:"Compendium.a.Item.s"},weaponProficienciesMap:{simpleM:"sim"}};
-  const item={uuid:"Compendium.a.Item.s",name:"Sword",type:"weapon",system:{isPhysical:true,type:{value:"simpleM"}},testUserPermission:()=>true,
+  const user={}, config={currencies:{gp:{}},defaultCurrency:"gp",weaponIds:{sword:"Compendium.synthetic.items.Item.SSSSSSSSSSSSSSSS"},weaponProficienciesMap:{simpleM:"sim"}};
+  const item={uuid:"Compendium.synthetic.items.Item.SSSSSSSSSSSSSSSS",name:"Sword",type:"weapon",system:{isPhysical:true,type:{value:"simpleM"}},testUserPermission:()=>true,
     clone(changes){return {...this,quantity:changes["system.quantity"]};}};
-  const kit={...item,uuid:"Compendium.a.Item.k",type:"container",name:"Kit"};
+  const kit={...item,uuid:"Compendium.synthetic.items.Item.KKKKKKKKKKKKKKKK",type:"container",name:"Kit"};
   const entries=[{_id:"or",type:"OR",children:[{_id:"and",type:"AND",children:[{_id:"s",type:"linked",key:item.uuid,count:2},{_id:"k",type:"linked",key:kit.uuid,count:2},{_id:"g",type:"currency",key:"gp",count:5}]},{_id:"w",type:"weapon",key:"sim",count:1}]}];
   for(const e of entries[0].children){e.group="or";for(const c of e.children??[])c.group=e._id;}
-  const source={uuid:"Compendium.a.Item.class",type:"class",name:"Class",testUserPermission:()=>true,
+  const source={uuid:"Compendium.synthetic.items.Item.CCCCCCCCCCCCCCCC",type:"class",name:"Class",testUserPermission:()=>true,
     system:{source:{rules:"2024"},wealth:"100",startingEquipment:[...entries,...entries[0].children,...entries[0].children[0].children]}};
-  const resolve=async uuid=>[item,kit].find(i=>i.uuid===uuid), options={user,config,resolve};
+  const previous=globalThis.game;globalThis.game={user};
+  attachSyntheticPolicy(globalThis.game,[item,kit,source]);t.after(()=>{globalThis.game=previous;});
+  const resolve=async uuid=>[item,kit,source].find(i=>i.uuid===uuid), options={user,config,resolve};
   const plan=await planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"and"}}},options);
   assert.deepEqual(plan.currency,{gp:5});assert.equal(plan.items[0].count,2);assert.equal(plan.items[1].count,2);
   assert.equal((await planStartingEquipment([source],{},{"equipment:class":{mode:"wealth"}},options)).currency.gp,100);
