@@ -518,14 +518,17 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
   // Force the native choice callback even if exactly one linked activity is currently usable.
   if (spell) usage.chooseActivity = true;
   if (enchantPlan) usage.enchantmentProfile = enchantPlan.profile;
-  if (formPlan) usage.transform={profile:formPlan.profile};
+  if (formPlan) usage.transform={profile:formPlan.nativeProfile ?? formPlan.profile};
   if (!actor.isOwner || !item.isOwner || !activity.canUse) fail("Native activity permission or availability changed");
   if (activity.type === "forward" && resolveForward(activity) !== effective) fail("Native forwarding changed before use");
   if (enchantPlan) {
     const current = await planEnchantment(activity,actor,enchantmentProfile,enchantmentItem,game.user);
     if (current.result || current.target !== enchantPlan.target) fail("Native enchantment changed before use");
   }
-  if(formPlan && (await planForm(activity,actor,transformProfile,game.user)).result) fail("Native form changed before use");
+  if(formPlan){
+    const current=await planForm(activity,actor,transformProfile,game.user);
+    if(current.result || JSON.stringify(current.effectIds)!==JSON.stringify(formPlan.effectIds)) fail("Native form changed before use");
+  }
   const verifyCast=async current=>{
     const uuid=activity.spell.uuid;
     await assertRuntimeSource(await fromUuid(uuid),uuid,game.user,"spells","spell");

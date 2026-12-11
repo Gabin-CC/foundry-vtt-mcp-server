@@ -1,6 +1,7 @@
 import {validateQualificationConnection} from "../native-client/qualification-boundary.mjs";
 import { fork } from "node:child_process";
 import {attestQualificationWorker} from "../scripts/character-qualification-network.mjs";
+import { assertRuntimeCompatibility } from "../native-client/runtime-compatibility.mjs";
 import { fileURLToPath } from "node:url";
 import { FOUNDRY } from "./foundry.mjs";
 import {loadNativeCatalogue} from "./native-catalogue.mjs";
@@ -30,40 +31,66 @@ const QUEUE_WAIT_MS = Number(process.env.FOUNDRY_NATIVE_QUEUE_WAIT_MS) || 180_00
 const queue = createQueue({ max: QUEUE_MAX, waitMs: QUEUE_WAIT_MS });
 let current = null;
 let sequence = 0;
+let retiring = null;
+const RETIRE_MS = 5_000;
 
 function stop(worker) {
   if (!worker) return;
   clearTimeout(worker.idle);
-  worker.child.kill("SIGKILL");
   if (current === worker) current = null;
+  if (worker.closed || worker.stopping) return;
+  worker.stopping = true;
+  const waiting = worker.exited;
+  retiring = waiting;
+  waiting.then(() => { if (retiring === waiting) retiring = null; });
+  try { worker.child.kill("SIGKILL"); } catch { /* No new worker until exit is confirmed. */ }
 }
 
-function spawn(userId, sessionId, role, worldId) {
-  const child = fork(new URL("../native-client/worker.mjs", import.meta.url), {
-    // Node permission model: module code runs here with Node APIs, so the worker may only read its own
-    // directory (no MCP configuration or secrets), write nothing and start no process. Network stays open
-    // (it must reach Foundry). Bounded heap: ~0.7–0.8 GB RSS measured with these V8 limits.
-    // --allow-worker: the ESM loader hooks (module.register) run on an internal thread, under the same limits.
+async function awaitRetirement() {
+  if (!retiring) return;
+  let timer;
+  try {
+    await Promise.race([retiring, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(notStarted("[native_worker_not_retired] Previous worker exit not confirmed; no operation dispatched.")), RETIRE_MS);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
+// Shared by the real fork and the operator/CI dependency smoke test. Do not relax these flags.
+export function nativeWorkerOptions() {
+  return {
     execArgv: ["--permission", `--allow-fs-read=${CLIENT_DIR}`, `--allow-fs-read=${MODULES_DIR}`, "--allow-worker", ...NET,
       "--max-old-space-size=640", "--max-semi-space-size=4", "--optimize-for-size"],
     env: { PATH: process.env.PATH, LANG: "C.UTF-8" },
     stdio: ["ignore", "ignore", "ignore", "ipc"]
-  });
-  const worker = { child, userId, sessionId, role, worldId, started: Date.now(), pending: new Map() };
+  };
+}
+
+function spawn(userId, sessionId, role, worldId) {
+  const child = fork(new URL("../native-client/worker.mjs", import.meta.url), nativeWorkerOptions());
+  let exited;
+  const worker = { child, userId, sessionId, role, worldId, started: Date.now(), pending: new Map(),
+    exited: new Promise(resolve => { exited = resolve; }), closed: false, ready: false };
   child.on("message", message => {
     const pending = worker.pending.get(message?.id);
     if (!pending) return;
     worker.pending.delete(message.id);
     pending(message);
   });
-  const fail = () => {
-    for (const pending of worker.pending.values()) // Never retried: the worker may have died in the middle of a commit.
-      pending({ error: "Native client exited without a result. Verify its dependencies and inspect the actor before retrying a commit." });
+  const fail = (cause) => {
+    for (const pending of worker.pending.values())
+      pending({ error: "Native client exited without a result.", transportFailure: cause });
     worker.pending.clear();
-    if (current === worker) current = null;
   };
-  child.once("exit", fail);
-  child.once("error", fail);
+  const closed = () => {
+    worker.closed = true;
+    clearTimeout(worker.idle);
+    if (current === worker) current = null;
+    exited();
+  };
+  child.once("exit", (code, signal) => { fail(signal ? "signal" : "exit"); closed(); });
+  child.once("error", () => { fail("process_error"); if (!child.pid) closed(); else stop(worker); });
+  child.once("disconnect", () => { fail("disconnect"); stop(worker); });
   return worker;
 }
 
@@ -73,7 +100,7 @@ export function sendNativeRequest(worker, payload, { timeoutMs = REQUEST_MS, sto
     const timer = setTimeout(() => {
       worker.pending.delete(id);
       stopWorker(worker);
-      resolve({ error: "Native operation timed out. Inspect the actor before retrying a commit.", timeout: true });
+      resolve({ error: "Native operation timed out.", timeout: true, transportFailure: "timeout" });
     }, timeoutMs);
     worker.pending.set(id, message => { clearTimeout(timer); resolve(message); });
     const failed = () => {
@@ -81,11 +108,29 @@ export function sendNativeRequest(worker, payload, { timeoutMs = REQUEST_MS, sto
       if (!pending) return;
       worker.pending.delete(id);
       stopWorker(worker);
-      pending({ error: "Native IPC failed; operation outcome uncertain. Inspect Foundry before retrying." });
+      pending({ error: "Native IPC failed.", transportFailure: "ipc" });
     };
-    try { worker.child.send({ id, ...payload }, error => { if (error) failed(); }); }
+    try { worker.child.send({ ...payload, id }, error => { if (error) failed(); }); }
     catch { failed(); }
   });
+}
+
+// Boot receives no operation at all. Absence of an IPC acknowledgement after execution is
+// NOT evidence that a write did not happen. Never infer that from a timeout or exit signal.
+export function nativeFailure(message, phase, mayWrite) {
+  if (phase === "boot") {
+    const code = message.timeout ? (mayWrite ? "native_timeout_before_mutation" : "native_startup_timeout") : "native_startup_failed";
+    return Object.assign(notStarted(`[${code}] ${message.error} (operation not dispatched)`), { code });
+  }
+  if (mayWrite) return Object.assign(new Error("[native_mutation_uncertain] " + message.error + " (outcome uncertain; inspect Foundry before retrying)"), { code: "native_mutation_uncertain", outcome: "uncertain" });
+  if (message.notStarted && !message.transportFailure) return notStarted("[native_pre_execution_refused] " + message.error);
+  const code = message.timeout ? "native_read_timeout" : "native_read_failed";
+  return Object.assign(new Error(`[${code}] ${message.error}`), { code, outcome: "read_failed" });
+}
+
+function diagnostic(phase, metrics) {
+  if (process.env.FOUNDRY_NATIVE_DIAGNOSTICS === "1")
+    console.error(JSON.stringify({ native_runtime: phase, ...metrics }));
 }
 
 // Recovery options: choices_from is an actor ID that the tool handler resolved with the user's own session (only
@@ -201,7 +246,7 @@ async function runNativeNow(session, request) {
   let catalogue;
   try { catalogue=await loadNativeCatalogue(session.world?.id); }
   catch { throw notStarted("Native source catalogue invalid or unavailable; no native request sent."); }
-  const payload = { connection: { url: FOUNDRY, session: session.session, userId: session.userId, role: session.user?.role, worldId: session.world?.id, modules: MODULES,
+  const payload = { connection: { coreVersion: session.world?.coreVersion, url: FOUNDRY, session: session.session, userId: session.userId, role: session.user?.role, worldId: session.world?.id, modules: MODULES,
     observeCompletion:staging, catalogue, approvedItems:staging?(process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS??"").split(",").map(x=>x.trim()).filter(Boolean):[] }, request };
   if(process.env.FOUNDRY_CHARACTER_QUALIFICATION_POLICY){
     const policy=JSON.parse(process.env.FOUNDRY_CHARACTER_QUALIFICATION_POLICY);
@@ -211,38 +256,59 @@ async function runNativeNow(session, request) {
   }
   try {
     if (current && (current.userId !== session.userId || current.sessionId !== session.session || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
-    let message;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      current ??= spawn(session.userId, session.session, session.user?.role, session.world?.id);
-      clearTimeout(current.idle);
-      // The worker has no /proc or child-process permission. The trusted parent
-      // observes the kernel namespace of its actual child, not a PID from tools.
-      const worker=current, policy=payload.connection.qualification;
-      let qualificationNetwork;
-      if(policy){
-        try{qualificationNetwork=attestQualificationWorker(worker.child,policy);}
-        catch(error){stop(worker);throw notStarted("Qualification network refused before IPC: "+error.message);}
-      }
-      message = await sendNativeRequest(worker,policy?{...payload,qualificationNetwork}:payload);
-      if(policy&&!message.error){
-        try{attestQualificationWorker(worker.child,policy);}
-        catch(error){
-          stop(worker);
-          if(nativeRequestMayWrite(request))markTransactionUncertain();
-          throw Error("Qualification network changed or unavailable after IPC; inspect Foundry, do not retry: "+error.message);
+    const deadline = performance.now() + REQUEST_MS;
+    const mayWrite = nativeRequestMayWrite(request);
+    try { assertRuntimeCompatibility(session.world?.coreVersion); }
+    catch (error) { throw Object.assign(notStarted("[native_runtime_incompatible] " + error.message), {code:"native_runtime_incompatible"}); }
+    await awaitRetirement();
+    if (!current) {
+      try { current = spawn(session.userId, session.session, session.user?.role, session.world?.id); }
+      catch { throw notStarted("[native_startup_failed] Could not launch native worker; no operation dispatched."); }
+    }
+    const worker = current;
+    clearTimeout(worker.idle);
+    const policy = payload.connection.qualification;
+    function attestBefore() {
+      if (!policy) return {};
+      try { return {qualificationNetwork:attestQualificationWorker(worker.child,policy)}; }
+      catch (error) { stop(worker); throw notStarted("Qualification network refused before IPC: "+error.message); }
+    }
+    function attestAfter(dispatchedWrite) {
+      if (!policy) return;
+      try { attestQualificationWorker(worker.child,policy); }
+      catch (error) {
+        stop(worker);
+        if(dispatchedWrite) {
+          markTransactionUncertain();
+          throw nativeFailure({error:"Qualification network changed or unavailable after IPC; inspect Foundry, do not retry."},"execute",true);
         }
+        throw Error("Qualification network changed or unavailable after IPC; inspect Foundry.");
       }
-      // A lost connection or a client bound elsewhere is restarted once; operation errors are not retried.
-      if (nativeRequestMayWrite(request) || !message.notStarted || !message.restart || message.timeout) break;
-      stop(current);
     }
-    // An action stopped by the worker's headless guard is answered, then its client is replaced (never retried).
-    if (message.recycle || message.restart || message.error) stop(current);
-    if (message.error) {
-      if (message.notStarted && !nativeRequestMayWrite(request)) throw notStarted(message.error + " (operation not started)");
-      throw new Error(message.error + " (outcome uncertain; inspect Foundry before retrying)");
+    if (!worker.ready) {
+      // Do not send the catalogue or an executable request during initialization.
+      const { catalogue: _catalogue, approvedItems: _approvedItems, ...bootConnection } = payload.connection;
+      const boot = await sendNativeRequest(worker, { connection: bootConnection, bootOnly: true, ...attestBefore() }, { timeoutMs: Math.max(1, Math.floor(deadline - performance.now())) });
+      if (boot.error || boot.result?.ready !== true || worker.closed || worker.stopping) {
+        stop(worker);
+        throw nativeFailure({ ...boot, error: boot.error ?? "Native boot acknowledgement missing or worker exited." }, "boot", mayWrite);
+      }
+      attestAfter(false);
+      worker.ready = true;
+      diagnostic("boot", boot.result.metrics);
     }
-    if (!message.result) throw new Error("Missing native result; inspect Foundry before retrying.");
+    const begin = performance.now();
+    const remaining = Math.floor(deadline - begin);
+    if (remaining <= 0) {
+      stop(worker);
+      throw nativeFailure({error:"Native deadline exhausted before operation dispatch.", timeout:true}, "boot", mayWrite);
+    }
+    const message = await sendNativeRequest(worker, {...payload,...attestBefore()}, {timeoutMs: remaining});
+    if (!message.error) attestAfter(mayWrite);
+    diagnostic("operation", { elapsed_ms: Math.round(performance.now() - begin), status: message.error ? "error" : "response", memory: message.memory });
+    if (message.recycle || message.restart || message.error || !message.result) stop(worker);
+    if (message.error || !message.result)
+      throw nativeFailure({ ...message, error: message.error ?? "Missing native result." }, "execute", mayWrite);
     if(message.completion?.requires_reconciliation)markTransactionUncertain();
     if(message.completion)message.result={...message.result,native_completion:message.completion};
     if (nativeRequestMayWrite(request) && (message.result.status === "error" || message.result.actor?.partial ||

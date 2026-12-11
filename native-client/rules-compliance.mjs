@@ -126,7 +126,7 @@ export function checkHistoricalChoices(choices) {
     return { status: STATUS.UNKNOWN, fidelity: "UNPROVEN", diagnostics: [
       diagnostic("historical_choices_missing", STATUS.UNKNOWN, "Recorded advancement evidence")] };
   const diagnostics = choices.map(c => diagnostic("historical_choice",
-    ["RECORDED","DETERMINISTIC"].includes(c?.provenance) && c?.evidenceRef ? STATUS.OK : STATUS.UNKNOWN,
+    c?.provenance === "RECORDED" && c?.evidenceRef && c?.verified === true ? STATUS.OK : STATUS.UNKNOWN,
     "Recorded advancement evidence", { document: c?.id, observed: c?.provenance ?? "MISSING",
       evidence: c?.evidenceRef ?? null }));
   return { ...report(diagnostics), fidelity: diagnostics.every(d => d.status === STATUS.OK) ?

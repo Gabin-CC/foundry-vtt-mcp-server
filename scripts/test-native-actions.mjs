@@ -313,3 +313,32 @@ test("native self-form transformation uses original card callback, not construct
   a.canTransform=false;await assert.rejects(planForm(a,actor,"p",{}),/requires native form/);
   assert.equal(validateNativeUse({actor:"a",item:"i",transform_profile:"p"}).transformProfile,"p");
 });
+
+test("native formless decision maps to GUI empty value and removes only effects of that activity",async()=>{
+  const {planForm,applyNativeForm}=await import("../native-client/complex-activities.mjs");
+  const relative=()=>"relative", yes=()=>true;
+  const effect={id:"e",system:{origin:{activity:"relative",profile:"p"}},canUserModify:yes};
+  const unrelated={id:"other",system:{origin:{activity:"other",profile:"p"}},canUserModify:yes};
+  const actor={id:"actor",uuid:"Actor.actor",isOwner:true,isToken:false,canUserModify:yes,getActiveTokens:()=>[],effects:[effect,unrelated]};
+  const a={id:"a",uuid:"Actor.actor.Item.item.Activity.a",item:{id:"item",isOwner:true,effects:new Map([["p",{name:"Form",testUserPermission:yes}]])},
+    actor,transform:{mode:"form",formless:true},canTransform:true,availableProfiles:[{_id:"p"}],effects:[{_id:"p"}]};
+  let calls=0;
+  a.metadata={usage:{actions:{async transformActor(event,target,message){calls++;assert.equal(this,a);assert.equal(message.getFlag(),undefined);actor.effects=[unrelated];}}}};
+  const choices=(await planForm(a,actor,undefined,{},relative)).result.step.options;
+  assert.ok(choices.some(p=>p.id==="formless"));
+  const plan=await planForm(a,actor,"formless",{},relative);
+  assert.deepEqual(plan,{profile:"formless",nativeProfile:"",effectIds:["e"]});
+  assert.equal(validateNativeUse({actor:"a",item:"i",transform_profile:"formless"}).transformProfile,"formless");
+  await assert.rejects(applyNativeForm(a,actor,plan,{getFlag:()=>"p"},{},relative),/changed after usage/);
+  effect.canUserModify=()=>false;
+  assert.equal((await planForm(a,actor,"formless",{},relative)).result.status,"invalid_decision");
+  effect.canUserModify=yes;
+  const result=await applyNativeForm(a,actor,plan,{getFlag:()=>undefined},{},relative);
+  assert.deepEqual(result,{profile:"formless",effect:null,actor:"actor",removed:["e"]});
+  assert.deepEqual(actor.effects,[unrelated]);assert.equal(calls,1);
+  assert.equal((await planForm(a,actor,"formless",{},relative)).result.status,"invalid_decision");
+  actor.effects=[effect,unrelated];
+  a.metadata.usage.actions.transformActor=async()=>{calls++;};
+  await assert.rejects(applyNativeForm(a,actor,plan,{getFlag:()=>undefined},{},relative),/outcome uncertain/);
+  assert.equal(calls,2);
+});

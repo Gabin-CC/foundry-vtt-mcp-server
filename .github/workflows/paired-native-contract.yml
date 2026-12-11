@@ -1,19 +1,19 @@
 name: Paired native contract
 on:
   push:
-    branches: [integration/native-first-proof-qualification]
+    branches: [integration/native-first-final-qualification-20261211]
   pull_request:
     branches: [integration/native-first-final-after-185]
 permissions:
   contents: read
 jobs:
   paired:
-    if: github.event_name == 'push' || github.head_ref == 'integration/native-first-proof-qualification'
+    if: github.event_name == 'push' || github.head_ref == 'integration/native-first-final-qualification-20261211'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        node: [20, 22]
+        node: [20, 22, "26.14.0"]
         locale: [fr, en]
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Gabin-CC/foundry-ai-agent
-          ref: 2f8950360dcd0bb76ffec2cf813ea5f9b5628794
+          ref: 2064944bfe93b9093838e8bfab29806486f5e8a7
           path: .paired-agent
           persist-credentials: false
       - uses: actions/setup-node@v4

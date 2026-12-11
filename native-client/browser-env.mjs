@@ -17,9 +17,12 @@ const KEEP_NODE = new Set([
   "MessagePort", "MessageEvent"
 ]);
 
-export function createBrowserEnvironment({ url, html = "<!DOCTYPE html><html><head></head><body></body></html>", log = () => {} } = {}) {
+export function createBrowserEnvironment({ url, html = "<!DOCTYPE html><html><head></head><body></body></html>", log = () => {}, onFatal = () => {} } = {}) {
   const virtualConsole = new VirtualConsole();
-  virtualConsole.on("jsdomError", e => log("jsdom", e.message));
+  virtualConsole.on("jsdomError", e => {
+    log("jsdom", e.message);
+    if (["unhandled exception", "unhandled-exception"].includes(e.type)) onFatal(e);
+  });
   const dom = new JSDOM(html, { url, pretendToBeVisual: true, virtualConsole });
   const { window } = dom;
 

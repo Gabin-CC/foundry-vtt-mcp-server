@@ -125,14 +125,45 @@ test("table separates evaluation from drawMany; refuses nested and player access
   await assert.rejects(executeWorldTable({ operation: "draw", tableId: table.id }, runtime), /Player/);
   assert.equal(table.calls.length, 2);
 });
-test("cards draw is destination.draw(source), not source.draw(destination); never returns faces", async () => {
-  const from = doc("f"), to = doc("h");
-  to.draw = async (...a) => { assert.deepEqual(a, [from, 1, { how: 7 }]); return [{ face: "secret" }]; };
+test("private card draw delegates native selection and transfer with chat disabled", async () => {
+  const from = doc("f"), to = doc("h"), card = doc("c");
+  from.cards = new Map([[card.id,card]]);
+  const calls=[];
+  from._drawCards = (n,how) => { calls.push("select"); assert.equal(n,1); assert.equal(how,7); return [card]; };
+  from.pass = async (...a) => { calls.push("pass"); assert.deepEqual(a,[to,[card.id],{chatNotification:false,updateData:{face:null},action:"draw"}]); return [{face:"secret"}]; };
+  to.draw = () => { throw new Error("draw has no documented quiet option"); };
   const runtime = { user: { role: 4 }, cards: new Map([[from.id, from], [to.id, to]]) };
-  const args = { operation: "draw", fromId: from.id, toIds: [to.id] };
-  assert.deepEqual(await executeWorldCards(args, runtime, { CARD_DRAW_MODES: { TOP: 7 } }), { status: "committed", source: from.id });
+  const args = { operation: "draw", fromId: from.id, toIds: [to.id],faceDown:true };
+  const constants={ CARD_DRAW_MODES: { TOP: 7 } };
+  assert.deepEqual(await executeWorldCards(args,runtime,constants),{status:"committed",source:from.id});
+  assert.deepEqual(calls,["select","pass"]);
   to.canUserModify = () => false;
-  await assert.rejects(executeWorldCards(args, runtime, { CARD_DRAW_MODES: { TOP: 7 } }), /authorized/);
+  await assert.rejects(executeWorldCards(args,runtime,constants),/authorized/);
+  to.canUserModify=allowed; card.canUserModify=()=>false;
+  await assert.rejects(executeWorldCards(args,runtime,constants),/selection.*authorized/);
+  card.canUserModify=allowed; from._drawCards=()=>[doc("x")];
+  await assert.rejects(executeWorldCards(args,runtime,constants),/selection/);
+  from._drawCards=()=>[card]; from.pass=async()=>{calls.push("uncertain");throw Error("lost acknowledgement");};
+  await assert.rejects(executeWorldCards(args,runtime,constants),/lost acknowledgement/);
+  assert.deepEqual(calls,["select","pass","select","uncertain"]);
+  delete from._drawCards;
+  await assert.rejects(executeWorldCards(args,runtime,constants),/Native method unavailable/);
+});
+test("private draw rejects partial and duplicate native selection, and partial transfer", async()=>{
+  const from=doc("f"),to=doc("h"),card=doc("c"),other=doc("d");
+  from.cards=new Map([[card.id,card],[other.id,other]]);
+  const runtime={user:{role:4},cards:new Map([[from.id,from],[to.id,to]])};
+  const args={operation:"draw",fromId:from.id,toIds:[to.id],number:2};
+  const constants={CARD_DRAW_MODES:{TOP:7}};
+  let writes=0; from.pass=async()=>{writes++;return [card];};
+  for(const selection of [[card],[card,card]]){
+    from._drawCards=()=>selection;
+    await assert.rejects(executeWorldCards(args,runtime,constants),/selection/);
+  }
+  assert.equal(writes,0);
+  from._drawCards=()=>[card,other];
+  await assert.rejects(executeWorldCards(args,runtime,constants),/Incomplete card draw/);
+  assert.equal(writes,1);
 });
 test("playlist delegates playback, does not update playing flags manually", async () => {
   const p = doc("p"), sound = doc("s");

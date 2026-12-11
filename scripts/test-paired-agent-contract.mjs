@@ -1,4 +1,4 @@
-// Cross-repository contract, actual agent #58 gateway + actual MCP dispatcher.
+// Cross-repository contract, actual agent #59 gateway + actual MCP dispatcher.
 // Only the Foundry document transport is synthetic; never contact a live world.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -18,7 +18,7 @@ process.env.NO_LISTEN = "1";
 const {makeServer,handleTool}=await import("../src/tool-dispatch.mjs");
 const {withMutationTransport}=await import("../src/world-transaction.mjs");
 const agent=resolve(process.env.PAIRED_AGENT_CHECKOUT||".paired-agent");
-assert.equal(execFileSync("git",["-C",agent,"rev-parse","HEAD"],{encoding:"utf8"}).trim(),"2f8950360dcd0bb76ffec2cf813ea5f9b5628794");
+assert.equal(execFileSync("git",["-C",agent,"rev-parse","HEAD"],{encoding:"utf8"}).trim(),"2064944bfe93b9093838e8bfab29806486f5e8a7");
 const load=name=>import(pathToFileURL(join(agent,"lib",name)).href);
 const {openSessionGateway}=await load("session-gateway.mjs");
 const {createSessionMutationGuard,operationIdentity,readOnlyCall}=await load("session-mutation-guard.mjs");
