@@ -19,7 +19,11 @@ test("uncertain native inventory and build receipt cannot continue",()=>{
 });
 
 import {qualificationRequestScope} from "../native-client/qualification-boundary.mjs";
-import {verifyNamespaceEvidence} from "./character-qualification-network.mjs";
+import {verifyNamespaceEvidence,verifyInitialNamespacePin,INITIAL_NAMESPACE_PIN,attestQualificationWorker} from "./character-qualification-network.mjs";
+import {verifyWorkerQualificationEvidence,hasProxyEnvironment} from "../native-client/qualification-network-proof.mjs";
+import {spawn,spawnSync} from "node:child_process";
+import {once} from "node:events";
+import {fileURLToPath} from "node:url";
 test("worker scope accepts exact #180 inventory route only and never permits a different fixture",()=>{
  const actor={name:"[MCP TEST] fixture"}, actors=new Map([["a",actor],["b",{name:"other"}]]);
  const connection={approvedItems:["source"],qualification:{names:[actor.name]}};
@@ -29,8 +33,97 @@ test("worker scope accepts exact #180 inventory route only and never permits a d
  assert.equal(qualificationRequestScope({kind:"build",apply:false},connection,actors),null);
  assert.equal(qualificationRequestScope({kind:"build",apply:true,name:actor.name},connection,actors),actor.name);
 });
-test("namespace preflight rejects shared namespace, unaddressed links, routes, production port and proxies",()=>{
- const x={self:"net:[12]",init:"net:[11]",links:[{ifname:"lo",flags:["LOOPBACK","UP"]}],routes:[{dev:"lo",dst:"127.0.0.0/8"}],listeners:["127.0.0.1:30001"],port:"30001",proxy:false};
+const networkFixture=()=>({self:"net:[12]",init:"net:[11]",links:[{ifname:"lo",flags:["LOOPBACK","UP"]}],
+  addresses:[{ifname:"lo",addr_info:[{family:"inet",local:"127.0.0.1",prefixlen:8},{family:"inet6",local:"::1",prefixlen:128}]}],
+  routes:[{dev:"lo",dst:"127.0.0.0/8"},{dev:"lo",dst:"::1"}],listeners:["127.0.0.1:30001"],udpListeners:[],port:"30001",proxy:false});
+test("namespace preflight rejects shared namespace, unaddressed links, nonlocal addresses/routes, extra ports and proxies",()=>{
+ const x=networkFixture();
  assert.equal(verifyNamespaceEvidence(x).netNamespace,x.self);
- for(const invalid of [{init:x.self},{links:[...x.links,{ifname:"veth0"}]},{routes:[{dev:"lo",dst:"default"}]},{routes:[{dev:"eth0",dst:"10.0.0.0/8"}]},{listeners:[...x.listeners,"127.0.0.1:30000"]},{listeners:[]},{proxy:true},{port:"30000"}])assert.throws(()=>verifyNamespaceEvidence({...x,...invalid}));
+ for(const invalid of [{init:x.self},{links:[...x.links,{ifname:"veth0"}]},{links:[{ifname:"lo",flags:["LOOPBACK"]}]},
+   {addresses:[{ifname:"lo",addr_info:[...x.addresses[0].addr_info,{family:"inet",local:"10.1.2.3",prefixlen:24}]}]},
+   {addresses:[{ifname:"lo",addr_info:[]}]},{routes:[{dev:"lo",dst:"default"}]},{routes:[{dev:"eth0",dst:"10.0.0.0/8"}]},
+   {routes:[{dev:"lo",dst:"10.0.0.0/8"}]},{routes:[{dev:"lo",dst:"127.0.0.1",gateway:"127.0.0.2"}]},
+   {routes:[{dev:"lo",dst:"127.0.0.0/7"}]},{routes:[{dev:"lo",dst:"::/0"}]},
+   {listeners:[...x.listeners,"127.0.0.1:30000"]},{listeners:[]},{udpListeners:["127.0.0.1:5353"]},
+   {proxy:true},{proxy:undefined},{port:"30000"},{port:"65536"}])assert.throws(()=>verifyNamespaceEvidence({...x,...invalid}));
+});
+const dir=(uid=0,mode=0o755)=>({uid,mode,isDirectory:()=>true});
+const pin=(uid=0,mode=0o444,ino=11)=>({uid,mode,ino,isFile:()=>true});
+const mount=(root="net:[11]",type="nsfs",path=INITIAL_NAMESPACE_PIN)=>"42 1 0:4 "+root+" "+path+" rw - "+type+" nsfs rw\n";
+const pinFixture=()=>({directories:[dir(),dir(),dir()],pin:pin(),fsType:0x6e736673,mountinfo:mount(),direct:"net:[11]"});
+test("operator pin corroborates PID 1; only permission-denied permits the independently pinned fallback",()=>{
+ const x=pinFixture();
+ assert.deepEqual(verifyInitialNamespacePin(x),{initNamespace:"net:[11]",initSource:"pid1+operator-pin"});
+ for(const code of ["EACCES","EPERM"])
+   assert.deepEqual(verifyInitialNamespacePin({...x,direct:undefined,directError:code}),{initNamespace:"net:[11]",initSource:"operator-pin"});
+ for(const code of ["ENOENT","EIO","UNKNOWN"])
+   assert.throws(()=>verifyInitialNamespacePin({...x,direct:undefined,directError:code}));
+ assert.throws(()=>verifyInitialNamespacePin({...x,direct:"net:[12]"}));
+ assert.throws(()=>verifyInitialNamespacePin({...x,directError:"EACCES"}));
+});
+test("untrusted path, regular file, symlink, wrong namespace type/inode and writable anchor refuse even on EACCES",()=>{
+ const x={...pinFixture(),direct:undefined,directError:"EACCES"};
+ for(const bad of [{directories:[dir(),dir(),dir(1000)]},{directories:[dir(),dir(0,0o777),dir()]},
+   {directories:[dir(),dir(),{...dir(),isDirectory:()=>false}]},{pin:pin(1000)},{pin:pin(0,0o666)},
+   {pin:{...pin(),isFile:()=>false}},{fsType:0xef53},{mountinfo:""},{mountinfo:mount("net:[11]","nsfs","/tmp/model-chosen")},
+   {mountinfo:mount("mnt:[11]")},{mountinfo:mount("net:[12]")},{mountinfo:mount("net:[11]","tmpfs")},
+   {mountinfo:mount()+mount("net:[12]")}])assert.throws(()=>verifyInitialNamespacePin({...x,...bad}));
+});
+const policy={origin:"http://127.0.0.1:30001",netNamespace:"net:[12]",initNamespace:"net:[11]"};
+const receipt=()=>({...verifyNamespaceEvidence(networkFixture()),workerPid:123,workerNamespace:policy.netNamespace,initSource:"operator-pin"});
+test("worker requires a fresh parent receipt bound to its own PID and both independently observed namespace identities",()=>{
+ const r=receipt();
+ assert.doesNotThrow(()=>verifyWorkerQualificationEvidence(policy,r,123,{}));
+ for(const bad of [null,{...r,workerPid:124},{...r,workerNamespace:"net:[13]"},{...r,netNamespace:"net:[13]"},
+   {...r,initNamespace:"net:[12]"},{...r,initNamespace:"net:[10]"},{...r,initSource:"model"},
+   {...r,links:[...r.links,{ifname:"eth0"}]},{...r,listeners:["127.0.0.1:30000"]},{...r,udpListeners:["*:53"]}])
+   assert.throws(()=>verifyWorkerQualificationEvidence(policy,bad,123,{}));
+ assert.throws(()=>verifyWorkerQualificationEvidence({...policy,origin:"http://127.0.0.1:30002"},r,123,{}));
+ for(const key of ["HTTP_PROXY","https_proxy","ALL_PROXY","NODE_USE_ENV_PROXY","GLOBAL_AGENT_HTTP_PROXY","npm_config_proxy"]){
+   assert.equal(hasProxyEnvironment({[key]:"1"}),true);
+   assert.throws(()=>verifyWorkerQualificationEvidence(policy,r,123,{[key]:"1"}));
+ }
+ assert.equal(hasProxyEnvironment({NO_PROXY:"localhost",HTTP_PROXY:""}),false);
+});
+const proofUrl=new URL("../native-client/qualification-network-proof.mjs",import.meta.url).href;
+const clientDir=fileURLToPath(new URL("../native-client/",import.meta.url));
+const stablePermission=process.allowedNodeEnvironmentFlags.has("--permission");
+// Node 20 offline CI exercises the equivalent experimental permission model.
+// Live probe must use the exact stable flag of the real worker (Node 22+).
+const sandboxArgs=[stablePermission?"--permission":"--experimental-permission","--allow-fs-read="+clientDir,"--allow-worker",
+ ...(process.allowedNodeEnvironmentFlags.has("--allow-net")?["--allow-net"]:[]),"--input-type=module","-e"];
+test("pure worker validation runs under its unchanged Node read/process restrictions",()=>{
+ const code="import {verifyWorkerQualificationEvidence} from "+JSON.stringify(proofUrl)+";"+
+   "import {readFileSync} from 'node:fs'; import {execFileSync} from 'node:child_process';"+
+   "import assert from 'node:assert/strict';"+
+   "assert.throws(()=>readFileSync('/proc/self/status'),{code:'ERR_ACCESS_DENIED'});"+
+   "assert.throws(()=>execFileSync('/usr/bin/true'),{code:'ERR_ACCESS_DENIED'});"+
+   "verifyWorkerQualificationEvidence("+JSON.stringify(policy)+",{..."+JSON.stringify(receipt())+",workerPid:process.pid},process.pid,process.env);";
+ const child=spawnSync(process.execPath,[...sandboxArgs,code],{env:{PATH:process.env.PATH,LANG:"C.UTF-8"},encoding:"utf8",timeout:10000});
+ assert.equal(child.status,0,child.error?.message??child.stderr);
+});
+test("live non-root parent attests actual restricted child; wrong policy refuses",{
+ skip:!process.env.FOUNDRY_QUALIFICATION_NETWORK_LIVE_ORIGIN,timeout:30000
+},async()=>{
+ assert.equal(process.platform,"linux");
+ assert.equal(stablePermission,true,"real worker requires Node with --permission (Node 22+)");
+ assert.notEqual(process.getuid(),0,"run as the existing unprivileged staging account");
+ const {inspectQualificationNamespace}=await import("./character-qualification-network.mjs");
+ const origin=process.env.FOUNDRY_QUALIFICATION_NETWORK_LIVE_ORIGIN;
+ const pre=inspectQualificationNamespace(origin),p={origin,netNamespace:pre.netNamespace,initNamespace:pre.initNamespace};
+ const code="import {verifyWorkerQualificationEvidence} from "+JSON.stringify(proofUrl)+";"+
+   "process.on('message',({policy,receipt})=>{try{verifyWorkerQualificationEvidence(policy,receipt,process.pid,process.env);process.send({ok:true,pid:process.pid});}catch(e){process.send({ok:false,error:e.message});}});";
+ const child=spawn(process.execPath,[...sandboxArgs,code],{env:{PATH:process.env.PATH,LANG:"C.UTF-8"},stdio:["ignore","ignore","ignore","ipc"]});
+ try{
+   const proof=attestQualificationWorker(child,p);
+   assert.equal(proof.workerPid,child.pid);
+   assert.equal(proof.workerNamespace,pre.netNamespace);
+   assert.throws(()=>attestQualificationWorker(child,{...p,netNamespace:p.initNamespace}));
+   const message=once(child,"message");
+   child.send({policy:p,receipt:proof});
+   const [result]=await message;
+   assert.deepEqual(result,{ok:true,pid:child.pid});
+   const refused=once(child,"message");child.send({policy:p,receipt:{...proof,workerPid:1}});
+   assert.equal((await refused)[0].ok,false);
+ }finally{child.kill("SIGKILL");}
 });

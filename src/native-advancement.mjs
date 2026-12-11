@@ -1,5 +1,6 @@
 import {validateQualificationConnection} from "../native-client/qualification-boundary.mjs";
 import { fork } from "node:child_process";
+import {attestQualificationWorker} from "../scripts/character-qualification-network.mjs";
 import { fileURLToPath } from "node:url";
 import { FOUNDRY } from "./foundry.mjs";
 import {loadNativeCatalogue} from "./native-catalogue.mjs";
@@ -214,7 +215,23 @@ async function runNativeNow(session, request) {
     for (let attempt = 0; attempt < 2; attempt++) {
       current ??= spawn(session.userId, session.session, session.user?.role, session.world?.id);
       clearTimeout(current.idle);
-      message = await sendNativeRequest(current, payload);
+      // The worker has no /proc or child-process permission. The trusted parent
+      // observes the kernel namespace of its actual child, not a PID from tools.
+      const worker=current, policy=payload.connection.qualification;
+      let qualificationNetwork;
+      if(policy){
+        try{qualificationNetwork=attestQualificationWorker(worker.child,policy);}
+        catch(error){stop(worker);throw notStarted("Qualification network refused before IPC: "+error.message);}
+      }
+      message = await sendNativeRequest(worker,policy?{...payload,qualificationNetwork}:payload);
+      if(policy&&!message.error){
+        try{attestQualificationWorker(worker.child,policy);}
+        catch(error){
+          stop(worker);
+          if(nativeRequestMayWrite(request))markTransactionUncertain();
+          throw Error("Qualification network changed or unavailable after IPC; inspect Foundry, do not retry: "+error.message);
+        }
+      }
       // A lost connection or a client bound elsewhere is restarted once; operation errors are not retried.
       if (nativeRequestMayWrite(request) || !message.notStarted || !message.restart || message.timeout) break;
       stop(current);
