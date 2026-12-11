@@ -22,10 +22,19 @@ export function exactDifferences(before,after,path=""){
  }
  walk(canonical(before),canonical(after),path);return out;
 }
+function mechanicsIdentity(value){
+ const effectIds=(value.effects??[]).map(e=>e._id);
+ const activities=value.system?.activities??{};
+ const activityIds=Array.isArray(activities)?activities.map(a=>a._id):Object.keys(activities);
+ for(const ids of [effectIds,activityIds])if(ids.some(id=>typeof id!=="string"||!id)||new Set(ids).size!==ids.length)throw new Error("Ambiguous native mechanics identity");
+ return {effects:[...effectIds].sort(),activities:[...activityIds].sort()};
+}
 export function nativeProjection(raw,source,serialized,prepared){
  // Storage keys are allowed only at the two proven positions in the CLI export.
  // Native snapshots themselves are hashed without any exclusions.
  const original=withoutStorageKeys(raw);
+ const identity=rawItemDigest(mechanicsIdentity(original));
+ for(const view of [source,serialized,prepared])if(rawItemDigest(mechanicsIdentity(view))!==identity)throw new Error("Native activity or effect identity changed");
  const differences=[
   ...exactDifferences(original,source).map(d=>({view:"source",...d})),
   ...exactDifferences(original,serialized).map(d=>({view:"serialized",...d})),
