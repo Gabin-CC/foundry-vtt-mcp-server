@@ -7,7 +7,7 @@ import {execFileSync} from "node:child_process";
 import {pathToFileURL} from "node:url";
 import {isDeepStrictEqual as equal} from "node:util";
 import {template,validate,fixtureName,hash,assertReceipt,verifyCheckpoint,canonical,keys} from "./character-qualification-stream.mjs";
-import {CLASSES,ID} from "./character-qualification-core.mjs";
+import {CLASSES,ID,qualificationSourceUuids} from "./character-qualification-core.mjs";
 import {assertTestWorld,parseFoundryAuth,protectSessionDocuments} from "./integration-guard.mjs";
 import {installQualificationSocket} from "../native-client/qualification-boundary.mjs";
 const args=process.argv.slice(2);
@@ -105,12 +105,13 @@ try{
   const info=await call("world_info",{});
   if(info.world?.id!==m.world_id||info.connecte_en_tant_que?.id!==m.mcp_user_id)throw Error("Public world identity mismatch");
   async function raw(id){const d=await call("get_document",{type:"Actor",id});if(d._id!==id||d.type!=="character"||!Array.isArray(d.items))throw Error("Incomplete public raw document");return d;}
-  const sources=new Map();
   async function evidence(d){
-    for(const i of d.items){
-      const u=i._stats?.compendiumSource;
-      if(!/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/.test(u??""))throw Error("Missing exact source UUID");
-      if(!sources.has(u)){const [,scope,pack,,id]=u.split(".");const s=await call("get_document",{type:"Item",pack:scope+"."+pack,id});if(s._id!==id)throw Error("Wrong canonical source");sources.set(u,s);}
+    const sources=new Map();
+    for(const u of qualificationSourceUuids(d,catalogue)){
+      const [,scope,pack,,id]=u.split(".");
+      const s=await call("get_document",{type:"Item",pack:scope+"."+pack,id});
+      if(s._id!==id)throw Error("Wrong canonical source");
+      sources.set(u,s);
     }
     return canonical(d,catalogue,sources);
   }

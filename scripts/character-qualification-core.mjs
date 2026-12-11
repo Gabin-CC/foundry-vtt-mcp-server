@@ -1,6 +1,6 @@
 // Qualification only. No Foundry mutation, no names/IDs in reports.
 import {isDeepStrictEqual as equal} from "node:util";
-import {checkProvenance} from "../native-client/rules-compliance.mjs";
+import {rawItemDigest,liveItemProjection} from "../native-client/workspace-proof-preflight.mjs";
 export const CLASSES=["artificer","barbarian","bard","cleric","druid","fighter","monk","paladin","ranger","rogue","sorcerer","warlock","wizard"];
 export const ABILITIES=["str","dex","con","int","wis","cha"];
 export const SKILLS=["acr","ani","arc","ath","dec","his","ins","itm","inv","med","nat","prc","prf","per","rel","slt","ste","sur"];
@@ -64,16 +64,62 @@ export function prepared(s,raw){
 }
 // Exact source and advancement evidence, not localized item names. Embedded item IDs
 // are resolved to canonical sources; ambiguous duplicate references block rather than guess.
-export function documents(raw,catalogue){
+// This is qualification evidence from the operator loader and fresh authenticated
+// document reads, not runtime admission or proof of a server-side CAS.
+const SHA=/^[a-f0-9]{64}$/;
+function catalogueEntries(catalogue){
+  if(catalogue?.version!==2||!SHA.test(catalogue.revision??"")||!SHA.test(catalogue.profileDigest??"")||
+    !Array.isArray(catalogue.entries)||!catalogue.coverage)throw Error("Qualified operator catalogue required");
+  const entries=new Map(catalogue.entries.map(e=>[e.uuid,e]));
+  if(entries.size!==catalogue.entries.length)throw Error("Duplicate source evidence");
+  return entries;
+}
+function sourceEntry(entries,uuid,type){
+  const e=entries.get(uuid);
+  if(!UUID.test(uuid??"")||!e||e.type!==type||(e.kind!==undefined&&e.kind!==type)||e.edition!=="2024"||
+    !Array.isArray(e.aliases)||e.aliases.length||!["official","verified_correction"].includes(e.origin)||
+    !SHA.test(e.contentDigest??"")||!Object.hasOwn(e,"exportKey")||!Array.isArray(e.exportEffectKeys)||
+    !["sourceDigest","nativeDigest","preparedDigest","differenceDigest"].every(k=>SHA.test(e.nativeProjection?.[k]??"")))
+    throw Error("Source not verified in operator catalogue");
+  return e;
+}
+function reviewedDomains(catalogue,e){
+  const domains=e.type==="spell"?["spells"]:["sources","grants","equipment","imports"];
+  return domains.filter(d=>catalogue.coverage[d]?.status==="reviewed_complete"&&catalogue.coverage[d]?.uuids?.includes(e.uuid));
+}
+function checkSourceRaw(catalogue,e,sources){
+  const s=sources.get(e.uuid);
+  if(!s||s._id!==e.uuid.split(".").at(-1)||s.type!==e.type||s.system?.source?.rules!=="2024"||
+    s.system?.source?.book!==e.evidence?.observedBook||
+    rawItemDigest(liveItemProjection(s,e))!==e.contentDigest)throw Object.assign(Error("Canonical source raw digest or identity mismatch"),{failure:true});
+  if(!reviewedDomains(catalogue,e).length)throw Error("Source domain coverage pending");
+}
+export function qualificationSourceUuids(raw,catalogue){
   if(raw?.type!=="character"||!Array.isArray(raw.items)||!raw.items.length)throw Error("No embedded document evidence");
-  const counts=new Map(), byId=new Map(), entries=new Map(catalogue.entries.map(e=>[e.uuid,e]));
+  const entries=catalogueEntries(catalogue),uuids=new Set();
+  for(const i of raw.items){
+    const u=i._stats?.compendiumSource,e=sourceEntry(entries,u,i.type);
+    uuids.add(u);
+    if(e.origin==="verified_correction"){
+      const old=sourceEntry(entries,e.replaces,e.type);
+      if(old.origin!=="official"||old.uuid===e.uuid||old.book!==e.book||old.contentDigest!==e.originalContentDigest||
+         !reviewedDomains(catalogue,e).some(d=>reviewedDomains(catalogue,old).includes(d)))
+        throw Error("Correction original unverified");
+      uuids.add(old.uuid);
+    }else if(e.replaces!==undefined)throw Error("Unexpected replacement");
+  }
+  return [...uuids];
+}
+export function documents(raw,catalogue,sources){
+  if(!(sources instanceof Map))throw Error("Fresh source document evidence required");
+  const entries=catalogueEntries(catalogue);
+  for(const u of qualificationSourceUuids(raw,catalogue))checkSourceRaw(catalogue,entries.get(u),sources);
+  const counts=new Map(), byId=new Map();
   for(const i of raw.items){
     const u=i._stats?.compendiumSource;
     if(!UUID.test(u??"")||!ID.test(i._id??""))throw Error("Missing exact item provenance");
     counts.set(u,(counts.get(u)||0)+1);byId.set(i._id,u);
-    const e=entries.get(u);
-    const d=checkProvenance({requestedUuid:u,resolvedUuid:u,edition:i.system?.source?.rules,kind:i.type,evidence:e,book:e?.book});
-    if(d.status!=="CONFORME")throw Object.assign(Error("Source not verified"),{failure:d.status==="NON_CONFORME"});
+    if(i.system?.source?.rules!=="2024")throw Object.assign(Error("Embedded edition not verified"),{failure:i.system?.source?.rules==="2014"});
   }
   const ref=x=>{
     if(typeof x!=="string")return x;

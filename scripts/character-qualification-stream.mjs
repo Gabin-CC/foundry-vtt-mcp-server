@@ -89,9 +89,5 @@ export function verifyCheckpoint(row,input){
   return checkRow({...row,oracle:b},{actual:a.prepared,reference:b.prepared,actualDocs:input.actualDocs,referenceDocs:input.referenceDocs,audit:input.audit,comparison:input.comparison,unchanged:input.unchanged,historyDocs:input.historyDocs,historyObserved:input.historyObserved});
 }
 export function canonical(raw,catalogue,sources){
-  for(const i of raw.items??[]){
-    const u=i._stats?.compendiumSource, s=sources.get(u);
-    if(!s||s.type!==i.type||s.system?.source?.rules!=="2024")throw Error("Missing canonical installed source");
-  }
-  return documents(raw,catalogue);
+  return documents(raw,catalogue,sources);
 }

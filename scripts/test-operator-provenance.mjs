@@ -11,6 +11,8 @@ import {setNativeCatalogue,checkRuntimeSource,checkRuntimeOwned,reviewedSpellCan
 import {nativeProjection,qualifyNativeProjection,verifyNativeObservation,readServerItem} from "../native-client/native-projection-proof.mjs";
 import {withCompletionProvenance,registerCompletionProof} from "../native-client/native-completion-provenance.mjs";
 import {domains,syntheticEntry,attachSyntheticSocket} from "./native-provenance-fixture.mjs";
+import {documents,qualificationSourceUuids} from "./character-qualification-core.mjs";
+import {canonical as qualificationCanonical} from "./character-qualification-stream.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex");
 const id="AAAAAAAAAAAAAAAA",effectId="EEEEEEEEEEEEEEEE",uuid="Compendium.synthetic.items.Item."+id;
 const raw={_id:id,type:"spell",name:"Synthetic spell",system:{source:{rules:"2024",book:"Synthetic label"},identifier:"synthetic",level:1,activities:{abc:{type:"damage",damage:{parts:[{formula:"1d4"}]}}}},effects:[{_id:effectId,changes:[{key:"system.foo",value:"1"}]}],flags:{synthetic:{mechanical:true}}};
@@ -329,4 +331,18 @@ test("actual workspace #37 producer outputs interoperate, including its count/di
    assert.equal(await fs.readFile(path.join(out,"reviewed-179.json"),"utf8"),golden.files[operator.files.projection.file]);
   }
  }
+});
+
+test("character qualification consumes the actual loaded typed operator contract and XPHB source",async t=>{
+ const f=await fixture(t),cat=await loadNativeCatalogue(f.world_id,f.filename);
+ const embedded={...structuredClone(raw),_id:"BBBBBBBBBBBBBBBB",_stats:{compendiumSource:uuid}};
+ const actor={type:"character",items:[embedded]},sources=new Map([[uuid,structuredClone(raw)]]);
+ assert.equal(cat.entries[0].book,"XPHB");
+ assert.equal(cat.entries[0].type,"spell");
+ assert.deepEqual(qualificationSourceUuids(actor,cat),[uuid]);
+ assert.deepEqual(qualificationCanonical(actor,cat,sources),documents(actor,cat,sources));
+ assert.equal(documents(actor,cat,sources)[0].uuid,uuid);
+ assert.throws(()=>documents(actor,{...cat,coverage:{...cat.coverage,spells:{status:"pending",uuids:[]}}},sources),/coverage/);
+ assert.throws(()=>documents(actor,cat,new Map([[uuid,{...raw,name:"tampered"}]])),/digest/);
+ assert.throws(()=>documents(actor,{...cat,entries:[{...cat.entries[0],nativeProjection:null}]},sources),/not verified/);
 });

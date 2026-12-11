@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {syntheticEntry} from "./native-provenance-fixture.mjs";
+import {nativeProjection} from "../native-client/native-projection-proof.mjs";
 import {template,validateManifest,checkRow,documents,scenarioEvidence,prepared,CLASSES,ABILITIES,SKILLS} from "./character-qualification-core.mjs";
 const uuid="Compendium.synthetic.classes.Item.abcdefghijklmnop";
 const doc={uuid,type:"class",edition:"2024",identifier:"fighter",levels:1,advancements:[{id:"synthetic",type:"HitPoints",level:1,value:{1:"max"}}]};
@@ -38,14 +40,23 @@ test("historical inference is not historical fidelity; missing historical source
   assert.equal(checkRow(r,ok).status,"BLOCKED");
   const result=checkRow(r,{...ok,historyDocs:[doc]});assert.equal(result.status,"PASS");assert.equal(result.historical_fidelity,"NOT_CERTIFIED");
 });
-test("source UUID and 2024 edition verified by existing compliance predicate; no missing provenance pass",()=>{
+test("typed operator evidence and fresh raw source are required; no legacy catalogue or stale digest pass",()=>{
   const a={type:"character",items:[{_id:"aaaaaaaaaaaaaaaa",type:"class",_stats:{compendiumSource:uuid},
     system:{identifier:"fighter",levels:1,source:{rules:"2024"},advancement:[{_id:"synthetic",type:"HitPoints",level:1,value:{1:"max"}}]}}]};
-  const cat={entries:[{uuid,kind:"class",edition:"2024",origin:"official"}]};
-  assert.deepEqual(documents(a,cat),[doc]);
-  assert.throws(()=>documents(a,{entries:[]}));
-  const legacy=structuredClone(a);legacy.items[0].system.source.rules="2014";assert.throws(()=>documents(legacy,cat),e=>e.failure===true);
-  delete a.items[0]._stats;assert.throws(()=>documents(a,cat));
+  const raw={_id:"abcdefghijklmnop",type:"class",system:{source:{rules:"2024",book:"Synthetic other"}}};
+  const entry={...syntheticEntry({uuid,type:"class",_source:raw}),exportEffectKeys:[],nativeProjection:nativeProjection(raw,raw,raw,raw)};
+  const cat={version:2,revision:"a".repeat(64),profileDigest:"b".repeat(64),entries:[entry],coverage:{sources:{status:"reviewed_complete",uuids:[uuid]}}};
+  const sources=new Map([[uuid,raw]]);
+  assert.deepEqual(documents(a,cat,sources),[doc]);
+  assert.throws(()=>documents(a,{entries:[{uuid,kind:"class",edition:"2024",origin:"official"}]},sources));
+  assert.throws(()=>documents(a,{...cat,entries:[]},sources));
+  assert.throws(()=>documents(a,cat));
+  assert.throws(()=>documents(a,cat,new Map()));
+  assert.throws(()=>documents(a,cat,new Map([[uuid,{...raw,name:"changed"}]])),/digest/);
+  assert.throws(()=>documents(a,{...cat,coverage:{}},sources),/coverage/);
+  assert.throws(()=>documents(a,{...cat,entries:[{...entry,nativeProjection:null}]},sources),/not verified/);
+  const legacy=structuredClone(a);legacy.items[0].system.source.rules="2014";assert.throws(()=>documents(legacy,cat,sources),e=>e.failure===true);
+  delete a.items[0]._stats;assert.throws(()=>documents(a,cat,sources));
 });
 test("missing prepared values are not defaulted to zero; exact native values retained",()=>{
   const sheet={type:"character",level:1,prof:2,hp:{max:12},ac:{value:16},init:{total:1},classes:[{identifier:"fighter",levels:1}],

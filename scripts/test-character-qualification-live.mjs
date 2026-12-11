@@ -7,7 +7,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {isDeepStrictEqual as equal} from "node:util";
 import {assertTestWorld,parseFoundryAuth,protectSessionDocuments} from "./integration-guard.mjs";
-import {template,validateManifest,prepared,documents,checkRow} from "./character-qualification-core.mjs";
+import {template,validateManifest,prepared,documents,checkRow,qualificationSourceUuids} from "./character-qualification-core.mjs";
 const args=process.argv.slice(2);
 if(args.length===1&&args[0]==="--template"){console.log(JSON.stringify(template(),null,2));process.exit(0);}
 if(args.length!==2||args[0]!=="--manifest")throw Error("Usage: --template or --manifest <private JSON>");
@@ -55,21 +55,15 @@ try{
     if(!d||d.type!=="character")throw Error("Actor unavailable");
     return d;
   };
-  const verified=new Map();
   async function evidence(d){
-    for(const i of d.items??[]){
-      const u=i._stats?.compendiumSource;
-      if(typeof u!=="string"||!/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/.test(u))throw Error("Missing source");
-      if(!verified.has(u)){
-        const [,scope,pack,,id]=u.split(".");
-        const v=(await session.doc("get","Item",{pack:scope+"."+pack,query:{_id:id}}))?.find(x=>x._id===id);
-        if(!v)throw Error("Canonical source unavailable");
-        verified.set(u,v);
-      }
-      const v=verified.get(u);
-      if(v.type!==i.type||v.system?.source?.rules!=="2024")throw Object.assign(Error("Canonical source mismatch"),{failure:true});
+    const verified=new Map();
+    for(const u of qualificationSourceUuids(d,catalogue)){
+      const [,scope,pack,,id]=u.split(".");
+      const result=await session.doc("get","Item",{pack:scope+"."+pack,query:{_id:id},index:false});
+      if(!Array.isArray(result)||result.length!==1||result[0]._id!==id)throw Error("Canonical source unavailable");
+      verified.set(u,result[0]);
     }
-    return documents(d,catalogue);
+    return documents(d,catalogue,verified);
   }
   async function sheet(d){
     const s=await nativeSheetData(session,d);
