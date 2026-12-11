@@ -151,10 +151,11 @@ export async function prepareEquipmentDocuments(plan, { user = game.user, resolv
     // Containers have native quantity=1; each copy gets its own native child IDs.
     const copies = item.type === "container" ? grant.count : 1;
     for (let i=0; i<copies; i++) {
+      let visited=0;
       const prepared = await createWithContents([item], {
         transformAll(doc) {
           if (!readablePhysical(doc,user)) error("Native equipment contents unavailable");
-          assertRuntimeSource(doc,doc.uuid,user,"equipment",doc.type);recordSource(doc.uuid);
+          assertRuntimeSource(doc,doc.uuid,user,"equipment",doc.type);recordSource(doc.uuid);visited++;
           if (doc.system.activities?.getByType?.("cast")?.length) error("Equipment has asynchronous Cast lifecycle; native grant not yet qualified");
           return doc;
         },
@@ -162,7 +163,7 @@ export async function prepareEquipmentDocuments(plan, { user = game.user, resolv
           return doc.clone({ "system.quantity": item.type === "container" ? 1 : grant.count }, { keepId: true });
         }
       });
-      if (!prepared?.length || prepared.some(row => !row._id)) error("Native equipment contents preparation failed");
+      if (!prepared?.length || prepared.length!==visited || prepared.some(row => !row._id)) error("Native equipment contents preparation failed");
       data.push(...prepared);
       if (data.length > 500) error("Starting equipment exceeds bounded document count");
     }
