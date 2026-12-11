@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {createHash} from "node:crypto";
+import {spawnSync} from "node:child_process";
 import {loadNativeCatalogue} from "../src/native-catalogue.mjs";
 import {rawItemDigest,liveItemProjection,checkRawItemProof} from "../native-client/workspace-proof-preflight.mjs";
 import {setNativeCatalogue,checkRuntimeSource,checkRuntimeOwned,reviewedSpellCandidate} from "../native-client/source-policy.mjs";
@@ -281,4 +282,50 @@ test("pack digest binds exact bytes, not canonical JSON equivalence",async t=>{
  const f=await fixture(t);
  await fs.appendFile(path.join(f.dir,"pack.json"),"\n");
  await assert.rejects(loadNativeCatalogue(f.world_id,f.filename),/artifact_digest/);
+});
+
+test("actual workspace #37 producer outputs interoperate, including its count/digest refusal reports",async t=>{
+ const golden=JSON.parse(await fs.readFile(new URL("./fixtures/workspace-37-typed-contract.json",import.meta.url),"utf8"));
+ assert.equal(golden.producer.sha,"08e974fb30ca15aa09c4c02f82ffb161d1c5d5d2");
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),"synthetic-producer-contract-"));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ for(const [name,bytes] of Object.entries(golden.files))await fs.writeFile(path.join(dir,name),bytes,{mode:0o600});
+ const filename=path.join(dir,"operator.json");
+ const install=async operator=>{
+  await fs.writeFile(filename,JSON.stringify(operator),{mode:0o600});
+  return loadNativeCatalogue(operator.world_id,filename);
+ };
+ const cat=await install(golden.good);
+ assert.deepEqual(cat.entries.map(e=>e.uuid),[golden.expected.verified]);
+ assert.equal(cat.entries[0].contentDigest,golden.expected.contentDigest);
+ assert.equal(cat.entries[0].exportKey,"!items!AAAAAAAAAAAAAAAA");
+ assert.deepEqual(cat.entries[0].exportEffectKeys,["EEEEEEEEEEEEEEEE"]);
+ assert.equal(cat.entries[0].evidence.itemCount,2);
+ assert.equal(cat.entries[0].evidence.folderCount,1);
+ assert.equal(cat.entries[0].evidence.extractedCount,3);
+ assert.equal(cat.entries[0].nativeProjection,null);
+ assert.equal(cat.decisions.find(d=>d.uuid===golden.expected.pending).status,"pending");
+ assert.equal(cat.decisions.length,2);
+ for(const {code,operator} of golden.refusals){
+  assert.ok(JSON.parse(golden.files[operator.files.report.file]).packIssues.some(x=>x.code===code));
+  await assert.rejects(install(operator),/pack_issues/);
+ }
+ // Optional independent regeneration through the real converter CLI in a local
+ // checkout. CI never needs credentials for the private workspace.
+ const checkout=process.env.WORKSPACE_37_CHECKOUT;
+ if(checkout){
+  const git=spawnSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf8"});
+  assert.equal(git.status,0);assert.equal(git.stdout.trim(),golden.producer.sha);
+  for(const [script,blob] of [["scripts/typed_item_export.mjs",golden.producer.typedBlob],["scripts/native_catalogue_bridge_core.mjs",golden.producer.coreBlob]]){
+   const h=spawnSync("git",["-C",checkout,"hash-object",script],{encoding:"utf8"});
+   assert.equal(h.status,0);assert.equal(h.stdout.trim(),blob);
+  }
+  for(const [n,operator] of [golden.good,...golden.refusals.map(x=>x.operator)].entries()){
+   const out=path.join(dir,"producer-"+n);
+   const p=spawnSync(process.execPath,[path.resolve(checkout,"scripts/convert_native_catalogue.mjs"),"--audit",path.join(dir,operator.files.audit.file),"--installation",path.join(dir,operator.files.installation.file),"--reviews",path.join(dir,operator.files.reviews.file),"--out",out],{encoding:"utf8"});
+   assert.equal(p.status,3,p.stderr);
+   assert.equal(await fs.readFile(path.join(out,"report.json"),"utf8"),golden.files[operator.files.report.file]);
+   assert.equal(await fs.readFile(path.join(out,"reviewed-179.json"),"utf8"),golden.files[operator.files.projection.file]);
+  }
+ }
 });
