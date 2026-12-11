@@ -22,36 +22,37 @@ export function exactDifferences(before,after,path=""){
  }
  walk(canonical(before),canonical(after),path);return out;
 }
-export function nativeProjection(raw,source,serialized){
+export function nativeProjection(raw,source,serialized,prepared){
  // Storage keys are allowed only at the two proven positions in the CLI export.
  // Native snapshots themselves are hashed without any exclusions.
  const original=withoutStorageKeys(raw);
  const differences=[
   ...exactDifferences(original,source).map(d=>({view:"source",...d})),
-  ...exactDifferences(original,serialized).map(d=>({view:"serialized",...d}))
+  ...exactDifferences(original,serialized).map(d=>({view:"serialized",...d})),
+  ...exactDifferences(original,prepared).map(d=>({view:"prepared",...d}))
  ];
- return {sourceDigest:rawItemDigest(source),nativeDigest:rawItemDigest(serialized),
+ return {sourceDigest:rawItemDigest(source),nativeDigest:rawItemDigest(serialized),preparedDigest:rawItemDigest(prepared),
   differences,differenceDigest:rawItemDigest(differences)};
 }
 export function qualifyNativeProjection(raw,record){
- if(!record||!record.source||!record.serialized||!Array.isArray(record.reviewedDifferences)||
+ if(!record||!record.source||!record.serialized||!record.prepared||record.mechanicalEquivalenceReviewed!==true||!Array.isArray(record.reviewedDifferences)||
     typeof record.reviewer!=="string"||!record.reviewer.trim()||
     typeof record.reviewRef!=="string"||!record.reviewRef.trim()||
-    record.source._id!==raw._id||record.serialized._id!==raw._id||
-    record.source.type!==raw.type||record.serialized.type!==raw.type)throw new Error("Native projection evidence missing");
- const p=nativeProjection(raw,record.source,record.serialized);
+    record.source._id!==raw._id||record.serialized._id!==raw._id||record.prepared._id!==raw._id||
+    record.source.type!==raw.type||record.serialized.type!==raw.type||record.prepared.type!==raw.type)throw new Error("Native projection evidence missing");
+ const p=nativeProjection(raw,record.source,record.serialized,record.prepared);
  const expected=record.reviewedDifferences.map(({reason,...d})=>{
   if(typeof reason!=="string"||!reason.trim())throw new Error("Native difference unexplained");
   return d;
  });
  if(rawItemDigest(expected)!==p.differenceDigest)throw new Error("Native difference review mismatch");
- return {sourceDigest:p.sourceDigest,nativeDigest:p.nativeDigest,differenceDigest:p.differenceDigest,reviewRef:record.reviewRef};
+ return {sourceDigest:p.sourceDigest,nativeDigest:p.nativeDigest,preparedDigest:p.preparedDigest,differenceDigest:p.differenceDigest,reviewRef:record.reviewRef};
 }
 export function nativeProjectionMatches(raw,doc,qualification){
  try{
   if(!qualification||typeof doc?.toObject!=="function")return false;
-  const p=nativeProjection(raw,doc._source,doc.toObject());
-  return ["sourceDigest","nativeDigest","differenceDigest"].every(k=>SHA.test(qualification[k]??"")&&qualification[k]===p[k]);
+  const p=nativeProjection(raw,doc._source,doc.toObject(),doc.toObject(false));
+  return ["sourceDigest","nativeDigest","preparedDigest","differenceDigest"].every(k=>SHA.test(qualification[k]??"")&&qualification[k]===p[k]);
  }catch{return false;}
 }
 export function nativeProfileDigest(runtime,boot){
@@ -84,10 +85,10 @@ export async function readServerItem(runtime,user,uuid,{timeoutMs=10000}={}){
 // drift; this is not CAS and cannot exclude an external mutation after the read.
 export async function verifyNativeObservation({runtime,user,uuid,doc,entry,read=readServerItem}){
  const initial=await read(runtime,user,uuid);
- if(rawItemDigest(liveItemProjection(initial,entry))!==entry.contentDigest)throw new Error("Server raw digest mismatch");
- if(!nativeProjectionMatches(initial,doc,entry.nativeProjection))throw new Error("Native projection unqualified");
+ if(rawItemDigest(liveItemProjection(initial,entry))!==entry.contentDigest)throw Object.assign(new Error("Server raw digest mismatch"),{proofCode:"server_raw_digest_mismatch"});
+ if(!nativeProjectionMatches(initial,doc,entry.nativeProjection))throw Object.assign(new Error("Native projection unqualified"),{proofCode:"native_projection_mismatch"});
  const final=await read(runtime,user,uuid);
  if(rawItemDigest(initial)!==rawItemDigest(final)||!nativeProjectionMatches(final,doc,entry.nativeProjection))
-  throw new Error("Concurrent raw or native change");
+  throw Object.assign(new Error("Concurrent raw or native change"),{proofCode:"concurrent_raw_or_native_change"});
  return final;
 }
