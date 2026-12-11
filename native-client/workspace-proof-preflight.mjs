@@ -17,6 +17,20 @@ export function canonical(value){
 export function rawItemDigest(value){
  return createHash("sha256").update(JSON.stringify(canonical(value)),"utf8").digest("hex");
 }
+// The server verifies the exact exported root storage key against its installed pack.
+ // Runtime reconstruction is permitted only for this one explained difference.
+export function liveItemProjection(raw,entry){
+ if(!raw||typeof raw!=="object")throw new Error("Missing raw native Item");
+ const key=entry.exportKey;
+ if(key===undefined)return raw; // producer raw preflight, not runtime
+ if(key===null){
+   if(Object.hasOwn(raw,"_key"))throw new Error("Unexpected native storage key");
+   return raw;
+ }
+ if(key!=="!items!"+raw._id || (Object.hasOwn(raw,"_key")&&raw._key!==key))
+   throw new Error("Unexplained storage key");
+ return {...raw,_key:key};
+}
 export function checkRawItemProof({doc,entry,requestedUuid,user}){
  const fail=reason=>({status:"refused",reason,runtimeAdmission:false});
  const pending=reason=>({status:"pending",reason,runtimeAdmission:false});
@@ -37,7 +51,7 @@ export function checkRawItemProof({doc,entry,requestedUuid,user}){
  const plutonium=raw.flags?.plutonium??{};
  if(plutonium.source&&plutonium.source!==book)return fail("import_source_mismatch");
  if((plutonium.source||plutonium.hash)&&(!text(plutonium.source)||!text(plutonium.hash)||proof.plutoniumHash!==plutonium.hash))return pending("import_identity_unverified");
- let digest;try{digest=rawItemDigest(raw);}catch{return pending("live_raw_projection_unavailable");}
+ let digest;try{digest=rawItemDigest(liveItemProjection(raw,entry));}catch{return pending("live_raw_projection_unavailable");}
  if(digest!==entry.contentDigest)return fail("content_digest_mismatch");
  if(!["official","verified_correction"].includes(entry.origin))return pending("review_origin_unverified");
  const reviewRefs=[proof.reviewBatchRef,entry.reviewRef,proof.bookEvidenceRef,proof.editionEvidenceRef,proof.typeEvidenceRef];
