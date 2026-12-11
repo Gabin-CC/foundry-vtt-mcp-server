@@ -38,7 +38,7 @@ export function attachSyntheticPolicy(runtime,docs){
    pack.get=id=>id===parts[4]?doc:previous?.(id);
    runtime.packs.set(doc.pack,pack);
  }
- const entries=docs.map(d=>({...syntheticEntry(d),...storageDescriptor(d._source),nativeProjection:nativeProjection(d._source,d._source,d.toObject())}));
+ const entries=docs.map(d=>({...syntheticEntry(d),...storageDescriptor(d._source),nativeProjection:nativeProjection(d._source,d._source,d.toObject(),d.toObject(false))}));
  attachSyntheticSocket(runtime,docs);
  const catalogue={version:2,world_id:runtime.world.id,revision:hash,profileDigest:hash,captureRef:"capture",foundryVersion:runtime.version,systemVersion:runtime.system.version,entries,
    coverage:Object.fromEntries(domains.map(d=>[d,{status:"reviewed_complete",uuids:entries.map(e=>e.uuid)}]))};
