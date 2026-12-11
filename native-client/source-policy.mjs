@@ -1,6 +1,7 @@
 // Server-owned proof catalogue is checked in the caller's native client at each use.
 import {STATUS,report} from "./rules-compliance.mjs";
 import {checkRawItemProof,rawItemDigest} from "./workspace-proof-preflight.mjs";
+import {verifyNativeObservation} from "./native-projection-proof.mjs";
 const OLD=new Set(["dnd5e.classes","dnd5e.subclasses","dnd5e.races","dnd5e.backgrounds","dnd5e.classfeatures","dnd5e.spells","dnd5e.items","dnd5e.monsterfeatures"]);
 const UUID=/^Compendium\.([^.]+)\.([^.]+)\.Item\.([A-Za-z0-9]{16})$/;
 const SHA=/^[a-f0-9]{64}$/;
@@ -27,12 +28,12 @@ export function covered(uuid,domain){
 export function reviewedSpellCandidate(uuid){
   return approved.get(uuid)?.type==="spell"&&covered(uuid,"spells");
 }
-function checkOne(doc,uuid,user,domain,runtime,expectedType){
+async function checkOne(doc,uuid,user,domain,runtime,expectedType){
   const declared=sourceDeclaration(doc,uuid,user);
   if(declared.blocking)return declared;
   const m=UUID.exec(uuid??"");
   if(!catalogue||runtime?.world?.id!==catalogue.world_id||runtime.user!==user||
-     (boundIdentity&&(user?.id!==boundIdentity.userId||Number(user.role)!==Number(boundIdentity.role)))||
+     (!boundIdentity||user?.id!==boundIdentity.userId||Number(user.role)!==Number(boundIdentity.role)||!SHA.test(boundIdentity.profileDigest??"")||boundIdentity.profileDigest!==catalogue.profileDigest)||
      (runtime.version??runtime.release?.version)!==catalogue.foundryVersion||runtime.system?.version!==catalogue.systemVersion)
      return diagnostic("operator_catalogue_context_unverified");
   if(!m||!runtime.packs?.get(m[1]+"."+m[2])?.testUserPermission?.(user,"OBSERVER"))
@@ -41,28 +42,36 @@ function checkOne(doc,uuid,user,domain,runtime,expectedType){
   const e=approved.get(uuid);
   if(!e||!Object.hasOwn(e,"exportKey")||!covered(uuid,domain)||(doc.type==="spell"&&!covered(uuid,"spells")))
      return diagnostic("source_not_reviewed_in_domain");
-  const proof=checkRawItemProof({doc,entry:e,requestedUuid:uuid,user});
+  if(!e.nativeProjection||!Array.isArray(e.exportEffectKeys))return diagnostic("native_projection_unqualified");
+  const revision=catalogue,identity=boundIdentity;
+  let serverRaw;
+  try{serverRaw=await verifyNativeObservation({runtime,user,uuid,doc,entry:e});}
+  catch{return diagnostic("server_raw_or_native_projection_unverified");}
+  if(catalogue!==revision||boundIdentity!==identity||runtime.user!==user||Number(user.role)!==Number(identity.role)||
+     !runtime.packs?.get(m[1]+"."+m[2])?.testUserPermission?.(user,"OBSERVER"))
+    return diagnostic("source_context_changed");
+  const proof=checkRawItemProof({doc,entry:e,requestedUuid:uuid,user,serverRaw});
   if(proof.status!=="raw_consistent")return diagnostic(proof.reason,proof.status==="refused"?STATUS.FAIL:STATUS.UNKNOWN);
-  return diagnostic("runtime_source_verified",STATUS.OK,{scope:"exact_installed_reviewed_document",runtimeAdmission:true,revision:catalogue.revision});
+  return diagnostic("runtime_source_verified",STATUS.OK,{scope:"server_raw_and_reviewed_native_projection_observed_not_cas",runtimeAdmission:true,revision:catalogue.revision});
 }
-// Synchronous for Foundry's pre-completion hook. Only an actual full native cached document
-// is acceptable for the correction original; index-only data cannot satisfy the raw digest.
-export function checkRuntimeSource(doc,uuid,user,domain="sources",expectedType,runtime=globalThis.game){
-  const result=checkOne(doc,uuid,user,domain,runtime,expectedType);
+// Each admission reads the server using the caller session. Index-only data cannot qualify.
+export async function checkRuntimeSource(doc,uuid,user,domain="sources",expectedType,runtime=globalThis.game){
+  const result=await checkOne(doc,uuid,user,domain,runtime,expectedType);
   if(result.blocking)return result;
   const e=approved.get(uuid);
   if(e.origin==="verified_correction"){
     const old=approved.get(e.replaces),m=UUID.exec(e.replaces??"");
-    const original=m&&runtime.packs?.get(m[1]+"."+m[2])?.get?.(m[3]);
+    const pack=m&&runtime.packs?.get(m[1]+"."+m[2]);
+    let original;try{original=await pack?.getDocument?.(m[3])??pack?.get?.(m[3]);}catch{}
     if(old?.origin!=="official"||old.contentDigest!==e.originalContentDigest||old.type!==e.type||old.edition!==e.edition||old.book!==e.book||
-       checkOne(original,e.replaces,user,domain,runtime,e.type).blocking)
+       (await checkOne(original,e.replaces,user,domain,runtime,e.type)).blocking)
        return diagnostic("correction_original_live_unverified");
   }
   return result;
 }
 export function checkReviewedSpell(doc,uuid,user){return checkRuntimeSource(doc,uuid,user,"spells","spell");}
-export function assertRuntimeSource(doc,uuid,user,domain,expectedType,runtime){
- const d=checkRuntimeSource(doc,uuid,user,domain,expectedType,runtime);
+export async function assertRuntimeSource(doc,uuid,user,domain,expectedType,runtime){
+ const d=await checkRuntimeSource(doc,uuid,user,domain,expectedType,runtime);
  if(d.blocking)throw new Error("Runtime provenance: "+d.code);
  return doc;
 }
@@ -103,7 +112,7 @@ export async function checkRuntimeOwned(item,user,resolve,domain="sources",{spel
  const uuid=exactOwnedRef(item);
  if(!uuid||!item?.isOwner)return diagnostic("embedded_source_or_permission_unverified");
  let doc;try{doc=await resolve(uuid);}catch{}
- const d=checkRuntimeSource(doc,uuid,user,domain,item.type);
+ const d=await checkRuntimeSource(doc,uuid,user,domain,item.type);
  if(d.blocking)return d;
  if(item.system?.identifier!==doc.system?.identifier||
     (item.type==="spell"&&(item.system?.level!==doc.system?.level||(spellMechanicsRequired&&!checkOwnedSpellMechanics(item,doc)))))
@@ -113,8 +122,8 @@ export async function checkRuntimeOwned(item,user,resolve,domain="sources",{spel
 export function sourceRefusal(d){
  return {status:"invalid_decision",compliance:{status:d.status,blocking:true,scope:"evaluated_constraints_only",diagnostics:[d]},errors:[d.code]};
 }
-export function runtimeAdmissionReport(doc,uuid,user,type,domain="sources"){
- return report([checkRuntimeSource(doc,uuid,user,domain,type)]);
+export async function runtimeAdmissionReport(doc,uuid,user,type,domain="sources"){
+ return report([await checkRuntimeSource(doc,uuid,user,domain,type)]);
 }
 export async function runtimeOwnedReport(item,user,resolve,domain="sources"){
  return report([await checkRuntimeOwned(item,user,resolve,domain)]);
