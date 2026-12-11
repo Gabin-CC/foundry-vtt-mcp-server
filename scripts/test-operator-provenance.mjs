@@ -216,7 +216,8 @@ async function rebindPack(f,{mutateExport=()=>{},mutateReceipt=()=>{},mutateProo
  const receipt=f.installation.packs[0],entry=f.projection.proposedCatalogue.entries[0];
  Object.assign(receipt,await f.save("pack.json",changed));
  mutateReceipt(receipt);
- Object.assign(entry.evidence,{packDigest:receipt.sha256,itemCount:receipt.itemCount,folderCount:receipt.folderCount,extractedCount:receipt.extractedCount});
+ entry.evidence.packDigest=receipt.sha256;
+ for(const field of ["itemCount","folderCount","extractedCount"]){if(Object.hasOwn(receipt,field))entry.evidence[field]=receipt[field];else delete entry.evidence[field];}
  mutateProof(entry.evidence);
  const revision=rawItemDigest({contract:"native-catalogue-bridge-v1",installation:f.installation,entries:[entry],decisions:f.report.decisions});
  f.operator.revision=f.report.revision=f.projection.proposedCatalogue.revision=revision;
