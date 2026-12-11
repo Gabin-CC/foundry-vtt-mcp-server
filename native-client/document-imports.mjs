@@ -1,3 +1,5 @@
+import {assertRuntimeSource} from "./source-policy.mjs";
+import { tryNativeNpcConsumableStack } from "./consumable-stack.mjs";
 // Native import candidates; not wired to public tools until lifecycle/transaction parity is demonstrated.
 const UUID = /^Compendium\.([^.]+)\.([^.]+)\.Item\.([A-Za-z0-9]{16})$/;
 const ID = /^[A-Za-z0-9]{16}$/;
@@ -10,6 +12,7 @@ export async function exactCompendiumItem(uuid, { runtime = globalThis.game, res
   if (typeof resolve !== "function") throw new Error("Native UUID resolver unavailable");
   const item = await resolve(uuid);
   if (!item || item.uuid !== uuid || item.documentName !== "Item" || !item.testUserPermission?.(runtime.user, "OBSERVER")) throw new Error("Exact compendium item unavailable");
+  await assertRuntimeSource(item,uuid,runtime.user,"imports",item.type,runtime);
   return item;
 }
 
@@ -63,6 +66,8 @@ export async function importOrdinaryItem({ actorId, sourceUuid }, env = {}) {
     if("container" in data.system)data.system.container=null;
     if(data.flags?.dnd5e){delete data.flags.dnd5e.advancementOrigin;delete data.flags.dnd5e.advancementRoot;}
   }
+  await exactCompendiumItem(sourceUuid,{...env,runtime});
+  if(!actor.canUserModify(runtime.user,"update"))throw new Error("Actor permission changed");
   const result = await actor.createEmbeddedDocuments("Item", [data]);
   if (!Array.isArray(result) || result.length !== 1 || !result[0]?.id)
     throw new Error("Item creation acknowledgement incomplete; inspect Foundry before retrying");
@@ -76,7 +81,7 @@ export async function executeNativeImport(a,env={}){
   if(!a||Object.keys(a).some(k=>!["operation","sourceUuid","actorId"].includes(k))||!["import","inventory","scroll","world_actor"].includes(a.operation))throw new Error("Invalid native import operation");
   const runtime=env.runtime??globalThis.game, config=env.config??globalThis.CONFIG;
   if(![3,4].includes(Number(runtime.user?.role)))throw new Error("GM required");
-  if(a.operation==="world_actor")return importWorldActor(a,{...env,runtime,config});
+  if(a.operation==="world_actor")throw new Error("Actor compendium provenance is outside Item proof scope; import refused");
   const source=await exactCompendiumItem(a.sourceUuid,{...env,runtime});
   if(source.system?.source?.rules!=="2024")throw new Error("D&D 2024 metadata required");
   const actor=a.actorId===undefined?null:runtime.actors.get(a.actorId);
@@ -97,8 +102,18 @@ export async function executeNativeImport(a,env={}){
     if("container" in data.system)data.system.container=null;
     if(data.flags?.dnd5e){delete data.flags.dnd5e.advancementOrigin;delete data.flags.dnd5e.advancementRoot;}
   }
+  // Only a narrow, ordinary NPC consumable drop is eligible. Character inventory,
+  // scrolls, containers and grant paths retain their existing policy.
+  if(a.operation==="import" && actor?.type==="npc" && source.type==="consumable" &&
+     ![...(source.system?.activities??[])].some(x=>x.type==="cast")){
+    const stack=await tryNativeNpcConsumableStack({actor,source,data,user:runtime.user});
+    if(stack)return {status:"committed",id:stack.id,sourceUuid:a.sourceUuid,actorId:actor.id,cached:[],stacked:true};
+  }
   const Item=config?.Item?.documentClass;
   if(!actor&&!Item?.canUserCreate?.(runtime.user))throw new Error("World Item creation not authorized");
+  const current=await exactCompendiumItem(a.sourceUuid,{...env,runtime});
+  await authorizeCastReferences(current,{...env,runtime});
+  if(actor?!actor.canUserModify(runtime.user,"update"):!Item?.canUserCreate?.(runtime.user))throw new Error("Import permission changed");
   const result=actor?await actor.createEmbeddedDocuments("Item",[data]):await Item.createDocuments([data]);
   if(!Array.isArray(result)||result.length!==1||!result[0]?.id)throw new Error("Native import acknowledgement incomplete; inspect Foundry before retrying");
   const item=result[0];
@@ -144,11 +159,12 @@ async function importNativeContainer(a,source,actor,env){
   const contents=await source.system.contents;
   if(a.operation==="inventory"&&contents&&[...contents].length)throw new Error("Bundled inventory acquisition requires separate reviewed workflow");
   if(!actor&&!Item.canUserCreate?.(runtime.user))throw new Error("World Item creation not authorized");
-  let seen=0;
+  let seen=0;const sources=new Set();
   const data=await Item.createWithContents([source],{transformAll:async doc=>{
     if(++seen>50)throw new Error("Container import exceeds staged size limit");
     if(!doc?.uuid||!doc.testUserPermission?.(runtime.user,"OBSERVER")||doc.system?.source?.rules!=="2024")throw new Error("Container child unavailable or unverified");
     if(doc.pack&&!runtime.packs.get(doc.pack)?.testUserPermission?.(runtime.user,"OBSERVER"))throw new Error("Container child pack unavailable");
+    await assertRuntimeSource(doc,doc.uuid,runtime.user,"imports",doc.type,runtime);sources.add(doc.uuid);
     if(!["weapon","equipment","consumable","tool","loot","container"].includes(doc.type)||doc.system?.advancement?.size)throw new Error("Container child requires separate workflow");
     await authorizeCastReferences(doc,env);
     const converted=runtime.items.fromCompendium(doc,{keepId:true,clearSort:false});
@@ -164,6 +180,8 @@ async function importNativeContainer(a,source,actor,env){
   if(!Array.isArray(data)||!data.length||data.length!==seen||data.some(d=>!ID.test(d._id)))throw new Error("Native container preparation incomplete");
   const ids=data.map(d=>d._id);
   if(new Set(ids).size!==ids.length||ids.some(id=>(actor?.items??runtime.items).get(id)))throw new Error("Container ID collision; no write sent");
+  for(const uuid of sources){const current=await exactCompendiumItem(uuid,env);await authorizeCastReferences(current,env);}
+  if(actor?!actor.canUserModify(runtime.user,"update"):!Item.canUserCreate?.(runtime.user))throw new Error("Container permission changed");
   const result=actor?await actor.createEmbeddedDocuments("Item",data,{keepId:true}):await Item.createDocuments(data,{keepId:true});
   if(!Array.isArray(result)||result.length!==ids.length||ids.some(id=>!result.some(d=>d.id===id)))throw new Error("Native container creation acknowledgement incomplete");
   return {status:"committed",id:ids[0],ids,actorId:actor?.id??null,sourceUuid:a.sourceUuid};

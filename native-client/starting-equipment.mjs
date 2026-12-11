@@ -1,3 +1,4 @@
+import {assertRuntimeSource} from "./source-policy.mjs";
 // Read-only projection of the native StartingEquipmentTemplate (dnd5e 6.1.0).
 // dnd5e 6.1.0 provides equipment data and native document lifecycle, not a complete acquisition dialog.
 // This adapter validates selections against that model; native Item.createWithContents and document writes perform acquisition.
@@ -71,6 +72,7 @@ export async function planStartingEquipment(docs, actor, choices, {
   for (const source of sources) {
     const key = "equipment:" + source.type;
     if (!source.testUserPermission(user, "OBSERVER") || source.system.source?.rules !== "2024") error("Readable 2024 equipment source required");
+    await assertRuntimeSource(source,source.uuid,user,"sources",source.type);
     const entries = [...(source.system.startingEquipment ?? [])];
     const byId = new Map(entries.map(e => [e._id, e]));
     if (byId.size !== entries.length || entries.some(e => !e._id || (e.group && !byId.has(e.group))))
@@ -112,12 +114,14 @@ export async function planStartingEquipment(docs, actor, choices, {
       if (e.type === "linked") {
         const item = await resolve(e.key);
         if (!readablePhysical(item, user) || item.uuid !== e.key) error("Required native equipment document unavailable");
+        await assertRuntimeSource(item,e.key,user,"equipment",item.type);
         if (e.requiresProficiency && !proficient(item)) error("Required equipment proficiency not satisfied");
         selected.push({ uuid: item.uuid, count: n, source: source.uuid }); return;
       }
       const options = [];
       for (const uuid of new Set(categoryIds(e, config).filter(Boolean))) {
         const item = await resolve(uuid);
+        if (readablePhysical(item,user) && item.uuid===uuid) await assertRuntimeSource(item,uuid,user,"equipment",item.type);
         if (!readablePhysical(item, user) || item.uuid !== uuid || !matchesCategory(e, item, config) ||
             (e.requiresProficiency && !proficient(item))) continue;
         options.push({ uuid, name: item.name });
@@ -133,22 +137,25 @@ export async function planStartingEquipment(docs, actor, choices, {
     for (const root of roots) await visit(root);
     if (Object.keys(selections).some(k => !used.has(k))) error("Unused equipment selection");
   }
-  return required.length ? { status:"decision_required", decisions:required } : { status:"planned", items:selected, currency };
+  return required.length ? { status:"decision_required", decisions:required } : { status:"planned", items:selected, currency, sourceUuids:sources.map(d=>d.uuid) };
 }
 
 /** Build native container/kit data without writes; every nested source must be readable. */
 export async function prepareEquipmentDocuments(plan, { user = game.user, resolve = uuid => fromUuid(uuid),
-  createWithContents = (items, options) => Item.implementation.createWithContents(items, options) } = {}) {
+  createWithContents = (items, options) => Item.implementation.createWithContents(items, options), recordSource = () => {} } = {}) {
   const data = [];
   for (const grant of plan.items) {
     const item = await resolve(grant.uuid);
     if (!readablePhysical(item,user) || item.uuid !== grant.uuid) error("Native equipment document unavailable");
+    await assertRuntimeSource(item,grant.uuid,user,"equipment",item.type);recordSource(item.uuid);
     // Containers have native quantity=1; each copy gets its own native child IDs.
     const copies = item.type === "container" ? grant.count : 1;
     for (let i=0; i<copies; i++) {
+      let visited=0;
       const prepared = await createWithContents([item], {
-        transformAll(doc) {
+        async transformAll(doc) {
           if (!readablePhysical(doc,user)) error("Native equipment contents unavailable");
+          await assertRuntimeSource(doc,doc.uuid,user,"equipment",doc.type);recordSource(doc.uuid);visited++;
           if (doc.system.activities?.getByType?.("cast")?.length) error("Equipment has asynchronous Cast lifecycle; native grant not yet qualified");
           return doc;
         },
@@ -156,7 +163,7 @@ export async function prepareEquipmentDocuments(plan, { user = game.user, resolv
           return doc.clone({ "system.quantity": item.type === "container" ? 1 : grant.count }, { keepId: true });
         }
       });
-      if (!prepared?.length || prepared.some(row => !row._id)) error("Native equipment contents preparation failed");
+      if (!prepared?.length || prepared.length!==visited || prepared.some(row => !row._id)) error("Native equipment contents preparation failed");
       data.push(...prepared);
       if (data.length > 500) error("Starting equipment exceeds bounded document count");
     }
@@ -170,10 +177,17 @@ export async function acquireStartingEquipment(actor, plan, options = {}) {
   const user = options.user ?? game.user;
   if (!actor.canUserModify(user,"update") || actor.getFlag("world","nativeFirstStartingEquipment"))
     error("Starting equipment already attempted or actor unavailable; inspect before retrying");
-  const data = await prepareEquipmentDocuments(plan, options);
+  const resolve=options.resolve??(uuid=>fromUuid(uuid));
+  const verifyOrigin=async()=>{if(!Array.isArray(plan.sourceUuids)||!plan.sourceUuids.length)error("Missing equipment origin proof");for(const uuid of plan.sourceUuids){const doc=await resolve(uuid);await assertRuntimeSource(doc,uuid,user,"sources",doc?.type);}};
+  await verifyOrigin();
+  const uuids=new Set();
+  const data = await prepareEquipmentDocuments(plan, {...options,recordSource:uuid=>uuids.add(uuid)});
   if (!actor.canUserModify(user,"update") || actor.getFlag("world","nativeFirstStartingEquipment") ||
       data.some(row => actor.items.has(row._id))) error("Starting equipment state changed before grant");
   await actor.setFlag("world","nativeFirstStartingEquipment",{ status:"pending" });
+  if (!actor.canUserModify(user,"update")) error("Starting equipment permission changed");
+  await verifyOrigin();
+  for(const uuid of uuids){const doc=await resolve(uuid);await assertRuntimeSource(doc,uuid,user,"equipment",doc?.type);}
   if (!actor.canUserModify(user,"update")) error("Starting equipment permission changed");
   const created = data.length ? await actor.createEmbeddedDocuments("Item",data,{keepId:true}) : [];
   if (created.length !== data.length || data.some(row => !actor.items.has(row._id)))
@@ -184,7 +198,7 @@ export async function acquireStartingEquipment(actor, plan, options = {}) {
     if (!Number.isSafeInteger(current) || !Number.isSafeInteger(current+count)) error("Native currency unavailable");
     update["system.currency."+key] = current+count;
   }
-  if (Object.keys(update).length) await actor.update(update);
+  if (Object.keys(update).length) {await verifyOrigin();if(!actor.canUserModify(user,"update"))error("Currency permission changed");await actor.update(update);}
   for (const [path,value] of Object.entries(update)) if (actor.system.currency[path.split(".").at(-1)] !== value)
     error("Native currency result uncertain; inspect before retrying");
   await actor.setFlag("world","nativeFirstStartingEquipment",{status:"acquired",items:created.map(i=>i.id),currency:plan.currency});

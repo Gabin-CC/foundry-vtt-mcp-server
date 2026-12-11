@@ -1,5 +1,5 @@
 import {operationHistory} from "./rules-history.mjs";
-import {spellBookDeclaration,refusal} from "./rules-admission.mjs";
+import {refusal} from "./rules-admission.mjs";
 import {spellPlanAdmission,preparationContext,nativeSpellClassFacts,checkWizardAcquisition} from "./rules-spells.mjs";
 import {report,STATUS} from "./rules-compliance.mjs";
 // Class spellbook completion with dnd5e's own data: the registered class spell lists, the spellcasting model's slot
@@ -7,21 +7,40 @@ import {report,STATUS} from "./rules-compliance.mjs";
 // count, and native spell creation (SpellData#_preCreate). Decisions that belong to the player (cantrips, prepared
 // spells) are returned as `decision_required`, never filled in.
 //
-// MCP policy, not engine logic: classes that prepare from their whole class list after a Long Rest receive that
-// list unprepared (FULL_LIST). Spells are identified by their dnd5e identifier; when a list holds the same spell
-// from several compendiums, the world's (Plutonium) copy is preferred over the system's SRD copy.
+// MCP inventory policy, not a rest rule: FULL_LIST imports the list unprepared.
+// Distinct exact sources sharing an identifier are not interchangeable. No pack ranking.
 import { installAdvancementDriver } from "./advancement-driver.mjs";
 import { recoverSpellbook, recoverySource } from "./recovery.mjs";
-import {reviewedSpellCandidate,checkReviewedSpell,nativeCatalogueRevision,sourceRefusal} from "./source-policy.mjs";
+import {reviewedSpellCandidate,checkReviewedSpell,nativeCatalogueRevision,sourceRefusal,checkRuntimeOwned,assertRuntimeSource,exactOwnedRef} from "./source-policy.mjs";
 
 const FULL_LIST = new Set(["cleric", "druid", "paladin", "ranger"]);
-const rank = uuid => uuid.startsWith("Compendium.world.") ? 0 : uuid.startsWith("Compendium.dnd5e.") ? 2 : 1;
 const ident = entry => entry.system?.identifier;
 const brief = entry => ({ identifier: ident(entry), name: entry.name, level: entry.system?.level, uuid: entry.uuid });
+
+// Only use fully resolved, individually admitted native documents. A shared
+// identifier is a UI selection key, not proof of equivalence or correction lineage.
+export function indexVerifiedSpellOptions(documents) {
+  const candidates=new Map(), ambiguous=new Set();
+  for(const entry of documents) {
+    const id=ident(entry);
+    if(!id||!entry.uuid||entry.type!=="spell"||!Number.isInteger(entry.system?.level)) continue;
+    if(ambiguous.has(id)) continue;
+    const previous=candidates.get(id);
+    if(previous&&(previous.uuid!==entry.uuid||previous.system.level!==entry.system.level)) {
+      candidates.delete(id);ambiguous.add(id);continue;
+    }
+    candidates.set(id,entry);
+  }
+  return {candidates,ambiguous};
+}
 
 // A missing native option never reduces a required number of choices.
 export function exactSpellDecision(plan, decision, picked) {
   const {key,count,options}=decision;
+  if (new Set(options.map(o=>o.identifier)).size!==options.length) {
+    plan.incomplete.push({key,required:count,reason:"native_spell_options_ambiguous"});
+    return null;
+  }
   if (options.length < count) {
     plan.incomplete.push({key,required:count,available:options.length,reason:"native_spell_options_missing"});
     return null;
@@ -46,25 +65,35 @@ async function planClass(actor, identifier, cls, choices) {
   // The registry indexes packs with default fields: add the ones read here (dnd5e's own pack index API).
   const packs = new Set([...list.uuids].map(u => foundry.utils.parseUuid(u)?.collection).filter(Boolean));
   for (const pack of packs) await pack.getIndex?.({ fields: ["system.level", "system.identifier", "system.school", "system.source", "flags.plutonium.source"] });
-  const candidates = new Map();
-  for (const uuid of list.uuids) {
+  const admitted=[];
+  for (const uuid of new Set(list.uuids)) {
     if(!reviewedSpellCandidate(uuid))continue;
     const pack=game.packs.get(uuid.split(".").slice(1,3).join("."));
     if(!pack?.testUserPermission?.(game.user,"OBSERVER"))continue;
     const entry=fromUuidSync(uuid);
     if (!entry || entry.uuid!==uuid || entry.type !== "spell" || !ident(entry)) continue;
-    const declared=spellBookDeclaration({pack:typeof entry.pack==="string"?entry.pack:uuid.split(".").slice(1,3).join("."),_source:entry._source??{system:entry.system},flags:entry.flags});
-    if(declared.status!==STATUS.OK)continue;
     const source = await fromUuid(uuid);
-    if (!source || source.uuid !== uuid || !source.testUserPermission(game.user,"OBSERVER") || checkReviewedSpell(source,uuid,game.user).blocking) continue;
-    const id = ident(entry);
-    const previous = candidates.get(id);
-    if (!previous || rank(entry.uuid) < rank(previous.uuid)) candidates.set(id, entry);
+    if (!source || source.uuid !== uuid || !source.testUserPermission(game.user,"OBSERVER") || (await checkReviewedSpell(source,uuid,game.user)).blocking) continue;
+    // The full document, not the pack index, supplies the presented identifier and level.
+    if(ident(source)!==ident(entry)||source.system?.level!==entry.system?.level) {
+      plan.unverified.push("Native spell index and resolved document disagree");continue;
+    }
+    admitted.push(source);
   }
+  const {candidates,ambiguous}=indexVerifiedSpellOptions(admitted);
+  if(ambiguous.size) plan.unverified.push(`${ambiguous.size} spell identifiers have multiple exact admitted sources; operator must reconcile native list membership`);
   const unlinked = [...list.identifiers].filter(id => !candidates.has(id)).length;
-  if (unlinked) plan.notes.push(`${unlinked} spell(s) of this list are not imported in the world (unlinked list entries).`);
-  const owned = new Map(actor.itemTypes.spell.filter(s => s.system.classIdentifier === identifier).map(s => [s.system.identifier, s]));
+  if (unlinked) plan.unverified.push(`${unlinked} native spell list identifiers lack verified and visible options; source coverage incomplete`);
   const ordinaryClassSpells = actor.itemTypes.spell.filter(s => s.system.sourceItem === `class:${identifier}` && !s.flags?.dnd5e?.advancementOrigin);
+  // A grant (including always-prepared spells) must not silently satisfy an ordinary
+  // class selection. Do not equate an owned item to a new source by identifier alone.
+  const owned=new Map();
+  for(const s of ordinaryClassSpells) {
+    const id=ident(s), candidate=candidates.get(id);
+    if(!id||owned.has(id)||(candidate&&exactOwnedRef(s)!==candidate.uuid))
+      plan.unverified.push("Ordinary class spell ownership cannot be reconciled to an exact source");
+    else owned.set(id,s);
+  }
   const states = CONFIG.DND5E.spellPreparationStates;
   const accessible = [...candidates.values()].filter(e => e.system?.level >= 1 && e.system.level <= maxLevel);
   const addIds = new Set();
@@ -134,6 +163,10 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   if (actor.type !== "character") throw new Error("The native spellbook applies to characters");
   await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
   if(Object.keys(actor.spellcastingClasses).length&&!nativeCatalogueRevision())return sourceRefusal({code:"approved_spell_catalogue_missing",status:"NON_VERIFIABLE",blocking:true});
+  for(const owned of actor.itemTypes.spell??[]){
+    const proof=await checkRuntimeOwned(owned,game.user,fromUuid,"spells");
+    if(proof.blocking)return sourceRefusal(proof);
+  }
   const known = new Set(Object.entries(actor.spellcastingClasses).map(([id]) => `spellbook:${id}:`));
   const stray = Object.keys(choices).filter(k => ![...known].some(prefix => k.startsWith(prefix)) || !/:(cantrips|prepared|spellbook)$/.test(k));
   if (stray.length) return { status: "invalid_decision", errors: [`Unknown decision key(s): ${stray.join(", ")}`] };
@@ -169,7 +202,7 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   const selective=plans.some(p=>p.prepare.length||p.add.some(s=>s.level===0||!FULL_LIST.has(p.class)));
   const context=preparationContext({changes:selective,initialBuild});
   if(apply&&context.blocking)return {...refusal(report([context])),plan:summary,...extra};
-  for(const p of plans)for(const e of p.add){const evidence=checkReviewedSpell(checked.sources.get(e.uuid),e.uuid,game.user);if(evidence.blocking)return sourceRefusal(evidence);}
+  for(const p of plans)for(const e of p.add){const evidence=await checkReviewedSpell(checked.sources.get(e.uuid),e.uuid,game.user);if(evidence.blocking)return sourceRefusal(evidence);}
   if (!apply) return { status: "preview", compliance:report([context]), plan: plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level,
     add: p.add.map(s => `${s.name} (${s.level})`), prepare: p.prepare.map(s => s.name), notes: p.notes })), ...extra };
 
@@ -181,7 +214,7 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
       const source = await fromUuid(s.uuid);
       if (!source || source.uuid !== s.uuid || source.type !== "spell" || !source.testUserPermission(game.user,"OBSERVER") || source.system.level !== s.level || ident(source) !== s.identifier)
         throw new Error("Native spell source changed before apply");
-      const evidence=checkReviewedSpell(source,s.uuid,game.user);
+      const evidence=await checkReviewedSpell(source,s.uuid,game.user);
       if(evidence.blocking)return sourceRefusal(evidence);
       sources.set(s.uuid,source);
     }
@@ -189,6 +222,8 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
       const owned=actor.items.get(s.item);
       if (!owned?.isOwner || owned.system.sourceItem !== `class:${p.class}` || owned.system.identifier !== s.identifier || !owned.system.canPrepare || owned.system.prepared !== CONFIG.DND5E.spellPreparationStates.unprepared.value)
         throw new Error("Native spell preparation target changed before apply");
+      const proof=await checkRuntimeOwned(owned,game.user,fromUuid,"spells");
+      if(proof.blocking)return sourceRefusal(proof);
     }
   }
   if (!actor.canUserModify(game.user,"update")) throw new Error("Actor ownership changed before apply");
@@ -197,7 +232,9 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
     const toPrepare = new Set(p.prepare.map(s => s.identifier));
     const data = [];
     for (const s of p.add) {
-      const source = sources.get(s.uuid);
+      const source=await fromUuid(s.uuid);
+      await assertRuntimeSource(source,s.uuid,game.user,"spells","spell");
+      if(source.system.level!==s.level||ident(source)!==s.identifier)throw new Error("Native spell changed before creation");
       const item = game.items.fromCompendium(source);
       // Compendium copies may store another preparation state (Plutonium imports: "always"): a class cantrip is
       // prepared (dnd5e's own default for a creature's cantrip), a list spell is prepared only if chosen.
@@ -206,12 +243,16 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
       data.push(item);
     }
     if (data.length) {
+      for(const s of p.add)await assertRuntimeSource(await fromUuid(s.uuid),s.uuid,game.user,"spells","spell");
+      if(!actor.canUserModify(game.user,"update"))throw new Error("Actor permission changed");
       const docs=await actor.createEmbeddedDocuments("Item",data);
       if (docs.length!==data.length) throw new Error("Native spell creation incomplete; inspect Foundry before retrying");
       created.push(...docs.map(i=>i.name));
     }
     const updates = p.prepare.filter(s => s.item).map(s => ({ _id: s.item, "system.prepared": states.prepared.value }));
     if (updates.length) {
+      for(const u of updates){const proof=await checkRuntimeOwned(actor.items.get(u._id),game.user,fromUuid,"spells");if(proof.blocking)throw new Error(proof.code);}
+      if(!actor.canUserModify(game.user,"update"))throw new Error("Actor permission changed");
       const docs=await actor.updateEmbeddedDocuments("Item",updates);
       if (docs.length!==updates.length || updates.some(u=>actor.items.get(u._id)?.system.prepared!==states.prepared.value)) throw new Error("Native spell preparation incomplete; inspect Foundry before retrying");
       prepared.push(...docs.map(i=>i.name));
