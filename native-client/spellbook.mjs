@@ -7,21 +7,40 @@ import {report,STATUS} from "./rules-compliance.mjs";
 // count, and native spell creation (SpellData#_preCreate). Decisions that belong to the player (cantrips, prepared
 // spells) are returned as `decision_required`, never filled in.
 //
-// MCP policy, not engine logic: classes that prepare from their whole class list after a Long Rest receive that
-// list unprepared (FULL_LIST). Spells are identified by their dnd5e identifier; when a list holds the same spell
-// from several compendiums, the world's (Plutonium) copy is preferred over the system's SRD copy.
+// MCP inventory policy, not a rest rule: FULL_LIST imports the list unprepared.
+// Distinct exact sources sharing an identifier are not interchangeable. No pack ranking.
 import { installAdvancementDriver } from "./advancement-driver.mjs";
 import { recoverSpellbook, recoverySource } from "./recovery.mjs";
-import {reviewedSpellCandidate,checkReviewedSpell,nativeCatalogueRevision,sourceRefusal,checkRuntimeOwned,assertRuntimeSource} from "./source-policy.mjs";
+import {reviewedSpellCandidate,checkReviewedSpell,nativeCatalogueRevision,sourceRefusal,checkRuntimeOwned,assertRuntimeSource,exactOwnedRef} from "./source-policy.mjs";
 
 const FULL_LIST = new Set(["cleric", "druid", "paladin", "ranger"]);
-const rank = uuid => uuid.startsWith("Compendium.world.") ? 0 : uuid.startsWith("Compendium.dnd5e.") ? 2 : 1;
 const ident = entry => entry.system?.identifier;
 const brief = entry => ({ identifier: ident(entry), name: entry.name, level: entry.system?.level, uuid: entry.uuid });
+
+// Only use fully resolved, individually admitted native documents. A shared
+// identifier is a UI selection key, not proof of equivalence or correction lineage.
+export function indexVerifiedSpellOptions(documents) {
+  const candidates=new Map(), ambiguous=new Set();
+  for(const entry of documents) {
+    const id=ident(entry);
+    if(!id||!entry.uuid||entry.type!=="spell"||!Number.isInteger(entry.system?.level)) continue;
+    if(ambiguous.has(id)) continue;
+    const previous=candidates.get(id);
+    if(previous&&(previous.uuid!==entry.uuid||previous.system.level!==entry.system.level)) {
+      candidates.delete(id);ambiguous.add(id);continue;
+    }
+    candidates.set(id,entry);
+  }
+  return {candidates,ambiguous};
+}
 
 // A missing native option never reduces a required number of choices.
 export function exactSpellDecision(plan, decision, picked) {
   const {key,count,options}=decision;
+  if (new Set(options.map(o=>o.identifier)).size!==options.length) {
+    plan.incomplete.push({key,required:count,reason:"native_spell_options_ambiguous"});
+    return null;
+  }
   if (options.length < count) {
     plan.incomplete.push({key,required:count,available:options.length,reason:"native_spell_options_missing"});
     return null;
@@ -46,8 +65,8 @@ async function planClass(actor, identifier, cls, choices) {
   // The registry indexes packs with default fields: add the ones read here (dnd5e's own pack index API).
   const packs = new Set([...list.uuids].map(u => foundry.utils.parseUuid(u)?.collection).filter(Boolean));
   for (const pack of packs) await pack.getIndex?.({ fields: ["system.level", "system.identifier", "system.school", "system.source", "flags.plutonium.source"] });
-  const candidates = new Map();
-  for (const uuid of list.uuids) {
+  const admitted=[];
+  for (const uuid of new Set(list.uuids)) {
     if(!reviewedSpellCandidate(uuid))continue;
     const pack=game.packs.get(uuid.split(".").slice(1,3).join("."));
     if(!pack?.testUserPermission?.(game.user,"OBSERVER"))continue;
@@ -55,14 +74,26 @@ async function planClass(actor, identifier, cls, choices) {
     if (!entry || entry.uuid!==uuid || entry.type !== "spell" || !ident(entry)) continue;
     const source = await fromUuid(uuid);
     if (!source || source.uuid !== uuid || !source.testUserPermission(game.user,"OBSERVER") || (await checkReviewedSpell(source,uuid,game.user)).blocking) continue;
-    const id = ident(entry);
-    const previous = candidates.get(id);
-    if (!previous || rank(entry.uuid) < rank(previous.uuid)) candidates.set(id, entry);
+    // The full document, not the pack index, supplies the presented identifier and level.
+    if(ident(source)!==ident(entry)||source.system?.level!==entry.system?.level) {
+      plan.unverified.push("Native spell index and resolved document disagree");continue;
+    }
+    admitted.push(source);
   }
+  const {candidates,ambiguous}=indexVerifiedSpellOptions(admitted);
+  if(ambiguous.size) plan.unverified.push(`${ambiguous.size} spell identifiers have multiple exact admitted sources; operator must reconcile native list membership`);
   const unlinked = [...list.identifiers].filter(id => !candidates.has(id)).length;
   if (unlinked) plan.unverified.push(`${unlinked} native spell list identifiers lack verified and visible options; source coverage incomplete`);
-  const owned = new Map(actor.itemTypes.spell.filter(s => s.system.classIdentifier === identifier).map(s => [s.system.identifier, s]));
   const ordinaryClassSpells = actor.itemTypes.spell.filter(s => s.system.sourceItem === `class:${identifier}` && !s.flags?.dnd5e?.advancementOrigin);
+  // A grant (including always-prepared spells) must not silently satisfy an ordinary
+  // class selection. Do not equate an owned item to a new source by identifier alone.
+  const owned=new Map();
+  for(const s of ordinaryClassSpells) {
+    const id=ident(s), candidate=candidates.get(id);
+    if(!id||owned.has(id)||(candidate&&exactOwnedRef(s)!==candidate.uuid))
+      plan.unverified.push("Ordinary class spell ownership cannot be reconciled to an exact source");
+    else owned.set(id,s);
+  }
   const states = CONFIG.DND5E.spellPreparationStates;
   const accessible = [...candidates.values()].filter(e => e.system?.level >= 1 && e.system.level <= maxLevel);
   const addIds = new Set();
