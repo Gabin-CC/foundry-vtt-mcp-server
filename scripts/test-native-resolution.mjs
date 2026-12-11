@@ -1,3 +1,4 @@
+import {attachSyntheticPolicy} from "./native-provenance-fixture.mjs";
 // Native option resolution: replaced entries and duplicate copies are resolved from data, and reported.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -99,17 +100,19 @@ test("starting equipment exposes only readable native entries, without rolling o
   await assert.rejects(startingEquipmentOptions([{...source,testUserPermission:()=>false}],{user}),/unavailable/);
 });
 
-test("starting equipment selects native groups, exact quantities, wealth and native kit data; replay refuses", async()=>{
+test("starting equipment selects native groups, exact quantities, wealth and native kit data; replay refuses", async t=>{
   const {planStartingEquipment,prepareEquipmentDocuments,acquireStartingEquipment}=await import("../native-client/starting-equipment.mjs");
-  const user={}, config={currencies:{gp:{}},defaultCurrency:"gp",weaponIds:{sword:"Compendium.a.Item.s"},weaponProficienciesMap:{simpleM:"sim"}};
-  const item={uuid:"Compendium.a.Item.s",name:"Sword",type:"weapon",system:{isPhysical:true,type:{value:"simpleM"}},testUserPermission:()=>true,
+  const user={}, config={currencies:{gp:{}},defaultCurrency:"gp",weaponIds:{sword:"Compendium.synthetic.items.Item.SSSSSSSSSSSSSSSS"},weaponProficienciesMap:{simpleM:"sim"}};
+  const item={uuid:"Compendium.synthetic.items.Item.SSSSSSSSSSSSSSSS",name:"Sword",type:"weapon",system:{isPhysical:true,type:{value:"simpleM"}},testUserPermission:()=>true,
     clone(changes){return {...this,quantity:changes["system.quantity"]};}};
-  const kit={...item,uuid:"Compendium.a.Item.k",type:"container",name:"Kit"};
+  const kit={...item,uuid:"Compendium.synthetic.items.Item.KKKKKKKKKKKKKKKK",type:"container",name:"Kit"};
   const entries=[{_id:"or",type:"OR",children:[{_id:"and",type:"AND",children:[{_id:"s",type:"linked",key:item.uuid,count:2},{_id:"k",type:"linked",key:kit.uuid,count:2},{_id:"g",type:"currency",key:"gp",count:5}]},{_id:"w",type:"weapon",key:"sim",count:1}]}];
   for(const e of entries[0].children){e.group="or";for(const c of e.children??[])c.group=e._id;}
-  const source={uuid:"Compendium.a.Item.class",type:"class",name:"Class",testUserPermission:()=>true,
+  const source={uuid:"Compendium.synthetic.items.Item.CCCCCCCCCCCCCCCC",type:"class",name:"Class",testUserPermission:()=>true,
     system:{source:{rules:"2024"},wealth:"100",startingEquipment:[...entries,...entries[0].children,...entries[0].children[0].children]}};
-  const resolve=async uuid=>[item,kit].find(i=>i.uuid===uuid), options={user,config,resolve};
+  const previous=globalThis.game;globalThis.game={user};
+  attachSyntheticPolicy(globalThis.game,[item,kit,source]);t.after(()=>{globalThis.game=previous;});
+  const resolve=async uuid=>[item,kit,source].find(i=>i.uuid===uuid), options={user,config,resolve};
   const plan=await planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"and"}}},options);
   assert.deepEqual(plan.currency,{gp:5});assert.equal(plan.items[0].count,2);assert.equal(plan.items[1].count,2);
   assert.equal((await planStartingEquipment([source],{},{"equipment:class":{mode:"wealth"}},options)).currency.gp,100);
@@ -120,12 +123,14 @@ test("starting equipment selects native groups, exact quantities, wealth and nat
   let count=0;
   const createWithContents=async ([doc],{transformAll,transformFirst})=>{
     const root=transformFirst(transformAll(doc));const id="id"+(++count);
+    if(doc.type==="container")transformAll(item);
     return [{_id:id,quantity:root.quantity},...(doc.type==="container"?[{_id:"child"+count,container:id}]:[])];
   };
   const nativeOptions={...options,createWithContents};
   const data=await prepareEquipmentDocuments(plan,nativeOptions);
   assert.equal(data.length,5);assert.equal(data[0].quantity,2);
   assert.equal(data[1].quantity,1);assert.equal(data[2].container,data[1]._id);
+  await assert.rejects(prepareEquipmentDocuments(plan,{...nativeOptions,createWithContents:async([doc],{transformAll})=>{transformAll(doc);return [{_id:"unchecked"},{_id:"unvisited"}];}}),/preparation failed/);
   const actor={items:new Map(),system:{currency:{gp:0}},canUserModify:()=>true,flag:null,
     getFlag(){return this.flag;},async setFlag(a,b,c){this.flag=c;},
     async createEmbeddedDocuments(type,rows,opt){assert.equal(type,"Item");assert.equal(opt.keepId,true);return rows.map(r=>{const i={id:r._id};this.items.set(i.id,i);return i;});},

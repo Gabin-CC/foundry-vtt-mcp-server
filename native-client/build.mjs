@@ -1,5 +1,5 @@
 import {nativeSpellClassFacts} from "./rules-spells.mjs";
-import {admitDocument} from "./rules-admission.mjs";
+import {runtimeAdmissionReport as admitDocument,assertRuntimeSource} from "./source-policy.mjs";
 // New character built like a user would in Foundry: a blank actor, then the species, the background and the class
 // dropped from compendiums, dnd5e's AdvancementManager asking its choices at each step, then the class levels and
 // the class spellbook. Nothing about the rules is decided here: the steps, options and checks are dnd5e's.
@@ -47,13 +47,13 @@ async function linkSpecies(actor, { persisted }) {
 }
 
 function steps({ species, background, cls, level }) {
-  const fresh = doc => game.items.fromCompendium(doc);
+  const fresh = doc => game.items.fromCompendium(assertRuntimeSource(doc,doc.uuid,game.user,"sources",doc.type));
   const list = [];
   if (species) list.push({ stage: "species", start: actor => manager().forNewItem(actor, fresh(species), options) });
   if (background) list.push({ stage: "background", start: actor => manager().forNewItem(actor, fresh(background), options) });
   list.push({ stage: "class 1", start: actor => { const data = fresh(cls); data.system.levels = 1; return manager().forNewItem(actor, data, options); } });
-  for (let l = 2; l <= level; l++) list.push({ stage: `class ${l}`, start: actor => manager().forLevelChange(actor,
-    actor.items.find(i => i.type === "class" && i.system.identifier === cls.system.identifier).id, 1, options) });
+  for (let l = 2; l <= level; l++) list.push({ stage: `class ${l}`, start: actor => { assertRuntimeSource(cls,cls.uuid,game.user,"sources","class"); return manager().forLevelChange(actor,
+    actor.items.find(i => i.type === "class" && i.system.identifier === cls.system.identifier).id, 1, options); } });
   return list;
 }
 
@@ -136,6 +136,8 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   if (!apply) return withRecovered({ status: "preview", compliance, stages, sheet: summary, spellbook: book.plan, ...(warnings.length ? { warnings } : {}) });
 
   // Commit: the real actor, the same decisions, through dnd5e.
+  for(const doc of [docs.cls,docs.species,docs.background].filter(Boolean)) assertRuntimeSource(await fromUuid(doc.uuid),doc.uuid,game.user,"sources",doc.type);
+  if(!game.user.can("ACTOR_CREATE"))throw new Error("Actor creation permission changed");
   const created = await Actor.implementation.create(data);
   const commitKeys = new Map(), committedWizardCeilings=[];
   let commitStage="creation";

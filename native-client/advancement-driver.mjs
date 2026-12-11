@@ -1,7 +1,8 @@
 import { operationHistory } from "./rules-history.mjs";
 import { choiceAdmission } from "./rules-choice.mjs";
 import { report } from "./rules-compliance.mjs";
-import {sourceDeclaration,checkReviewedSpell,reviewedSpellCandidate,sourceRefusal} from "./source-policy.mjs";
+import {checkRuntimeSource,exactOwnedRef,sourceRefusal} from "./source-policy.mjs";
+import {rawItemDigest} from "./workspace-proof-preflight.mjs";
 // Drive dnd5e's own AdvancementManager without a user interface.
 // - Steps, options, validation, application and the final write are dnd5e's.
 // - Options shown to the AI come from the same sources as dnd5e's screens: each flow's own context, the
@@ -218,8 +219,22 @@ export class AdvancementSession {
     }
     const findings=await choiceAdmission(step,value,{type:flow.advancement.constructor.typeName},{user:game.user,resolve:fromUuid});
     if(findings.some(d=>d.blocking)){this.resolve({status:"invalid_decision",errors:findings.filter(d=>d.blocking).map(d=>d.code),compliance:report(findings),applied:this.applied});return;}
+    const type=flow.advancement.constructor.typeName;
+    const refs=type==="ItemChoice"||type==="ItemGrant" ? value?.selected??[] :
+      type==="Subclass"||type==="AbilityScoreImprovement"&&value?.type==="feat"?[value?.uuid]:[];
+    for(const uuid of refs){
+      let doc;try{doc=await fromUuid(uuid);}catch{}
+      const proof=checkRuntimeSource(doc,uuid,game.user,"grants");
+      if(proof.blocking){this.resolve(sourceRefusal(proof));return;}
+    }
     if(this.closed||this.failed)return;
-    flow.getAutomaticApplicationValue = async () => value;   // this flow instance only
+    flow.getAutomaticApplicationValue = async () => {
+      for(const uuid of refs){
+        const proof=checkRuntimeSource(await fromUuid(uuid),uuid,game.user,"grants");
+        if(proof.blocking){this.failed=true;this.resolve(sourceRefusal(proof));throw new Error(proof.code);}
+      }
+      return value;
+    };   // this flow instance only
     this.applied.push({ key, type: flow.advancement.constructor.typeName, level: flow.level,
       item: flow.item?.name, source, value, history:operationHistory(source), ...(findings.length?{compliance:report(findings)}:{}) });
     this.allowed.add(step);
@@ -234,20 +249,18 @@ export class AdvancementSession {
       this.resolve({ status: "invalid_decision", errors: ["A decision did not match a step in this advancement"] });
       return false;
     }
-    // Automatic native grants bypass explicit decision validators. Inspect new spell
-    // documents on the native clone synchronously before the manager can commit.
-    // This is a conservative catalogue/permission guard, not a legality certificate.
+    // Native completion is synchronous: require full cached native documents, not indexes or metadata.
+    // Check every added or changed embedded source, including automatic non-spell grants.
     const original=new Map([...this.actor.items].map(i=>[i.id,i]));
     for(const item of manager.clone.items) {
-      if(item.type!=="spell")continue;
-      const refs=i=>[...new Set([i?._stats?.compendiumSource,i?.flags?.dnd5e?.sourceId].filter(Boolean))];
-      const old=original.get(item.id), currentRefs=refs(item);
-      if(old&&JSON.stringify(refs(old))===JSON.stringify(currentRefs))continue;
-      const uuid=currentRefs.length===1?currentRefs[0]:null;
-      const pack=uuid&&game.packs.get(uuid.split(".").slice(1,3).join("."));
-      if(!uuid||!reviewedSpellCandidate(uuid)||!pack?.testUserPermission?.(game.user,"OBSERVER")||item._source?.system?.source?.rules!=="2024") {
-        this.resolve(sourceRefusal({code:"automatic_spell_grant_provenance_unverified",status:"NON_VERIFIABLE",blocking:true}));
-        return false;
+      const old=original.get(item.id);
+      if(old){try{if(rawItemDigest(old._source)===rawItemDigest(item._source))continue;}catch{/* refuse below */}}
+      const uuid=exactOwnedRef(item), parts=uuid?.split(".");
+      const doc=uuid&&game.packs.get(parts.slice(1,3).join("."))?.get?.(parts[4]);
+      const domain=["class","race","background"].includes(item.type)?"sources":"grants";
+      const proof=checkRuntimeSource(doc,uuid,game.user,domain,item.type);
+      if(proof.blocking){
+        this.resolve(sourceRefusal({...proof,code:"native_completion_"+proof.code}));return false;
       }
     }
     this.changes = summarizeChanges(this.actor, changes);
@@ -556,7 +569,7 @@ export async function validateDecision(step, value, d) {
         // Same checks as ItemChoiceFlow#_onDrop for an item that is not in the pool.
         const item = await fromUuid(uuid);
         try {
-          const evidence=item?.type==="spell"?checkReviewedSpell(item,uuid,game.user):sourceDeclaration(item,uuid,game.user);
+          const evidence=checkRuntimeSource(item,uuid,game.user,"grants");
           if(evidence.blocking)throw new Error(evidence.code);
           adv._validateItemType(item);
           item.system.assertPrerequisites?.(adv.actor, { level: flow.featureLevel, throwError: true });
@@ -574,7 +587,7 @@ export async function validateDecision(step, value, d) {
       for (const uuid of selected) {
         if (!items.has(uuid)) {errors.push(`${uuid} is not granted by this advancement`);continue;}
         let item;try{item=await fromUuid(uuid);}catch{}
-        const evidence=item?.type==="spell"?checkReviewedSpell(item,uuid,game.user):sourceDeclaration(item,uuid,game.user);
+        const evidence=checkRuntimeSource(item,uuid,game.user,"grants");
         if(evidence.blocking)errors.push(evidence.code);
       }
       for (const i of d.items) if (!i.optional && !selected.includes(i.uuid)) errors.push(`${i.name} is mandatory`);
@@ -584,7 +597,7 @@ export async function validateDecision(step, value, d) {
     case "Subclass": {
       if (!d.options.some(o => o.uuid === value.uuid)) {errors.push(`${value.uuid} is not a subclass offered for ${d.item.name}`);break;}
       let item;try{item=await fromUuid(value.uuid);}catch{}
-      const evidence=sourceDeclaration(item,value.uuid,game.user);
+      const evidence=checkRuntimeSource(item,value.uuid,game.user,"grants");
       if(evidence.blocking||item?.type!=="subclass")errors.push(evidence.blocking?evidence.code:"subclass_source_type_mismatch");
       break;
     }
@@ -593,7 +606,7 @@ export async function validateDecision(step, value, d) {
         if (!d.allow_feat) { errors.push("a feat is not allowed here"); break; }
         if (!d.feats.some(f => f.uuid === value.uuid)) { errors.push(`${value.uuid} is not an offered feat`); break; }
         const item = await fromUuid(value.uuid);
-        const evidence=sourceDeclaration(item,value.uuid,game.user);
+        const evidence=checkRuntimeSource(item,value.uuid,game.user,"grants");
         if(evidence.blocking||item?.type!=="feat"){errors.push(evidence.blocking?evidence.code:"feat_source_type_mismatch");break;}
         const ok = item.system.assertPrerequisites?.(adv.actor, { showMessage: false });
         if (ok !== undefined && ok !== true) errors.push(`${item.name}: prerequisites not met`);

@@ -1,3 +1,4 @@
+import {attachSyntheticPolicy} from "./native-provenance-fixture.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { executeWorldCombat, validateWorldCombat } from "../native-client/world-combat.mjs";
@@ -62,10 +63,11 @@ test("creation uses native document lifecycle, preserves hidden token, never ret
   await assert.rejects(executeWorldCombat({ operation: "create", sceneId: scene.id, tokenIds: [token.id] }, { runtime, config }), /incomplete acknowledgement/);
   assert.equal(calls, 1);
 });
-function sourceFixture() {
-  const source = { uuid, documentName: "Item", type: "spell", testUserPermission: allowed, system: { activities: [], source: { rules: "2024" } } };
+function sourceFixture(type="spell") {
+  const source = { uuid, documentName: "Item", type, testUserPermission: allowed, system: { activities: [], source: { rules: "2024" } } };
   const pack = { documentName: "Item", testUserPermission: allowed };
   const runtime = { user: { role: 4 }, packs: new Map([["world.spells", pack]]) };
+  attachSyntheticPolicy(runtime,[source]);
   const env = { runtime, resolve: async () => source };
   return { source, pack, runtime, env };
 }
@@ -89,8 +91,7 @@ test("exact source rejects private packs, wrong UUID and unavailable method", as
   await assert.rejects(prepareNativeScroll({ spellUuid: uuid }, { ...env, config: {} }), /unavailable/);
 });
 test("ordinary import uses native conversion and embedded creation; Cast refused before write", async () => {
-  const { env, runtime, source } = sourceFixture();
-  source.type = "equipment";
+  const { env, runtime, source } = sourceFixture("equipment");
   let writes = 0;
   const nativeData = { name: "Native import" };
   runtime.items = { fromCompendium: doc => { assert.equal(doc, source); return nativeData; } };

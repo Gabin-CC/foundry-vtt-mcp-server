@@ -37,7 +37,7 @@ process.on("message", async ({ id, connection, request }) => {
         (connection.worldId && globalThis.game.world?.id !== connection.worldId))
       throw Object.assign(new Error("Native session identity, role or world changed."), { restart: true });
     if(request.kind==="world" && (!connection.observeCompletion || Number(game.user.role)!==4))throw new Error("Native world staging required.");
-    setNativeCatalogue(connection.catalogue??null,game.world.id);
+    setNativeCatalogue(connection.catalogue??null,game.world.id,{userId,role:connection.role??game.user.role});
     started = true;
     if(connection.observeCompletion) {
       if((game.version??game.release?.version)!=="14.371" || game.system.version!=="6.1.0")throw new Error("Completion observer requires Foundry 14.371 and dnd5e 6.1.0.");
