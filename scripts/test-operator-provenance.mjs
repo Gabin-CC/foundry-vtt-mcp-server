@@ -44,8 +44,8 @@ async function fixture(t){
  const coverage={};
  for(const domain of domains)coverage[domain]={status:"reviewed_complete",evidence:await save("coverage-"+domain+".json",{
   schema:"native-domain-coverage-v1",domain,world_id,captureRef,revision,reviewer:"synthetic",reviewRef:"coverage",uuids:[uuid],unresolved:[],inventory:[{uuid,disposition:"admit",reason:"synthetic"}]})};
- const projected=nativeProjection(exportRaw,raw,raw);
- files.nativeProjection=await save("native.json",{schema:"native-mechanical-projection-v1",world_id,captureRef,revision,foundryVersion:"14.371",systemVersion:"6.1.0",profileDigest:"a".repeat(64),entries:[{uuid,contentDigest:entry.contentDigest,source:raw,serialized:raw,reviewer:"synthetic",reviewRef:"synthetic-native",reviewedDifferences:projected.differences.map(d=>({...d,reason:"synthetic"}))}]});
+ const projected=nativeProjection(exportRaw,raw,raw,raw);
+ files.nativeProjection=await save("native.json",{schema:"native-mechanical-projection-v1",world_id,captureRef,revision,foundryVersion:"14.371",systemVersion:"6.1.0",profileDigest:"a".repeat(64),entries:[{uuid,contentDigest:entry.contentDigest,source:raw,serialized:raw,prepared:raw,mechanicalEquivalenceReviewed:true,reviewer:"synthetic",reviewRef:"synthetic-native",reviewedDifferences:projected.differences.map(d=>({...d,reason:"synthetic"}))}]});
  const operator={schema:"native-catalogue-operator-v1",world_id,captureRef,revision,files,coverage};
  const filename=path.join(dir,"operator.json");
  const write=()=>save("operator.json",operator);
@@ -153,10 +153,10 @@ test("native defaults and dropped midi fields need an exact separate review; no 
  server.system.activities.abc.midi={special:true};
  const native=structuredClone(raw);
  native.system.activities.abc.defaulted=false;
- const p=nativeProjection(server,native,native);
+ const p=nativeProjection(server,native,native,native);
  assert.ok(p.differences.some(d=>d.path.endsWith("/midi")&&d.after===null));
  assert.ok(p.differences.some(d=>d.path.endsWith("/defaulted")&&d.before===null));
- const record={source:native,serialized:native,reviewer:"synthetic",reviewRef:"review",reviewedDifferences:p.differences.map(d=>({...d,reason:"synthetic only"}))};
+ const record={source:native,serialized:native,prepared:native,mechanicalEquivalenceReviewed:true,reviewer:"synthetic",reviewRef:"review",reviewedDifferences:p.differences.map(d=>({...d,reason:"synthetic only"}))};
  assert.equal(qualifyNativeProjection(server,record).nativeDigest,p.nativeDigest);
  assert.throws(()=>qualifyNativeProjection(server,{...record,reviewedDifferences:record.reviewedDifferences.slice(1)}),/review mismatch/);
  assert.throws(()=>qualifyNativeProjection(server,{...record,reviewedDifferences:record.reviewedDifferences.map(d=>({...d,reason:""}))}),/unexplained/);
