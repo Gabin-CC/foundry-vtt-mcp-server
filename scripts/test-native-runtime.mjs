@@ -233,3 +233,20 @@ test("restricted worker waits for Babele native application before acknowledging
     assert.equal(applications,1);
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 });
+
+test("real worker refuses private capture boot outside existing qualification", {timeout:10000}, async t=>{
+ if(!process.allowedNodeEnvironmentFlags.has("--permission"))return t.skip("Node does not support the existing worker permission flag");
+ const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions());
+ const worker={child,pending:new Map()};
+ child.on("message",m=>{const callback=worker.pending.get(m.id);worker.pending.delete(m.id);callback?.(m);});
+ const fail=()=>{for(const callback of worker.pending.values())callback({error:"worker exited"});worker.pending.clear();};
+ child.once("exit",fail);child.once("error",fail);
+ try{
+  // No network access or credentials: reject the mode before boot.
+  const connection={coreVersion:"14.371",projectionCapture:true,captureUuids:["Compendium.synthetic.items.Item.AAAAAAAAAAAAAAAA"],role:4,observeCompletion:true};
+  const result=await sendNativeRequest(worker,{connection,bootOnly:true},{timeoutMs:5000,stopWorker:()=>child.kill("SIGKILL")});
+  assert.equal(result.result,undefined);
+  assert.equal(result.notStarted,true);
+  assert.match(result.error,/Native initialization failed at startup/);
+ }finally{child.kill("SIGKILL");}
+});

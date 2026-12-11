@@ -8,6 +8,7 @@ import { runAction } from "./actions.mjs";
 import {runWorld} from "./world-dispatch.mjs";
 import {observeCompletion} from "./completion-observer.mjs";
 import {setNativeCatalogue} from "./source-policy.mjs";
+import {captureProjection,validateCaptureRequest} from "./projection-capture.mjs";
 import {nativeProfileDigest} from "./native-projection-proof.mjs";
 import {withCompletionProvenance} from "./native-completion-provenance.mjs";
 import {assertRuntimeCompatibility, runtimeCompatibility, expectedMediaRejection} from "./runtime-compatibility.mjs";
@@ -29,6 +30,7 @@ let userId = null;
 let sessionId = null;
 let qualification = null;
 let qualificationFence = null;
+let captureBinding = null;
 let busy = false;
 
 process.on("message", async ({ id, connection, request, bootOnly, probeOnly, qualificationNetwork }) => {
@@ -51,10 +53,18 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, qua
         verifyWorkerQualificationEvidence(connection.qualification,qualificationNetwork,process.pid,process.env);
       }else if(qualificationNetwork!==undefined)throw Error("Unexpected qualification network evidence");
       if(booted&&JSON.stringify(connection.qualification??null)!==JSON.stringify(qualification))throw Error("Qualification policy changed");
+      const captureMode=connection.projectionCapture===true;
+      if(captureMode&&(!connection.qualification||connection.catalogue!=null||
+         !Array.isArray(connection.captureUuids)||connection.captureUuids.length!==1||
+         !/^Compendium\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.Item\.[A-Za-z0-9]{16}$/.test(connection.captureUuids[0])))
+        throw Error("Private projection capture requires isolated qualification");
+      const binding=captureMode?JSON.stringify([connection.url,connection.userId,connection.role,connection.worldId,connection.modules,connection.captureUuids]):null;
+      if(booted&&binding!==captureBinding)throw Error("Projection capture binding changed");
       if (bootOnly === true) {
         if (booted || request !== undefined) throw new Error("Invalid native boot request");
         assertRuntimeCompatibility(connection.coreVersion);
         qualification=connection.qualification??null;
+        captureBinding=binding;
         userId = connection.userId;
         sessionId = connection.session;
         booting = true;
@@ -80,7 +90,22 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, qua
         throw Object.assign(new Error("Native session identity, role or world changed."), { restart: true });
       if (bootOnly === true) {
         response = {id, result:{ready:true, metrics:{...booted.metrics, memory:process.memoryUsage()}}};
+      } else if(captureMode){
+        validateCaptureRequest(request,connection);
+        if(!qualificationFence)throw Error("Projection capture fence unavailable");
+        qualificationFence.scope(null);
+        const before=qualificationFence.check();
+        started=true;
+        const observed=await observeCompletion({backend:CONFIG.DatabaseBackend,combatPrototype:CONFIG.Combat.documentClass.prototype,itemPrototype:CONFIG.Item.documentClass.prototype,mayWrite:false},
+          ()=>captureProjection({request,connection,runtime:game,boot:booted}));
+        const after=qualificationFence.check();
+        if(before.writes!==after.writes||after.active!==null||observed.completion.database_calls!==0)
+          throw Error("Projection capture write detected");
+        const result={...observed.result,completion:observed.completion};
+        if(Buffer.byteLength(JSON.stringify(result))>4*1024*1024)throw Error("Projection capture output too large");
+        response={id,result};
       } else {
+    if(request.kind==="projection_capture")throw Error("Private projection capture requires isolated qualification");
     if(qualificationFence)qualificationFence.scope(qualificationRequestScope(request,connection,globalThis.game.actors));
     const boot = booted;
     const run = new Map([["advancement", runNativeAdvancement], ["spellbook", runSpellbook], ["build", runBuild], ["action", runAction], ["world",r=>runWorld(r,{approvedItems:connection.approvedItems??[]})]]).get(request.kind);

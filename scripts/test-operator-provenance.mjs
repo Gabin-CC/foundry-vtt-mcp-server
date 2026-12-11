@@ -478,3 +478,40 @@ test("owned spell v2 comparison preserves undefined and still rejects unsupporte
  a.effects[0].tint=new Number(0x123456);
  assert.equal(checkOwnedSpellMechanics(item,source,{typed:true}),false);
 });
+
+import {captureProjection,validateCaptureRequest} from "../native-client/projection-capture.mjs";
+test("private capture accepts only exact operator-selected UUID and refuses production or mutation request",()=>{
+ const connection={qualification:{},projectionCapture:true,observeCompletion:true,role:4,catalogue:null,captureUuids:[uuid]};
+ const request={kind:"projection_capture",uuid,contentDigest:rawItemDigest(exportRaw),exportKey:exportRaw._key,exportEffectKeys:[effectId]};
+ assert.doesNotThrow(()=>validateCaptureRequest(request,connection));
+ for(const invalid of [{qualification:null},{projectionCapture:false},{observeCompletion:false},{role:1},{catalogue:{}},{captureUuids:[]},{captureUuids:[uuid,uuid]}])
+  assert.throws(()=>validateCaptureRequest(request,{...connection,...invalid}),/refused/);
+ for(const invalid of [{kind:"build"},{uuid:"Compendium.synthetic.items.Item.BBBBBBBBBBBBBBBB"},{apply:true},{contentDigest:"bad"},{exportKey:"bad"},{exportEffectKeys:[effectId,effectId]}])
+  assert.throws(()=>validateCaptureRequest({...request,...invalid},connection),/refused/);
+});
+test("private capture brackets exact native views with two caller raw reads and refuses drift",async t=>{
+ const f=await fixture(t);
+ f.user.role=4;
+ const connection={qualification:{},projectionCapture:true,observeCompletion:true,role:4,catalogue:null,captureUuids:[uuid],userId:f.user.id,worldId:f.world_id};
+ const request={kind:"projection_capture",uuid,contentDigest:rawItemDigest(exportRaw),exportKey:exportRaw._key,exportEffectKeys:[effectId]};
+ const boot={loaded:[],skipped:[]};
+ f.doc._source.system.activities.abc.optional=undefined;
+ let calls=0;
+ const options={request,connection,runtime:f.runtime,boot,read:async()=>{calls++;return structuredClone(raw);},resolve:async()=>f.doc};
+ const capture=await captureProjection(options);
+ assert.equal(calls,2);
+ assert.equal(capture.runtimeAdmission,false);
+ assert.equal(capture.capture.status,"pending_independent_review");
+ assert.equal(capture.capture.mechanicalEquivalenceReviewed,false);
+ calls=0;
+ await assert.rejects(captureProjection({...options,read:async()=>{
+  if(++calls===2)f.doc._source.system.activities.abc.optional=null;
+  return structuredClone(raw);
+ }}),/native evidence changed/);
+ await assert.rejects(captureProjection({...options,resolve:async()=>({...f.doc,uuid:"wrong"})}),/exact document unavailable/);
+ f.doc._source.effects[0].tint=new Number(1);
+ const blocked=await captureProjection(options);
+ assert.equal(blocked.capture.status,"blocked");
+ assert.equal(blocked.observationScope,"diagnostic_only");
+ await assert.rejects(captureProjection({...options,request:{...request,contentDigest:"a".repeat(64)}}),/raw export mismatch/);
+});
