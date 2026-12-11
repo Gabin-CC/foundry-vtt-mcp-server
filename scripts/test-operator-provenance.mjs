@@ -109,3 +109,24 @@ test("owned spell rechecks caller and mechanical content, not source identity al
  owned._source=structuredClone(raw);f.doc._source.system.activities.abc.damage.parts[0].formula="2d4";
  assert.equal((await checkRuntimeOwned(owned,f.user,resolve,"spells")).blocking,true);
 });
+
+test("worker-bound identity cannot change role between admissions",async t=>{
+ const f=await fixture(t);const cat=await loadNativeCatalogue(f.world_id,f.filename);
+ setNativeCatalogue(cat,f.world_id,{userId:f.user.id,role:f.user.role});t.after(()=>setNativeCatalogue(null,f.world_id));
+ assert.equal(checkRuntimeSource(f.doc,uuid,f.user,"spells","spell",f.runtime).blocking,false);
+ f.user.role=4;
+ assert.equal(checkRuntimeSource(f.doc,uuid,f.user,"spells","spell",f.runtime).blocking,true);
+});
+test("split root/components cannot be admitted even with an otherwise valid projection",async t=>{
+ const f=await fixture(t);
+ f.audit.provenance.splits=[{original_uuid:uuid,status:"explicit_split_not_alias",component_uuids:["Compendium.synthetic.items.Item.BBBBBBBBBBBBBBBB","Compendium.synthetic.items.Item.CCCCCCCCCCCCCCCC"]}];
+ f.operator.files.audit=await f.save("audit.json",f.audit);await f.write();
+ await assert.rejects(loadNativeCatalogue(f.world_id,f.filename),/split_root/);
+});
+test("coverage cannot omit or silently admit an unreviewed UUID",async t=>{
+ const f=await fixture(t);
+ const c=JSON.parse(await fs.readFile(path.join(f.dir,"coverage-spells.json"),"utf8"));
+ c.inventory=[];
+ f.operator.coverage.spells.evidence=await f.save("coverage-spells.json",c);await f.write();
+ await assert.rejects(loadNativeCatalogue(f.world_id,f.filename),/coverage_inventory_size/);
+});
