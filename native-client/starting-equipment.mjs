@@ -137,7 +137,7 @@ export async function planStartingEquipment(docs, actor, choices, {
     for (const root of roots) await visit(root);
     if (Object.keys(selections).some(k => !used.has(k))) error("Unused equipment selection");
   }
-  return required.length ? { status:"decision_required", decisions:required } : { status:"planned", items:selected, currency };
+  return required.length ? { status:"decision_required", decisions:required } : { status:"planned", items:selected, currency, sourceUuids:sources.map(d=>d.uuid) };
 }
 
 /** Build native container/kit data without writes; every nested source must be readable. */
@@ -176,13 +176,16 @@ export async function acquireStartingEquipment(actor, plan, options = {}) {
   const user = options.user ?? game.user;
   if (!actor.canUserModify(user,"update") || actor.getFlag("world","nativeFirstStartingEquipment"))
     error("Starting equipment already attempted or actor unavailable; inspect before retrying");
+  const resolve=options.resolve??(uuid=>fromUuid(uuid));
+  const verifyOrigin=async()=>{if(!Array.isArray(plan.sourceUuids)||!plan.sourceUuids.length)error("Missing equipment origin proof");for(const uuid of plan.sourceUuids){const doc=await resolve(uuid);assertRuntimeSource(doc,uuid,user,"sources",doc?.type);}};
+  await verifyOrigin();
   const uuids=new Set();
   const data = await prepareEquipmentDocuments(plan, {...options,recordSource:uuid=>uuids.add(uuid)});
   if (!actor.canUserModify(user,"update") || actor.getFlag("world","nativeFirstStartingEquipment") ||
       data.some(row => actor.items.has(row._id))) error("Starting equipment state changed before grant");
   await actor.setFlag("world","nativeFirstStartingEquipment",{ status:"pending" });
   if (!actor.canUserModify(user,"update")) error("Starting equipment permission changed");
-  const resolve=options.resolve??(uuid=>fromUuid(uuid));
+  await verifyOrigin();
   for(const uuid of uuids){const doc=await resolve(uuid);assertRuntimeSource(doc,uuid,user,"equipment",doc?.type);}
   if (!actor.canUserModify(user,"update")) error("Starting equipment permission changed");
   const created = data.length ? await actor.createEmbeddedDocuments("Item",data,{keepId:true}) : [];
@@ -194,7 +197,7 @@ export async function acquireStartingEquipment(actor, plan, options = {}) {
     if (!Number.isSafeInteger(current) || !Number.isSafeInteger(current+count)) error("Native currency unavailable");
     update["system.currency."+key] = current+count;
   }
-  if (Object.keys(update).length) await actor.update(update);
+  if (Object.keys(update).length) {await verifyOrigin();if(!actor.canUserModify(user,"update"))error("Currency permission changed");await actor.update(update);}
   for (const [path,value] of Object.entries(update)) if (actor.system.currency[path.split(".").at(-1)] !== value)
     error("Native currency result uncertain; inspect before retrying");
   await actor.setFlag("world","nativeFirstStartingEquipment",{status:"acquired",items:created.map(i=>i.id),currency:plan.currency});
