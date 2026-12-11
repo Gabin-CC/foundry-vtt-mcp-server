@@ -41,7 +41,7 @@ export async function classProgressPreflight(actor, incoming = null) {
       const uuid = embeddedSource(owned);
       let canonical;
       try { if (uuid) canonical = await fromUuid(uuid); } catch { /* explicit unknown below */ }
-      if (admitDocument(canonical,uuid,game.user,"class").blocking || canonical.identifier !== owned.identifier) {
+      if ((await admitDocument(canonical,uuid,game.user,"class")).blocking || canonical.identifier !== owned.identifier) {
         facts.push({ uuid: owned.uuid });
         continue;
       }
