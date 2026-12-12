@@ -10,7 +10,11 @@ let tail = Promise.resolve(), pending = 0;
 const MAX_PENDING = 16, WAIT_MS = 180_000;
 export async function withWorldTransaction(operation, { signal } = {}) {
   if (signal?.aborted) throw new Error("MCP operation cancelled before start.");
-  if (scope.getStore()?.active) return operation();
+  const inherited = scope.getStore();
+  if (inherited) {
+    if (!inherited.active || inherited.closing) throw notStarted("MCP transaction scope already closed; detached work refused.");
+    return operation();
+  }
   if (pending >= MAX_PENDING) throw new Error("MCP transaction queue full; operation not started.");
   pending++;
   const previous = tail;
@@ -27,7 +31,17 @@ export async function withWorldTransaction(operation, { signal } = {}) {
     let result, failure;
     try { result = await scope.run(state, operation); }
     catch (error) { failure = error; }
-    finally { state.active = false; }
+    finally {
+      // The callback must await every transport it starts. Keep the queue and
+      // receipt alive if an accidentally detached transport is still settling.
+      state.closing = true;
+      if (state.transportDrain) {
+        state.uncertain = true;
+        await state.transportDrain;
+        failure ??= new Error("Detached MCP mutation transport; inspect Foundry before retrying.");
+      }
+      state.active = false;
+    }
     if (state.intent) {
       // A failure after a confirmed write, partial result, lost acknowledgement or cancellation
       // is not permission to replay. Keep the durable receipt until an operator reconciles it.
@@ -63,7 +77,7 @@ export async function withWorldTransaction(operation, { signal } = {}) {
 }
 export function noteSnapshot(id) {
   const state = scope.getStore();
-  if (id && state?.active) state.snapshots.push(id);
+  if (id && state?.active && !state.closing) state.snapshots.push(id);
 }
 export function transactionSnapshots() { return [...(scope.getStore()?.snapshots ?? [])]; }
 
@@ -95,7 +109,8 @@ function checkRecorded(record, digest) {
 }
 export async function bindOperation(session, id, request) {
   const state = scope.getStore();
-  if (!state?.active) throw notStarted("Operation binding requires an active transaction.");
+  if (!state?.active || state.closing) throw notStarted("Operation binding requires an active transaction.");
+  if (state.binding || state.intent || state.transportActive) throw notStarted("Operation identity already bound; rebinding refused.");
   if (id !== undefined && (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{7,127}$/.test(id)))
     throw notStarted("operation_id must contain 8–128 safe characters.");
   if (!session.world?.id || !session.userId) {
@@ -106,6 +121,7 @@ export async function bindOperation(session, id, request) {
   const digest = hash(JSON.stringify(canonical(request)));
   const file = operationFile(session,key);
   checkRecorded(await readOperation(file),digest);
+  state.binding = identityOf(session);
   state.operation = { id:key, file, digest, user:session.userId, world:session.world.id };
 }
 async function createOperation(state, session, label) {
@@ -135,6 +151,17 @@ async function finishOperation(state,status) {
 }
 export function notStarted(message) { return Object.assign(new Error(message), { outcome: "not_started" }); }
 export function hasWorldTransaction() { return scope.getStore()?.active === true; }
+const identityOf = session => ({
+  world: session.world?.id ?? null,
+  user: session.userId ?? null,
+  session: session.session ?? null,
+  role: session.user?.role ?? null
+});
+function assertIdentity(expected, session) {
+  const actual = identityOf(session);
+  if (expected && Object.keys(expected).some(key => expected[key] !== actual[key]))
+    throw notStarted("MCP transaction identity changed; no further write sent.");
+}
 export function markTransactionUncertain() {
   const state = scope.getStore();
   if (state?.active && state.intent) state.uncertain = true;
@@ -143,12 +170,16 @@ export function markTransactionUncertain() {
 async function beginMutation(state, session, label) {
   const world = session.world?.id;
   if (typeof world !== "string" || !world) throw notStarted("Authenticated world identity required for MCP mutation.");
+  if (state.closing) throw notStarted("MCP transaction is closing; no further write sent.");
+  assertIdentity(state.binding, session);
+  assertIdentity(state.intent?.identity, session);
   if (state.signal?.aborted) throw notStarted("MCP operation cancelled before mutation.");
   if (state.uncertain) throw notStarted("Previous mutation outcome uncertain; no further writes in this operation.");
   if (state.intent) {
     if (state.intent.world !== world) throw notStarted("MCP transaction cannot span worlds.");
     return;
   }
+  const identity = identityOf(session);
   const dir = receiptDir();
   const file = path.join(dir, ".mutation-" + createHash("sha256").update(world).digest("hex") + ".pending");
   const id = state.operation?.id ?? randomUUID();
@@ -166,7 +197,7 @@ async function beginMutation(state, session, label) {
   finally { await handle.close(); }
   try { await syncDir(dir); }
   catch { throw notStarted("Could not sync MCP mutation receipt; no write sent. Inspect receipt storage."); }
-  state.intent = { id, world, dir, file };
+  state.intent = { id, world, dir, file, identity };
   // Recheck under the exclusive pending marker, including another MCP sharing this directory.
   try {
     if(state.operation) checkRecorded(await readOperation(state.operation.file),state.operation.digest);
@@ -182,22 +213,36 @@ async function beginMutation(state, session, label) {
  * Standalone users of the exported FoundrySession (outside MCP dispatcher) remain external writers.
  * Acknowledged deterministic refusals must explicitly carry outcome=not_started. Everything else is conservative.
  */
-export async function withMutationTransport(session, label, operation) {
+export function withMutationTransport(session, label, operation) {
   const state = scope.getStore();
-  if (!state?.active) return operation();
-  if (state.transportActive) throw notStarted("Parallel mutation inside one MCP operation refused.");
+  // Standalone FoundrySession clients are external writers. An inherited but
+  // expired MCP scope is NOT standalone: a late callback must never bypass the journal.
+  if (!state) return Promise.resolve().then(operation);
+  if (!state.active || state.closing) return Promise.reject(notStarted("MCP transaction scope already closed; detached mutation refused."));
+  if (state.transportActive) return Promise.reject(notStarted("Parallel mutation inside one MCP operation refused."));
   state.transportActive = true;
-  try {
-    await beginMutation(state, session, label);
+  const task = (async () => {
     try {
-      const result = await operation();
-      state.acknowledged = true;
-      return result;
-    } catch (error) {
-      if (error.outcome !== "not_started") state.uncertain = true;
-      throw error;
-    }
-  } finally { state.transportActive = false; }
+      await beginMutation(state, session, label);
+      // Journal creation/fsync awaits I/O: cancellation, scope closure or
+      // authentication changes during that interval must prevent transmission.
+      if (state.closing || state.signal?.aborted) throw notStarted("MCP operation cancelled or closed before transmission.");
+      assertIdentity(state.binding, session);
+      assertIdentity(state.intent?.identity, session);
+      try {
+        const result = await operation();
+        state.acknowledged = true;
+        return result;
+      } catch (error) {
+        if (error.outcome !== "not_started") state.uncertain = true;
+        throw error;
+      }
+    } finally { state.transportActive = false; state.transportDrain = null; }
+  })();
+  // Observe settlement even if a buggy caller forgets to await the returned
+  // promise. Do not convert the returned rejection into success.
+  state.transportDrain = task.then(() => {}, () => {});
+  return task;
 }
 
 export function nativeRequestMayWrite(request) {
