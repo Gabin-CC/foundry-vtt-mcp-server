@@ -123,7 +123,10 @@ export async function bindOperation(session, id, request) {
   // Reserve the identity synchronously before journal I/O so two concurrent
   // bind attempts cannot both pass the rebinding guard.
   state.binding = identityOf(session);
+  state.bindingPending = true;
   checkRecorded(await readOperation(file),digest);
+  if (!state.active || state.closing) throw notStarted("MCP transaction closed during operation binding.");
+  state.bindingPending = false;
   state.operation = { id:key, file, digest, user:session.userId, world:session.world.id };
 }
 async function createOperation(state, session, label) {
@@ -172,7 +175,7 @@ export function markTransactionUncertain() {
 async function beginMutation(state, session, label) {
   const world = session.world?.id;
   if (typeof world !== "string" || !world) throw notStarted("Authenticated world identity required for MCP mutation.");
-  if (state.closing) throw notStarted("MCP transaction is closing; no further write sent.");
+  if (state.closing || state.bindingPending) throw notStarted("MCP transaction closing or identity binding incomplete; no further write sent.");
   assertIdentity(state.binding, session);
   assertIdentity(state.intent?.identity, session);
   if (state.signal?.aborted) throw notStarted("MCP operation cancelled before mutation.");
