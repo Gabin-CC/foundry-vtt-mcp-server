@@ -18,7 +18,11 @@ process.env.NO_LISTEN = "1";
 const {makeServer,handleTool}=await import("../src/tool-dispatch.mjs");
 const {withMutationTransport}=await import("../src/world-transaction.mjs");
 const agent=resolve(process.env.PAIRED_AGENT_CHECKOUT||".paired-agent");
-assert.equal(execFileSync("git",["-C",agent,"rev-parse","HEAD"],{encoding:"utf8"}).trim(),"2064944bfe93b9093838e8bfab29806486f5e8a7");
+// A paired candidate must be explicitly pinned. The historical #59 default
+// is retained for the original workflow and its pinned checkout.
+const expectedAgent=process.env.PAIRED_AGENT_SHA??"2064944bfe93b9093838e8bfab29806486f5e8a7";
+assert.match(expectedAgent,/^[a-f0-9]{40}$/);
+assert.equal(execFileSync("git",["-C",agent,"rev-parse","HEAD"],{encoding:"utf8"}).trim(),expectedAgent);
 const load=name=>import(pathToFileURL(join(agent,"lib",name)).href);
 const {openSessionGateway}=await load("session-gateway.mjs");
 const {createSessionMutationGuard,operationIdentity,readOnlyCall}=await load("session-mutation-guard.mjs");

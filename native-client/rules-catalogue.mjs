@@ -3,7 +3,7 @@
 import { STATUS as S, report } from "./rules-compliance.mjs";
 import { issue } from "./rules-admission.mjs";
 const UUID=/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/;
-const BOOKS=new Set(["XPHB","FRHoF","FRAiF","AU","EFA"]);
+const BOOKS=new Set(["XPHB","FRHoF","AU","EFA"]);
 export function catalogueEvidence(catalogue,uuid,type,{revision}={}) {
   const unknown=code=>report([issue(code,S.UNKNOWN,"Reviewed source catalogue")]);
   if(!UUID.test(uuid??"")||catalogue?.schemaVersion!==1||!Array.isArray(catalogue.entries)||

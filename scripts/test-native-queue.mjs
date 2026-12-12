@@ -210,3 +210,103 @@ test("pre-mutation cancellation does not transmit a write or bind a receipt",asy
   await assert.rejects(withWorldTransaction(async()=>{controller.abort();return withMutationTransport({world:{id:"world"}},"mock",async()=>{writes++;});},{signal:controller.signal}),/cancelled before mutation/);
   assert.equal(writes,0);assert.deepEqual(await receipts(dir),[]);
 }));
+
+test("expired async scope cannot send a detached mutation or restart a transaction",async()=>withReceiptDir(async dir=>{
+  let late, writes=0;
+  const session={world:{id:"world"},userId:"owner",session:"cookie",user:{role:1}};
+  await withWorldTransaction(async()=>{
+    late=new Promise(resolve=>setImmediate(async()=>{
+      const mutation=await withMutationTransport(session,"late",async()=>{writes++;}).catch(e=>e);
+      const transaction=await withWorldTransaction(async()=>{writes++;}).catch(e=>e);
+      resolve([mutation,transaction]);
+    }));
+  });
+  const errors=await late;
+  assert.ok(errors.every(e=>e.outcome==="not_started"&&/scope already closed/.test(e.message)));
+  assert.equal(writes,0);
+  assert.deepEqual(await receipts(dir),[]);
+}));
+
+test("escaped in-flight transport drains before the next transaction and preserves quarantine",async()=>withReceiptDir(async dir=>{
+  let entered, release, detached, outerDone=false;
+  const began=new Promise(resolve=>{entered=resolve;});
+  const gate=new Promise(resolve=>{release=resolve;});
+  const session={world:{id:"world"},userId:"owner",session:"cookie",user:{role:1}};
+  const first=withWorldTransaction(async()=>{
+    detached=withMutationTransport(session,"detached",async()=>{entered();await gate;return "ack";});
+    await began;
+    return "premature";
+  }).finally(()=>{outerDone=true;});
+  await began;
+  const refusal=assert.rejects(first,/Detached MCP mutation transport.*reconciliation/);
+  let nextEntered=false;
+  const next=withWorldTransaction(async()=>{nextEntered=true;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(outerDone,false);assert.equal(nextEntered,false);
+  assert.equal((await receipts(dir)).length,1);
+  release();assert.equal(await detached,"ack");
+  await refusal;await next;
+  assert.equal((await receipts(dir)).length,1);
+  await assert.rejects(withWorldTransaction(()=>withMutationTransport(session,"retry",async()=>assert.fail("replayed"))),/Unresolved MCP mutation receipt/);
+}));
+
+test("a transport from another identity cannot join a bound operation before or after its first write",async()=>withReceiptDir(async dir=>{
+  const {bindOperation}=await import("../src/world-transaction.mjs");
+  const session={world:{id:"world"},userId:"owner",session:"cookie",user:{role:1}};
+  const foreign=[
+    {...session,userId:"other"},
+    {...session,session:"different"},
+    {...session,user:{role:4}},
+    {...session,world:{id:"other-world"}}
+  ];
+  let writes=0;
+  await withWorldTransaction(async()=>{
+    await bindOperation(session,"identity-123",{name:"fixture"});
+    await assert.rejects(bindOperation(session,"identity-456",{name:"other"}),/rebinding refused/);
+    for(const other of foreign)await assert.rejects(withMutationTransport(other,"wrong",async()=>{writes++;}),/identity changed/);
+    assert.deepEqual(await receipts(dir),[]);
+    await withMutationTransport(session,"allowed",async()=>{writes++;});
+    for(const other of foreign)await assert.rejects(withMutationTransport(other,"wrong",async()=>{writes++;}),/identity changed/);
+    await withMutationTransport(session,"allowed",async()=>{writes++;});
+  });
+  assert.equal(writes,2);
+  assert.deepEqual(await receipts(dir),[]);
+}));
+
+test("an internal transaction without explicit operation binding still cannot change identity mid-write",async()=>withReceiptDir(async dir=>{
+  const session={world:{id:"world"},userId:"owner",session:"cookie",user:{role:1}};
+  await withWorldTransaction(async()=>{
+    await withMutationTransport(session,"first",async()=>true);
+    await assert.rejects(withMutationTransport({...session,userId:"other"},"wrong",async()=>assert.fail("foreign write")),/identity changed/);
+  });
+  assert.deepEqual(await receipts(dir),[]);
+}));
+
+test("closing a transaction during asynchronous journal preparation cannot transmit a detached write",async()=>withReceiptDir(async dir=>{
+  let task,writes=0;
+  const session={world:{id:"world"},userId:"owner",session:"cookie",user:{role:1}};
+  await assert.rejects(withWorldTransaction(async()=>{
+    task=withMutationTransport(session,"detached",async()=>{writes++;});
+  }),/Detached MCP mutation transport/);
+  await assert.rejects(task,/closed before transmission/);
+  assert.equal(writes,0);
+  assert.equal((await receipts(dir)).length,1);
+}));
+
+test("another OS process sharing the receipt directory cannot send a concurrent mutation",async()=>withReceiptDir(async dir=>{
+  const {execFile}=await import("node:child_process");
+  const {promisify}=await import("node:util");
+  const run=promisify(execFile);
+  const moduleUrl=new URL("../src/world-transaction.mjs",import.meta.url).href;
+  const session={world:{id:"world"},userId:"owner",session:"cookie",user:{role:1}};
+  await withWorldTransaction(()=>withMutationTransport(session,"parent",async()=>{
+    const source=`import {withWorldTransaction,withMutationTransport} from ${JSON.stringify(moduleUrl)};
+      try { await withWorldTransaction(()=>withMutationTransport({world:{id:"world"},userId:"another"},"child",async()=>{console.log("WRITE");})); }
+      catch(e) { console.log(e.message); }`;
+    const {stdout}=await run(process.execPath,["--input-type=module","-e",source],{env:{...process.env,SNAPSHOT_DIR:dir},timeout:10000});
+    assert.match(stdout,/Unresolved MCP mutation receipt/);
+    assert.doesNotMatch(stdout,/WRITE/);
+    return true;
+  }));
+  assert.deepEqual(await receipts(dir),[]);
+}));

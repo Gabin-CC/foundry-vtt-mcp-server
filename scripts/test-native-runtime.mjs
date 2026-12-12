@@ -223,6 +223,9 @@ test("restricted worker waits for Babele native application before acknowledging
   try{
     const good=await request();
     assert.equal(good.result?.ready,true,good.error);
+    assert.equal(good.result.metrics.babeleReady,true);
+    assert.equal(good.result.metrics.babeleVersion,"2.9.1");
+    assert.deepEqual(good.result.metrics.loadedModules,[{id:"babele",version:"2.9.1"}]);
     assert.equal(applications,1);
     assert.equal(settingsWrites,0);
     mode="failure";

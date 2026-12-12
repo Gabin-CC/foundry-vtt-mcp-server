@@ -7,7 +7,7 @@ import { runBuild } from "./build.mjs";
 import { runAction } from "./actions.mjs";
 import {runWorld} from "./world-dispatch.mjs";
 import {observeCompletion} from "./completion-observer.mjs";
-import {setNativeCatalogue,validateSourceMode} from "./source-policy.mjs";
+import {setNativeCatalogue,validateSourceMode,nativeSourcePolicyMetadata} from "./source-policy.mjs";
 import {captureProjection,validateCaptureRequest} from "./projection-capture.mjs";
 import {nativeProfileDigest} from "./native-projection-proof.mjs";
 import {withCompletionProvenance} from "./native-completion-provenance.mjs";
@@ -131,7 +131,7 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, qua
     });
     if(qualificationFence)qualificationFence.scope(null);
     if(sourceMode==="native-declared"&&response.result&&typeof response.result==="object"&&!Array.isArray(response.result))
-      response.result={...response.result,source_policy:{mode:sourceMode,non_spell_certification:"not_claimed",spell_policy:"certified"}};
+      response.result={...response.result,source_policy:nativeSourcePolicyMetadata()};
       }
     }
   } catch (error) {

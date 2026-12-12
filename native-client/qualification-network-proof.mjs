@@ -36,7 +36,7 @@ export function verifyWorkerQualificationEvidence(policy,receipt,pid,env){
   if(!policy||!receipt||receipt.workerPid!==pid||!Number.isSafeInteger(pid)||pid<=1||
     receipt.workerNamespace!==receipt.netNamespace||
     receipt.netNamespace!==policy.netNamespace||receipt.initNamespace!==policy.initNamespace||
-    !["pid1+operator-pin","operator-pin"].includes(receipt.initSource)||
+    !["pid1+operator-pin","operator-pin","operator-pin+root-witness"].includes(receipt.initSource)||
     receipt.port!==new URL(policy.origin).port||hasProxyEnvironment(env))
     throw Error("Qualification worker network evidence missing or mismatched");
   verifyNamespaceEvidence({...receipt,self:receipt.workerNamespace,init:receipt.initNamespace});

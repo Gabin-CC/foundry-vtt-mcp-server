@@ -2,6 +2,7 @@
 // their creator, and the read model shaped like the actor_sheet contract from dnd5e's prepared values (no recomputation).
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 process.env.NO_LISTEN = "1";
 const { validateNativeRoll, validateNativeCheck, validateNativeRest, validateNativeUse, validateNativeApply,
   validateNativeSheet, checkFormula, MESSAGE_MODES, formatNativeSheet, nativeRoll, nativeCheck, nativeRest, nativeUse,
@@ -9,6 +10,7 @@ const { validateNativeRoll, validateNativeCheck, validateNativeRest, validateNat
 const { handleTool } = await import("../src/tool-dispatch.mjs");
 
 const session = { session: "s", userId: "u".repeat(16) };
+const boundProposal = { sessionBinding: createHash("sha256").update(session.session).digest("hex"), role:null };
 const actor = { _id: "a".repeat(16), name: "Test" };
 const item = { _id: "i".repeat(16), name: "Item" };
 const CLASS_ID = "c".repeat(16);
@@ -103,13 +105,13 @@ test("apply_damage: native proposals, overrides limited to the damage tray, type
 });
 
 test("a native proposal is bound to its creator and applied once unless forced", async () => withNative(async () => {
-  _proposals.set("n00000000aa", { owner: "someone-else", at: Date.now(), usage: "m", damage: "d", entries: [{ uuid: "Actor.x", target: "X", damage: true, effects: false }] });
+  _proposals.set("n00000000aa", { ...boundProposal, owner: "someone-else", at: Date.now(), usage: "m", damage: "d", entries: [{ uuid: "Actor.x", target: "X", damage: true, effects: false }] });
   await assert.rejects(nativeApplyDamage(session, { proposal: "n00000000aa" }, noTargets), /Unknown or expired|inconnue/);
-  _proposals.set("n00000000bb", { owner: session.userId, at: Date.now(), applied: true, usage: "m", damage: "d", entries: [{ uuid: "Actor.x", target: "X", damage: true }] });
+  _proposals.set("n00000000bb", { ...boundProposal, owner: session.userId, at: Date.now(), applied: true, usage: "m", damage: "d", entries: [{ uuid: "Actor.x", target: "X", damage: true }] });
   await assert.rejects(nativeApplyDamage(session, { proposal: "n00000000bb" }, noTargets), /already applied|déjà appliquée/);
-  _proposals.set("n00000000cc", { owner: session.userId, at: Date.now() - 2 * 60 * 60 * 1000, usage: "m", damage: "d", entries: [] });
+  _proposals.set("n00000000cc", { ...boundProposal, owner: session.userId, at: Date.now() - 2 * 60 * 60 * 1000, usage: "m", damage: "d", entries: [] });
   await assert.rejects(nativeApplyDamage(session, { proposal: "n00000000cc" }, noTargets), /expired|expirée/);
-  _proposals.set("n00000000dd", { owner: session.userId, at: Date.now(), usage: "m", damage: "d", entries: [{ uuid: "Actor.x", target: "X", damage: true }] });
+  _proposals.set("n00000000dd", { ...boundProposal, owner: session.userId, at: Date.now(), usage: "m", damage: "d", entries: [{ uuid: "Actor.x", target: "X", damage: true }] });
   await assert.rejects(nativeApplyDamage(session, { proposal: "n00000000dd", overrides: [{ target: "Y", multiplier: 1 }] }, noTargets),
     /Unknown override target|Cible de correction inconnue/);
 }));
@@ -228,7 +230,7 @@ test("native activity decisions are explicit and fail closed", async () => {
 
 test("uncertain proposal cannot be forced or used across worlds", async () => withNative(async () => {
   const id="n00000000ee";
-  _proposals.set(id,{owner:session.userId,world:"a",at:Date.now(),uncertain:true,entries:[{uuid:"Actor.x",target:"X",damage:true}]});
+  _proposals.set(id,{ ...boundProposal,owner:session.userId,world:"a",at:Date.now(),uncertain:true,entries:[{uuid:"Actor.x",target:"X",damage:true}]});
   try {
     await assert.rejects(nativeApplyDamage({...session,world:{id:"a"}},{proposal:id,force:true},noTargets),/uncertain/);
     await assert.rejects(nativeApplyDamage({...session,world:{id:"b"}},{proposal:id,force:true},noTargets),/Unknown or expired|inconnue/);
@@ -341,4 +343,46 @@ test("native formless decision maps to GUI empty value and removes only effects 
   a.metadata.usage.actions.transformActor=async()=>{calls++;};
   await assert.rejects(applyNativeForm(a,actor,plan,{getFlag:()=>undefined},{},relative),/outcome uncertain/);
   assert.equal(calls,2);
+});
+
+test("damage proposal cannot cross login sessions or roles and current target access is rechecked",async()=>withNative(async()=>{
+  const id="n00000000fe", uuid="Actor."+"a".repeat(16);
+  _proposals.set(id,{...boundProposal,owner:session.userId,world:"fixture",at:Date.now(),usage:"m",damage:"d",entries:[{uuid,target:"old label",damage:true}]});
+  const caller={...session,world:{id:"fixture"}};
+  let calls=0;
+  try {
+    await assert.rejects(nativeApplyDamage({...caller,session:"other login"},{proposal:id,force:true},noTargets),/Unknown or expired|inconnue/);
+    await assert.rejects(nativeApplyDamage({...caller,user:{role:4}},{proposal:id},noTargets),/Unknown or expired|inconnue/);
+    await assert.rejects(nativeApplyDamage(caller,{proposal:id},async ref=>{calls++;assert.equal(ref,uuid);throw new Error("Target not found");}),/Target not found/);
+    await assert.rejects(nativeApplyDamage(caller,{proposal:id},async ref=>{calls++;assert.equal(ref,uuid);return {uuid:"Actor."+"b".repeat(16)};}),/target unavailable or changed/);
+    assert.equal(calls,2);
+    assert.equal(_proposals.get(id).inFlight,undefined);
+    assert.equal(_proposals.get(id).uncertain,undefined);
+  } finally {_proposals.delete(id);}
+}));
+
+test("worker reauthorizes exact bare actors, hidden tokens and combat-scene access",async()=>{
+  const {targetDocuments}=await import("../native-client/actions.mjs");
+  const user={role:1,isGM:false};
+  const actor={documentName:"Actor",uuid:"Actor."+"a".repeat(16),name:"actor",testUserPermission:()=>false};
+  const scene={id:"s".repeat(16),active:true,testUserPermission:()=>false};
+  const token={documentName:"Token",uuid:"Scene."+scene.id+".Token."+"t".repeat(16),name:"token",parent:scene,actor,hidden:false};
+  const runtime={user,combats:[]};
+  const resolve=async uuid=>uuid===actor.uuid?actor:token;
+  const query=uuid=>targetDocuments([{uuid}],runtime,resolve);
+  await assert.rejects(query(actor.uuid),/Target unavailable/);
+  assert.equal((await query(token.uuid))[0].actor,actor);
+  await assert.rejects(query("Actor."+"z".repeat(16)),/Target unavailable/);
+  token.hidden=true;await assert.rejects(query(token.uuid),/Target unavailable/);
+  token.hidden=false;scene.active=false;await assert.rejects(query(token.uuid),/Target unavailable/);
+  runtime.combats.push({scene,testUserPermission:()=>true});
+  await assert.rejects(query(token.uuid),/Target unavailable/);
+  scene.testUserPermission=()=>true;
+  assert.equal((await query(token.uuid))[0].token,token);
+  runtime.combats[0].testUserPermission=()=>false;
+  await assert.rejects(query(token.uuid),/Target unavailable/);
+  actor.testUserPermission=()=>true;
+  assert.equal((await query(actor.uuid))[0].actor,actor);
+  runtime.user={role:4,isGM:true};token.hidden=true;
+  assert.equal((await query(token.uuid))[0].token,token);
 });

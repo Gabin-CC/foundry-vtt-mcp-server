@@ -14,6 +14,15 @@ export const MESSAGE_MODES = Object.freeze({ public: "public", mj: "gm", aveugle
 const KEY = /^[a-z][a-z0-9_-]{0,39}$/i;
 const PROPOSAL_TTL = 60 * 60 * 1000;
 const proposals = new Map();
+// Never serialize the authentication cookie in a proposal or its output.
+const sessionBinding = session => crypto.createHash("sha256").update(String(session.session ?? "")).digest("hex");
+const proposalRole = session => session.user?.role == null ? null : Number(session.user.role);
+const uncertainResult = result => result?.outcome === "uncertain" || result?.native_completion?.requires_reconciliation === true ||
+  result?.status === "error" || result?.applied?.some(row => row.error);
+function proposalBelongsTo(stored, session) {
+  return stored?.owner === session.userId && (stored.world ?? null) === (session.world?.id ?? null) &&
+    stored.sessionBinding === sessionBinding(session) && stored.role === proposalRole(session);
+}
 
 const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
 function only(args, allowed, label) {
@@ -195,11 +204,12 @@ export async function nativeUse(session, a, actor, item, resolveTarget) {
   }
   const result = await nativeOperation(session, { ...request, actorId: actor._id, itemId: item._id, targets });
   const { proposal, ...rest } = result;
-  if (!proposal?.entries?.length) return rest;
+  if (!proposal?.entries?.length || uncertainResult(result)) return rest;
   const id = `n${crypto.randomBytes(5).toString("hex")}`;
   const now = Date.now();
   for (const [key, p] of proposals) if (now - p.at > PROPOSAL_TTL) proposals.delete(key);
-  proposals.set(id, { ...proposal, owner: session.userId, world: session.world?.id ?? null, at: now });
+  proposals.set(id, { ...proposal, owner: session.userId, world: session.world?.id ?? null,
+    sessionBinding: sessionBinding(session), role: proposalRole(session), at: now });
   return { ...rest, proposal: id,
     validation: proposal.self
       ? message(`Self effects not applied yet: apply_damage {proposal: "${id}"} applies them.`,
@@ -217,7 +227,7 @@ export async function nativeApplyDamage(session, a, resolveTarget) {
   let stored = null, entries = [];
   if (request.proposal) {
     stored = proposals.get(request.proposal);
-    if (!stored || stored.owner !== session.userId || (stored.world ?? null) !== (session.world?.id ?? null) || Date.now() - stored.at > PROPOSAL_TTL) {
+    if (!proposalBelongsTo(stored, session) || Date.now() - stored.at > PROPOSAL_TTL) {
       throw new Error(message("Unknown or expired native proposal (1 hour): run use_item with targets again",
         "Proposition native inconnue ou expirée (1 h) : relancer use_item avec targets"));
     }
@@ -233,6 +243,13 @@ export async function nativeApplyDamage(session, a, resolveTarget) {
     }
     if (!entries.length && !request.manual.length) throw new Error(message("No proposal target matches", "Aucune cible de la proposition ne correspond"));
   }
+  // Proposal targets are historical references, not an authorization grant.
+  // Resolve each exact UUID again using the caller's current targeting policy.
+  for (const entry of entries) {
+    const current = await resolveTarget(entry.uuid);
+    if (current?.uuid !== entry.uuid) throw new Error("Proposal target unavailable or changed; no write started.");
+    entry.target = current.label;
+  }
   const manual = [];
   for (const m of request.manual) {
     const t = await resolveTarget(m.target);
@@ -240,7 +257,7 @@ export async function nativeApplyDamage(session, a, resolveTarget) {
   }
   if (stored) {
     // Recheck after asynchronous target resolution, also for internal/direct callers.
-    if (stored.uncertain || stored.inFlight || (stored.applied && !request.force))
+    if (!proposalBelongsTo(stored, session) || Date.now() - stored.at > PROPOSAL_TTL || stored.uncertain || stored.inFlight || (stored.applied && !request.force))
       throw new Error("Proposal already applied, uncertain or in flight; no write started.");
     stored.inFlight = true;
   }
@@ -248,7 +265,7 @@ export async function nativeApplyDamage(session, a, resolveTarget) {
     const result = await nativeOperation(session, { action: "damage", usage: stored?.usage ?? null, damage: stored?.damage ?? null,
       entries, manual, mode: "public" });
     if (stored) {
-      if (result.outcome === "uncertain" || result.applied?.some(row => row.error)) stored.uncertain = true;
+      if (uncertainResult(result)) stored.uncertain = true;
       else stored.applied = true;
     }
     return result;

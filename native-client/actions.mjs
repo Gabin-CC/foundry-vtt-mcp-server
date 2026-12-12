@@ -334,14 +334,29 @@ async function rest({ actorId, type, hitDice = [], apply = true }, { fail }) {
 
 const TargetsField = () => dnd5e.dataModels.chatMessage.fields.TargetsField;
 
-/** Resolve the targets chosen by the MCP (visibility rules applied there, #156) to documents of this client. */
-async function targetDocuments(targets) {
-  const docs = [];
-  for (const { uuid, label } of targets) {
-    const doc = await fromUuid(uuid);
+/** Reauthorize the exact target in the worker, not only in the parent resolver.
+ * Active/combat-scene membership is a conservative document boundary, not a
+ * claim that this headless runtime implements canvas sight or line of effect.
+ */
+export async function targetDocuments(targets, runtime=globalThis.game, resolve=globalThis.fromUuid) {
+  const docs = [], user = runtime?.user;
+  if (!user || ![1,2,3,4].includes(Number(user.role))) throw new ActionError("Authenticated target viewer required");
+  for (const { uuid } of targets) {
+    const doc = await resolve(uuid);
     const token = doc?.documentName === "Token" ? doc : null;
     const actor = token ? token.actor : doc?.documentName === "Actor" ? doc : null;
-    if (!actor || (token?.hidden && !game.user.isGM)) throw new ActionError(`Target unavailable: ${label ?? uuid}`);
+    if (!actor || doc.uuid !== uuid) throw new ActionError("Target unavailable");
+    if (!user.isGM) {
+      if (!token && !actor.testUserPermission?.(user,"OBSERVER")) throw new ActionError("Target unavailable");
+      if (token) {
+        const scene = token.parent;
+        const combatScene = scene && [...(runtime.combats ?? [])].some(c =>
+          (typeof c.scene === "string" ? c.scene : c.scene?.id) === scene.id &&
+          c.testUserPermission?.(user,"OBSERVER"));
+        if (token.hidden || !scene || !(scene.active || (combatScene && scene.testUserPermission?.(user,"OBSERVER"))))
+          throw new ActionError("Target unavailable");
+      }
+    }
     docs.push({ uuid, token, actor, name: token?.name ?? actor.name });
   }
   return docs;

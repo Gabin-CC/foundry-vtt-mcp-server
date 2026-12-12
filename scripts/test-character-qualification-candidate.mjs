@@ -127,3 +127,35 @@ test("live non-root parent attests actual restricted child; wrong policy refuses
    assert.equal((await refused)[0].ok,false);
  }finally{child.kill("SIGKILL");}
 });
+
+
+// Synthetic facts only; none of these are evidence from the operator's LXC.
+const overflowContext=()=>({bootId:"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",pidNamespace:"pid:[42]",userNamespace:"user:[43]",pid1StartTime:"100",uidMap:"0 100000 65536",overflowUid:65534});
+const overflowFixture=()=>{
+ const context=overflowContext(),initial={name:"net:[11]",dev:4,ino:11};
+ return {...pinFixture(),pin:{...pin(65534),dev:4},direct:undefined,directError:"EACCES",context,
+   witness:{stat:{uid:0,mode:0o444,nlink:1,size:300,isFile:()=>true},record:{version:1,context:{...context},initial}}};
+};
+test("mapped LXC accepts a separately root-owned, current, exact namespace witness, never overflow UID alone",()=>{
+ const x=overflowFixture();
+ assert.deepEqual(verifyInitialNamespacePin(x),{initNamespace:"net:[11]",initSource:"operator-pin+root-witness"});
+ assert.deepEqual(verifyInitialNamespacePin({...x,direct:"net:[11]",directError:undefined,directIdentity:{name:"net:[11]",dev:4,ino:11}}),{initNamespace:"net:[11]",initSource:"pid1+operator-pin"});
+ assert.throws(()=>verifyInitialNamespacePin({...x,witness:undefined}));
+ assert.throws(()=>verifyInitialNamespacePin({...x,context:undefined}));
+ assert.throws(()=>verifyInitialNamespacePin({...x,direct:"net:[11]",directError:undefined}));
+ assert.throws(()=>verifyInitialNamespacePin({...x,direct:"net:[12]",directError:undefined,directIdentity:{name:"net:[12]",dev:4,ino:12}}));
+ assert.throws(()=>verifyInitialNamespacePin({...x,direct:"net:[11]",directError:undefined,directIdentity:{name:"net:[11]",dev:5,ino:11}}));
+ assert.throws(()=>verifyInitialNamespacePin({...x,directError:"ENOENT"}));
+});
+test("overflow witness refuses substitution, stale kernel context, wrong owner and mount drift",()=>{
+ const x=overflowFixture(), w=x.witness;
+ for(const change of [{uid:65534},{uid:1000},{mode:0o666},{nlink:2},{size:4097},{isFile:()=>false}])
+   assert.throws(()=>verifyInitialNamespacePin({...x,witness:{...w,stat:{...w.stat,...change}}}));
+ for(const change of [{bootId:"bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee"},{pidNamespace:"pid:[44]"},{userNamespace:"user:[44]"},{pid1StartTime:"101"},{uidMap:"0 0 65536"},{overflowUid:65533}])
+   assert.throws(()=>verifyInitialNamespacePin({...x,context:{...x.context,...change}}));
+ for(const change of [{dev:5},{ino:12},{name:"net:[12]"}])
+   assert.throws(()=>verifyInitialNamespacePin({...x,witness:{...w,record:{...w.record,initial:{...w.record.initial,...change}}}}));
+ for(const change of [{mountinfo:mount("net:[12]")},{fsType:0xef53},{pin:{...x.pin,mode:0o644}},{pin:{...x.pin,uid:1000}},{directories:[dir(),dir(),dir(1000)]}])
+   assert.throws(()=>verifyInitialNamespacePin({...x,...change}));
+ assert.doesNotThrow(()=>verifyWorkerQualificationEvidence(policy,{...receipt(),initSource:"operator-pin+root-witness"},123,{}));
+});
