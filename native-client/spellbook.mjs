@@ -11,7 +11,7 @@ import {report,STATUS} from "./rules-compliance.mjs";
 // Distinct exact sources sharing an identifier are not interchangeable. No pack ranking.
 import { installAdvancementDriver } from "./advancement-driver.mjs";
 import { recoverSpellbook, recoverySource } from "./recovery.mjs";
-import {reviewedSpellCandidate,checkReviewedSpell,nativeCatalogueRevision,sourceRefusal,checkRuntimeOwned,assertRuntimeSource,exactOwnedRef} from "./source-policy.mjs";
+import {runtimeSpellCandidate,spellCatalogueRequired,checkReviewedSpell,nativeCatalogueRevision,sourceRefusal,checkRuntimeOwned,assertRuntimeSource,exactOwnedRef} from "./source-policy.mjs";
 
 const FULL_LIST = new Set(["cleric", "druid", "paladin", "ranger"]);
 const ident = entry => entry.system?.identifier;
@@ -63,26 +63,34 @@ async function planClass(actor, identifier, cls, choices) {
   plan.max_spell_level=maxLevel;
 
   // The registry indexes packs with default fields: add the ones read here (dnd5e's own pack index API).
-  const packs = new Set([...list.uuids].map(u => foundry.utils.parseUuid(u)?.collection).filter(Boolean));
+  const packs = new Set([...list.uuids].map(u => foundry.utils.parseUuid(u)?.collection).filter(pack=>pack?.testUserPermission?.(game.user,"OBSERVER")));
   for (const pack of packs) await pack.getIndex?.({ fields: ["system.level", "system.identifier", "system.school", "system.source", "flags.plutonium.source"] });
-  const admitted=[];
+  const admitted=[], excluded=new Set(), unresolved=new Set();
   for (const uuid of new Set(list.uuids)) {
-    if(!reviewedSpellCandidate(uuid))continue;
+    if(!runtimeSpellCandidate(uuid))continue;
     const pack=game.packs.get(uuid.split(".").slice(1,3).join("."));
     if(!pack?.testUserPermission?.(game.user,"OBSERVER"))continue;
     const entry=fromUuidSync(uuid);
     if (!entry || entry.uuid!==uuid || entry.type !== "spell" || !ident(entry)) continue;
     const source = await fromUuid(uuid);
-    if (!source || source.uuid !== uuid || !source.testUserPermission(game.user,"OBSERVER") || (await checkReviewedSpell(source,uuid,game.user)).blocking) continue;
+    if (!source || source.uuid !== uuid || !source.testUserPermission(game.user,"OBSERVER")) continue;
+    const proof=await checkReviewedSpell(source,uuid,game.user);
     // The full document, not the pack index, supplies the presented identifier and level.
     if(ident(source)!==ident(entry)||source.system?.level!==entry.system?.level) {
       plan.unverified.push("Native spell index and resolved document disagree");continue;
+    }
+    if(proof.blocking){
+      // A visible, exact known-policy exclusion is not a missing selectable option.
+      // Unknown or contradictory metadata is not evidence of exclusion.
+      if(!spellCatalogueRequired()&&["spell_book_not_allowed","source_legacy_edition"].includes(proof.code))excluded.add(ident(source));
+      else unresolved.add(ident(source));
+      continue;
     }
     admitted.push(source);
   }
   const {candidates,ambiguous}=indexVerifiedSpellOptions(admitted);
   if(ambiguous.size) plan.unverified.push(`${ambiguous.size} spell identifiers have multiple exact admitted sources; operator must reconcile native list membership`);
-  const unlinked = [...list.identifiers].filter(id => !candidates.has(id)).length;
+  const unlinked = [...list.identifiers].filter(id => !candidates.has(id)&&(!excluded.has(id)||unresolved.has(id))).length;
   if (unlinked) plan.unverified.push(`${unlinked} native spell list identifiers lack verified and visible options; source coverage incomplete`);
   const ordinaryClassSpells = actor.itemTypes.spell.filter(s => s.system.sourceItem === `class:${identifier}` && !s.flags?.dnd5e?.advancementOrigin);
   // A grant (including always-prepared spells) must not silently satisfy an ordinary
@@ -162,7 +170,7 @@ export async function runSpellbook({ actorId, choices = {}, apply = false, recov
 export async function spellbookFor(actor, choices = {}, apply = false, record = null, {initialBuild=false,wizardCeilings=null}={}) {
   if (actor.type !== "character") throw new Error("The native spellbook applies to characters");
   await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
-  if(Object.keys(actor.spellcastingClasses).length&&!nativeCatalogueRevision())return sourceRefusal({code:"approved_spell_catalogue_missing",status:"NON_VERIFIABLE",blocking:true});
+  if(Object.keys(actor.spellcastingClasses).length&&spellCatalogueRequired()&&!nativeCatalogueRevision())return sourceRefusal({code:"approved_spell_catalogue_missing",status:"NON_VERIFIABLE",blocking:true});
   for(const owned of actor.itemTypes.spell??[]){
     const proof=await checkRuntimeOwned(owned,game.user,fromUuid,"spells");
     if(proof.blocking)return sourceRefusal(proof);

@@ -562,7 +562,7 @@ test("blocked projection preserves supported view drift instead of comparing onl
  assert.equal(second.runtimeAdmission,false);
 });
 
-import {validateSourceMode} from "../native-client/source-policy.mjs";
+import {validateSourceMode,runtimeSpellCandidate,spellCatalogueRequired} from "../native-client/source-policy.mjs";
 test("ordinary native mode accepts only exact visible non-spell 2024 sources without claiming certification",async t=>{
  const user={id:"u",role:1},pack={documentName:"Item",testUserPermission:()=>true};
  const runtime={user,world:{id:"world"},packs:new Map([["synthetic.items",pack]])};
@@ -608,4 +608,50 @@ test("ordinary native mode accepts only exact visible non-spell 2024 sources wit
  assert.throws(()=>validateSourceMode("anything"),/Invalid/);
  assert.throws(()=>setNativeCatalogue(null,"world",identity,"anything"),/Invalid/);
  assert.equal((await checkRuntimeSource(doc,uuid,user,"sources","class",runtime)).blocking,true);
+});
+
+test("declared spells use the exact installed source, not a catalogue or an inferred book",async t=>{
+ const user={id:"u",role:1},pack={documentName:"Item",testUserPermission:()=>true};
+ const runtime={user,world:{id:"world"},packs:new Map([["synthetic.items",pack]])};
+ const identity={userId:"u",role:1,worldId:"world",profileDigest:"a".repeat(64)};
+ const doc={uuid,pack:"synthetic.items",id,type:"spell",system:{identifier:"synthetic",level:1},
+  _source:{_id:id,type:"spell",system:{source:{rules:"2024",book:"XPHB"},identifier:"synthetic",level:1}},testUserPermission:()=>true};
+ const original=globalThis.game;globalThis.game=runtime;
+ t.after(()=>{globalThis.game=original;setNativeCatalogue(null,"world");});
+ const check=(d=doc,domain="spells",type="spell")=>checkRuntimeSource(d,uuid,user,domain,type,runtime);
+ setNativeCatalogue(null,"world",identity);
+ assert.equal(spellCatalogueRequired(),true);assert.equal(runtimeSpellCandidate(uuid),false);
+ assert.equal((await check()).blocking,true);
+ setNativeCatalogue(null,"world",identity,"native-declared");
+ assert.equal(spellCatalogueRequired(),false);assert.equal(runtimeSpellCandidate(uuid),true);
+ assert.equal(runtimeSpellCandidate("Actor.x.Item.y"),false);
+ for(const book of ["XPHB","FRHoF","AU","EFA"]){
+  const d={...doc,_source:{...doc._source,system:{...doc._source.system,source:{rules:"2024",book}}}};
+  for(const domain of ["sources","grants","equipment","imports","spells"]){
+   const evidence=await check(d,domain);
+   assert.equal(evidence.blocking,false);assert.equal(evidence.declaredBook,book);
+   assert.equal(evidence.certified,false);assert.equal(evidence.runtimeAdmission,false);
+  }
+ }
+ for(const book of ["FRAiF","WoW","SRD 5.2","unknown",""]){
+  const d={...doc,_source:{...doc._source,system:{...doc._source.system,source:{rules:"2024",book}}}};
+  assert.equal((await check(d)).blocking,true);
+ }
+ for(const d of [
+  {...doc,flags:{plutonium:{source:"FRAiF"}}},
+  {...doc,_source:{...doc._source,flags:{plutonium:{source:"AU"}}}},
+  {...doc,system:{...doc.system,source:{rules:"2014"}}},
+  {...doc,uuid:"wrong"},{...doc,id:"BBBBBBBBBBBBBBBB"},{...doc,testUserPermission:()=>false},
+  {...doc,pack:"other.items"}
+ ])assert.equal((await check(d)).blocking,true);
+ pack.testUserPermission=()=>false;assert.equal((await check()).blocking,true);
+ pack.testUserPermission=()=>true;
+ runtime.world.id="wrong";assert.equal((await check()).blocking,true);runtime.world.id="world";
+ assert.equal((await check(doc,"spells","feat")).blocking,true);
+ const owned={type:"spell",isOwner:true,_stats:{compendiumSource:uuid},system:doc.system,_source:structuredClone(doc._source)};
+ assert.equal((await checkRuntimeOwned(owned,user,async()=>doc,"spells")).blocking,false);
+ owned._source.system.level=2;
+ assert.equal((await checkRuntimeOwned(owned,user,async()=>doc,"spells")).blocking,true);
+ setNativeCatalogue(null,"world",identity,"certified");
+ assert.equal((await check()).blocking,true,"no automatic fallback after certified refusal");
 });

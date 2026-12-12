@@ -217,8 +217,9 @@ const visibleDoc=(ref,type,book="XPHB",over={})=>({
   system:{identifier:"test",level:1},testUserPermission:u=>u?.id==="owner",...over
 });
 test("shared admission: exact caller-visible source, raw edition, campaign only for spells",()=>{
-  for(const book of ["XPHB","FRHoF","FRAiF","AU","EFA"])
+  for(const book of ["XPHB","FRHoF","AU","EFA"])
     assert.equal(admitDocument(visibleDoc(spellRef("a"),"spell",book),spellRef("a"),owner).status,S.OK);
+  assert.equal(admitDocument(visibleDoc(spellRef("a"),"spell","FRAiF"),spellRef("a"),owner).status,S.FAIL);
   const wow=visibleDoc(spellRef("w"),"spell","WoW");
   assert.equal(admitDocument(wow,wow.uuid,owner).status,S.FAIL);
   assert.equal(admitDocument({...wow,type:"feat"},wow.uuid,owner).status,S.OK);
