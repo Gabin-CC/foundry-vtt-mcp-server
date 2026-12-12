@@ -292,3 +292,21 @@ test("closing a transaction during asynchronous journal preparation cannot trans
   assert.equal(writes,0);
   assert.equal((await receipts(dir)).length,1);
 }));
+
+test("another OS process sharing the receipt directory cannot send a concurrent mutation",async()=>withReceiptDir(async dir=>{
+  const {execFile}=await import("node:child_process");
+  const {promisify}=await import("node:util");
+  const run=promisify(execFile);
+  const moduleUrl=new URL("../src/world-transaction.mjs",import.meta.url).href;
+  const session={world:{id:"world"},userId:"owner",session:"cookie",user:{role:1}};
+  await withWorldTransaction(()=>withMutationTransport(session,"parent",async()=>{
+    const source=`import {withWorldTransaction,withMutationTransport} from ${JSON.stringify(moduleUrl)};
+      try { await withWorldTransaction(()=>withMutationTransport({world:{id:"world"},userId:"another"},"child",async()=>{console.log("WRITE");})); }
+      catch(e) { console.log(e.message); }`;
+    const {stdout}=await run(process.execPath,["--input-type=module","-e",source],{env:{...process.env,SNAPSHOT_DIR:dir},timeout:10000});
+    assert.match(stdout,/Unresolved MCP mutation receipt/);
+    assert.doesNotMatch(stdout,/WRITE/);
+    return true;
+  }));
+  assert.deepEqual(await receipts(dir),[]);
+}));
