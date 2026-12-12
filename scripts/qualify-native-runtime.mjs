@@ -10,7 +10,7 @@ import {assertRuntimeCompatibility} from "../native-client/runtime-compatibility
 
 const origin="http://127.0.0.1:30001",worldId="mcp-test-native-first";
 const report={schema:"native-runtime-qualification-v1",status:"BLOCKED",node:process.versions.node,
-  samples:[],bootWrites:"NOT RUN — independent operator evidence required",realParity:"NOT RUN"};
+  samples:[],workerObservation:"NOT RUN",bootWrites:"NOT RUN — independent operator evidence required",realParity:"NOT RUN"};
 let child,exit,output,interrupted=false,stage="input";
 const stop=()=>{if(child&&child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");};
 function interrupt(){interrupted=true;stop();}
@@ -29,7 +29,7 @@ async function run(){
     connection.worldId!==worldId||connection.coreVersion!=="14.371"||connection.role!==4||
     typeof connection.session!=="string"||!connection.session||
     !Array.isArray(connection.modules)||connection.modules.some(x=>typeof x!=="string")||
-    !connection.modules.includes("babele")||!connection.qualification||! /^[A-Za-z0-9]{16}$/.test(actorId))
+    !connection.modules.includes("babele")||!connection.qualification||typeof actorId!=="string"||! /^[A-Za-z0-9]{16}$/.test(actorId))
    throw Error("Exact private staging session, Babele and fixture ID required");
  validateQualificationConnection(connection.qualification,connection);
  if(connection.qualification.worldId!==worldId)throw Error("Wrong staging world");
@@ -65,7 +65,7 @@ async function run(){
    return response;
  };
  const boot=await send("cold_boot",{bootOnly:true});
- if(boot.result?.ready!==true)throw Error("Missing boot acknowledgement");
+ if(boot.result?.ready!==true||boot.result.metrics?.babeleReady!==true||boot.result.metrics.babeleVersion!=="2.9.1")throw Error("Missing exact Babele boot acknowledgement");
  report.bootMetrics=boot.result.metrics;
  for(let i=1;i<=3;i++){
    const sheet=await send("warm_sheet_"+i,{request:{kind:"action",action:"sheet",actorId}});
@@ -73,10 +73,10 @@ async function run(){
      throw Error("Read-only completion not observed");
    report.samples.at(-1).database_calls=sheet.completion.database_calls;
  }
- report.status="OBSERVED"; // Never PASS: independent boot-write and parity evidence is separate.
+ report.workerObservation="PASS"; // Overall remains BLOCKED until independent boot-write evidence and review.
 }
 try{await run();}
-catch(error){report.status=interrupted?"BLOCKED":"BLOCKED";report.failure={phase:stage,reason:["timeout","transport","worker refusal","interrupted"].includes(error.message)?error.message:"precondition or verification refused"};process.exitCode=2;}
+catch(error){report.status="BLOCKED";report.workerObservation=child&&!interrupted?"FAIL":"BLOCKED";report.failure={phase:stage,reason:["timeout","transport","worker refusal","interrupted"].includes(error.message)?error.message:"precondition or verification refused"};process.exitCode=2;}
 finally{
  stop();
  if(exit){
@@ -87,5 +87,5 @@ finally{
  }
  if(output){try{await output.writeFile(JSON.stringify(report,null,2)+"\n");await output.sync();}finally{await output.close();}}
  process.off("SIGINT",interrupt);process.off("SIGTERM",interrupt);
- console.log("Private runtime diagnostic: "+report.status+"; no certification or boot-write proof claimed.");
+ console.log("Private runtime diagnostic: "+report.status+"; worker observation "+report.workerObservation+"; no certification or boot-write proof claimed.");
 }
