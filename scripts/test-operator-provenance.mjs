@@ -569,6 +569,7 @@ test("ordinary native mode accepts only exact visible non-spell 2024 sources wit
  const identity={userId:"u",role:1,worldId:"world",profileDigest:"a".repeat(64)};
  const doc={uuid,pack:"synthetic.items",type:"class",system:{identifier:"synthetic"},
   _source:{_id:id,type:"class",system:{source:{rules:"2024"}}},testUserPermission:()=>true};
+ attachSyntheticSocket(runtime,[doc]);
  t.after(()=>setNativeCatalogue(null,"world"));
  setNativeCatalogue(null,"world",identity);
  assert.equal((await checkRuntimeSource(doc,uuid,user,"sources","class",runtime)).blocking,true);
@@ -616,6 +617,7 @@ test("declared spells use the exact installed source, not a catalogue or an infe
  const identity={userId:"u",role:1,worldId:"world",profileDigest:"a".repeat(64)};
  const doc={uuid,pack:"synthetic.items",id,type:"spell",system:{identifier:"synthetic",level:1},
   _source:{_id:id,type:"spell",system:{source:{rules:"2024",book:"XPHB"},identifier:"synthetic",level:1}},testUserPermission:()=>true};
+ const server=attachSyntheticSocket(runtime,[doc]);
  const original=globalThis.game;globalThis.game=runtime;
  t.after(()=>{globalThis.game=original;setNativeCatalogue(null,"world");});
  const check=(d=doc,domain="spells",type="spell")=>checkRuntimeSource(d,uuid,user,domain,type,runtime);
@@ -627,12 +629,14 @@ test("declared spells use the exact installed source, not a catalogue or an infe
  assert.equal(runtimeSpellCandidate("Actor.x.Item.y"),false);
  for(const book of ["XPHB","FRHoF","AU","EFA"]){
   const d={...doc,_source:{...doc._source,system:{...doc._source.system,source:{rules:"2024",book}}}};
+  server.set(uuid,structuredClone(d._source));
   for(const domain of ["sources","grants","equipment","imports","spells"]){
    const evidence=await check(d,domain);
    assert.equal(evidence.blocking,false);assert.equal(evidence.declaredBook,book);
    assert.equal(evidence.certified,false);assert.equal(evidence.runtimeAdmission,false);
   }
  }
+ server.set(uuid,structuredClone(doc._source));
  for(const book of ["FRAiF","WoW","SRD 5.2","unknown",""]){
   const d={...doc,_source:{...doc._source,system:{...doc._source.system,source:{rules:"2024",book}}}};
   assert.equal((await check(d)).blocking,true);
@@ -682,4 +686,48 @@ test("declared native registry discovery is exact, permission-scoped, and indepe
  result=await check([a],["wrong"]);assert.equal(result.disagreement,1);
  result=await check([a],["allowed","missing"]);assert.equal(result.unlinked,1);
  rows.set(a.uuid,duplicate);result=await check([a],["allowed"]);assert.equal(result.unresolved,1);assert.equal(result.candidates.size,0);
+});
+
+test("declared use observes a fresh authenticated raw source and refuses identity, metadata or ownership drift",async t=>{
+ const user={id:"u",role:1},pack={documentName:"Item",testUserPermission:()=>true};
+ const runtime={user,world:{id:"world"},packs:new Map([["synthetic.items",pack]])};
+ const identity={userId:"u",role:1,worldId:"world",profileDigest:"a".repeat(64)};
+ const doc={uuid,pack:"synthetic.items",id,type:"spell",system:{identifier:"synthetic",level:1},
+  _source:{_id:id,type:"spell",_stats:{modifiedTime:1},system:{source:{rules:"2024",book:"XPHB"},identifier:"synthetic",level:1}},testUserPermission:()=>true};
+ const original=globalThis.game;globalThis.game=runtime;
+ t.after(()=>{globalThis.game=original;setNativeCatalogue(null,"world");});
+ const server=attachSyntheticSocket(runtime,[doc]), socket=runtime.socket, emit=socket.emit;
+ let reads=0;
+ socket.emit=function(...args){reads++;return emit.apply(this,args);};
+ setNativeCatalogue(null,"world",identity,"native-declared");
+ const {checkSpellDiscovery}=await import("../native-client/source-policy.mjs");
+ const check=()=>checkRuntimeSource(doc,uuid,user,"spells","spell",runtime);
+ assert.equal((await checkSpellDiscovery(doc,uuid,user,runtime)).scope,"candidate_discovery_only");
+ assert.equal(reads,0);
+ assert.equal((await check()).scope,"caller_raw_identity_and_declared_metadata_observed_not_cas");
+ assert.equal(reads,1);
+ for(const modify of [
+  x=>x.system.source.rules="2014",x=>x.system.source.book="EFA",x=>x.system.source.book="WoW",
+  x=>x.system.level=2,x=>x.type="feat",x=>x._stats.modifiedTime=2,x=>x.system.identifier="other"
+ ]){
+  const raw=structuredClone(doc._source);modify(raw);server.set(uuid,raw);
+  assert.equal((await check()).blocking,true);
+ }
+ server.delete(uuid);assert.equal((await check()).blocking,true);server.set(uuid,structuredClone(doc._source));
+ socket.emit=function(event,request,ack){return emit.call(this,event,request,response=>{pack.testUserPermission=()=>false;ack(response);});};
+ assert.equal((await check()).blocking,true);pack.testUserPermission=()=>true;
+ socket.emit=function(event,request,ack){return emit.call(this,event,request,response=>{doc.testUserPermission=()=>false;ack(response);});};
+ assert.equal((await check()).blocking,true);doc.testUserPermission=()=>true;
+ socket.emit=emit;
+ const owned={type:"spell",isOwner:true,_stats:{compendiumSource:uuid},system:doc.system,_source:structuredClone(doc._source)};
+ assert.equal((await checkRuntimeOwned(owned,user,async()=>doc,"spells")).blocking,false);
+ assert.equal((await checkRuntimeOwned(owned,user,async()=>{owned.isOwner=false;return doc;},"spells")).blocking,true);
+ owned.isOwner=true;
+ assert.equal((await checkRuntimeOwned(owned,user,async()=>{owned._stats.compendiumSource="Compendium.synthetic.items.Item.BBBBBBBBBBBBBBBB";return doc;},"spells")).blocking,true);
+ owned._stats.compendiumSource=uuid;
+ socket.emit=function(event,request,ack){return emit.call(this,event,request,response=>{owned.isOwner=false;ack(response);});};
+ assert.equal((await checkRuntimeOwned(owned,user,async()=>doc,"spells")).blocking,true);
+ owned.isOwner=true;socket.emit=emit;
+ setNativeCatalogue(null,"world",identity,"certified");
+ assert.equal((await check()).blocking,true);
 });

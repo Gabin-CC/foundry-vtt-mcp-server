@@ -11,7 +11,7 @@ import {report,STATUS} from "./rules-compliance.mjs";
 // Distinct exact sources sharing an identifier are not interchangeable. No pack ranking.
 import { installAdvancementDriver } from "./advancement-driver.mjs";
 import { recoverSpellbook, recoverySource } from "./recovery.mjs";
-import {runtimeSpellCandidate,spellCatalogueRequired,checkReviewedSpell,nativeCatalogueRevision,sourceRefusal,checkRuntimeOwned,assertRuntimeSource,exactOwnedRef} from "./source-policy.mjs";
+import {runtimeSpellCandidate,spellCatalogueRequired,checkSpellDiscovery,checkReviewedSpell,nativeCatalogueRevision,sourceRefusal,checkRuntimeOwned,assertRuntimeSource,exactOwnedRef} from "./source-policy.mjs";
 
 const FULL_LIST = new Set(["cleric", "druid", "paladin", "ranger"]);
 const ident = entry => entry.system?.identifier;
@@ -64,7 +64,7 @@ export async function collectSpellSourceOptions(list,{runtime=globalThis.game,re
        (certified&&(id!==ident(entry)||source.system.level!==entry.system?.level))){
       disagreement++;continue;
     }
-    const proof=await checkReviewedSpell(source,uuid,runtime.user,runtime);
+    const proof=await checkSpellDiscovery(source,uuid,runtime.user,runtime);
     if(proof.blocking){
       if(!certified&&["spell_book_not_allowed","source_legacy_edition"].includes(proof.code)&&!proof.contradictory)excluded.add(id);
       else if(!certified)pending.add(id);

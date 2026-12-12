@@ -3,7 +3,7 @@ import {STATUS,report} from "./rules-compliance.mjs";
 import {spellBookDeclaration} from "./rules-admission.mjs";
 import {checkRawItemProof,rawItemDigest} from "./workspace-proof-preflight.mjs";
 import {nativeValueDigest,NATIVE_VALUE_FORMAT} from "./native-projection-values.mjs";
-import {verifyNativeObservation} from "./native-projection-proof.mjs";
+import {verifyNativeObservation,readServerItem} from "./native-projection-proof.mjs";
 const OLD=new Set(["dnd5e.classes","dnd5e.subclasses","dnd5e.races","dnd5e.backgrounds","dnd5e.classfeatures","dnd5e.spells","dnd5e.items","dnd5e.monsterfeatures"]);
 const UUID=/^Compendium\.([^.]+)\.([^.]+)\.Item\.([A-Za-z0-9]{16})$/;
 const SHA=/^[a-f0-9]{64}$/;
@@ -90,10 +90,45 @@ function checkDeclaredNative(doc,uuid,user,domain,runtime,expectedType){
  return diagnostic("native_source_declared",STATUS.OK,{scope:"exact_installed_identity_and_declared_metadata_only",
   ...(book?{declaredBook:book.observed}:{}),runtimeAdmission:false,certified:false,sourceMode:"native-declared"});
 }
+// One authenticated caller read at the operation boundary; no catalogue, digest,
+// triple projection or publisher equivalence is required in declared mode.
+// The server read detects observed identity/metadata drift, not an external
+// concurrent update after the read (there is no compare-and-swap).
+async function checkDeclaredAtUse(doc,uuid,user,domain,runtime,expectedType){
+ const initial=checkDeclaredNative(doc,uuid,user,domain,runtime,expectedType);
+ if(initial.blocking)return initial;
+ const identity=boundIdentity, m=UUID.exec(uuid), type=doc.type;
+ let raw;
+ try{raw=await readServerItem(runtime,user,uuid);}catch{return diagnostic("native_source_current_read_unverified");}
+ if(sourceMode!=="native-declared"||boundIdentity!==identity)return diagnostic("source_context_changed");
+ const after=checkDeclaredNative(doc,uuid,user,domain,runtime,expectedType);
+ if(after.blocking)return after;
+ const local=doc._source;
+ if(raw?._id!==m[3]||raw.type!==type||doc.type!==type||raw.system?.source?.rules!=="2024"||
+    (raw._stats?.modifiedTime??null)!==(local._stats?.modifiedTime??null)||
+    (raw.system?.identifier??null)!==(local.system?.identifier??null)||
+    (type==="spell"&&raw.system?.level!==local.system?.level))
+  return diagnostic("native_source_current_metadata_changed",STATUS.FAIL);
+ if(type==="spell"){
+  const declared=spellBookDeclaration({_source:raw});
+  if(declared.blocking)return declared;
+  if(declared.observed!==after.declaredBook||initial.declaredBook!==after.declaredBook)
+   return diagnostic("native_source_current_book_changed",STATUS.FAIL);
+ }
+ return {...after,scope:"caller_raw_identity_and_declared_metadata_observed_not_cas"};
+}
+// Discovery can inspect a resolved native document without multiplying raw
+// socket reads across the entire spell registry. No discovered option is
+// sufficient to mutate; actual use always goes through checkRuntimeSource.
+export function checkSpellDiscovery(doc,uuid,user,runtime=globalThis.game){
+ if(sourceMode==="certified")return checkRuntimeSource(doc,uuid,user,"spells","spell",runtime);
+ const result=checkDeclaredNative(doc,uuid,user,"spells",runtime,"spell");
+ return result.blocking?result:{...result,scope:"candidate_discovery_only"};
+}
 // Each admission reads the server using the caller session. Index-only data cannot qualify.
 export async function checkRuntimeSource(doc,uuid,user,domain="sources",expectedType,runtime=globalThis.game){
   if(sourceMode==="native-declared")
-    return checkDeclaredNative(doc,uuid,user,domain,runtime,expectedType);
+    return checkDeclaredAtUse(doc,uuid,user,domain,runtime,expectedType);
   const result=await checkOne(doc,uuid,user,domain,runtime,expectedType);
   if(result.blocking)return result;
   const e=approved.get(uuid);
@@ -150,11 +185,16 @@ export function checkOwnedSpellMechanics(item,source,{typed=false}={}){
  catch{return false;}
 }
 export async function checkRuntimeOwned(item,user,resolve,domain="sources",{spellMechanicsRequired=true}={}){
- const uuid=exactOwnedRef(item);
- if(!uuid||!item?.isOwner)return diagnostic("embedded_source_or_permission_unverified");
+ const uuid=exactOwnedRef(item),type=item?.type,id=item?.id,parent=item?.parent;
+ const stillOwned=()=>uuid&&item?.isOwner&&item.type===type&&item.id===id&&item.parent===parent&&exactOwnedRef(item)===uuid&&
+  (typeof item.testUserPermission!=="function"||item.testUserPermission(user,"OWNER"))&&
+  (!id||typeof parent?.items?.get!=="function"||parent.items.get(id)===item);
+ if(!stillOwned())return diagnostic("embedded_source_or_permission_unverified");
  let doc;try{doc=await resolve(uuid);}catch{}
- const d=await checkRuntimeSource(doc,uuid,user,domain,item.type);
+ if(!stillOwned())return diagnostic("embedded_source_or_permission_changed");
+ const d=await checkRuntimeSource(doc,uuid,user,domain,type);
  if(d.blocking)return d;
+ if(!stillOwned())return diagnostic("embedded_source_or_permission_changed");
  if(item.system?.identifier!==doc.system?.identifier||
     (item.type==="spell"&&(item.system?.level!==doc.system?.level||(spellMechanicsRequired&&!checkOwnedSpellMechanics(item,doc,{typed:sourceMode==="native-declared"||approved.get(uuid)?.nativeProjection?.valueFormat===NATIVE_VALUE_FORMAT})))))
    return diagnostic("embedded_mechanics_unverified",STATUS.UNKNOWN);
