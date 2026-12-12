@@ -15,38 +15,48 @@ export function canonicalRef(uuid, redirects = globalThis.CONFIG?.compendium?.uu
 const LEGACY = new Set(["dnd5e.classes","dnd5e.subclasses","dnd5e.races","dnd5e.backgrounds",
   "dnd5e.classfeatures","dnd5e.spells","dnd5e.items","dnd5e.monsterfeatures"]);
 const BOOKS = new Map([
-  ["xphb","XPHB"],["phb 2024","XPHB"],["phb'24","XPHB"],["player's handbook 2024","XPHB"],
+  ["xphb","XPHB"],["phb 2024","XPHB"],["phb'24","XPHB"],["player's handbook 2024","XPHB"],["players handbook 2024","XPHB"],
   ["frhof","FRHoF"],["forgotten realms: heroes of faerun","FRHoF"],["forgotten realms: heroes of faerûn","FRHoF"],
   ["fraif","FRAiF"],["forgotten realms: adventures in faerun","FRAiF"],["forgotten realms: adventures in faerûn","FRAiF"],
   ["au","AU"],["arcana unleashed","AU"],["efa","EFA"],["eberron: forge of the artificer","EFA"],
-  ["wow","WoW"],["world of warcraft","WoW"],["d&d: world of warcraft gameplay expansion","WoW"]
+  ["wow","WoW"],["world of warcraft","WoW"],["d&d: world of warcraft gameplay expansion","WoW"],
+  ["xdmg","XDMG"],["dmg 2024","XDMG"],["xmm","XMM"],["mm 2025","XMM"],
+  ["abh","ABH"],["astarion's book of hungers","ABH"],["lfl","LFL"],["lorwyn: first light","LFL"],
+  ["srd","SRD"],["srd 5.2","SRD"],["srd 5.2.1","SRD"]
 ]);
 const normalize = x => typeof x === "string" ? x.trim().toLowerCase().replace(/[’`]/g,"'") : "";
 export const issue = (code,status,rule=SOURCE,extra={}) => ({code,status,rule,
   severity:status===S.FAIL?"error":status===S.OK?"info":"unverified",blocking:status!==S.OK,...extra});
 const bookOf = x => BOOKS.get(normalize(x));
+export const ALLOWED_SPELL_BOOKS = Object.freeze(["XPHB","FRHoF","AU","EFA"]);
 export function spellBookDeclaration(doc) {
   const raw = doc?._source?.system?.source ?? {};
-  const code = doc?.flags?.plutonium?.source;
-  const labels = [raw.book,code].filter(x=>normalize(x));
-  const mapped = labels.map(x => doc?.pack==="dnd5e.spells24" && /^srd(?:\s*5\.2(?:\.1)?)?$/i.test(x) ? "XPHB" : bookOf(x));
-  // Known excluded source wins over contradictory metadata. Never silently pick a friendly label.
-  if (mapped.includes("WoW")) return issue("spell_book_not_allowed",S.FAIL,"Vecna spell source policy");
-  if (mapped.some(x=>!x) || new Set(mapped).size>1) return issue("spell_book_ambiguous",S.UNKNOWN,"Vecna spell source policy");
-  // The explicitly enumerated 2024 system spell pack carries SRD 5.2 content.
-  if (!mapped.length && doc?.pack==="dnd5e.spells24") return issue("spell_book_declared",S.OK,"Vecna spell source policy",{observed:"XPHB",scope:"declaration_only"});
-  if (mapped.length && ["XPHB","FRHoF","FRAiF","AU","EFA"].includes(mapped[0]))
+  const labels = [raw.book, doc?._source?.flags?.plutonium?.source,
+    doc?.system?.source?.book, doc?.flags?.plutonium?.source];
+  // Empty fields are absent. Malformed or unknown nonempty fields are not ignored.
+  const present = labels.filter(x => x !== undefined && x !== null && !(typeof x === "string" && !x.trim()));
+  const mapped = present.map(bookOf);
+  // A known excluded book wins even if another field claims an allowed book.
+  if (mapped.some(x => x && !ALLOWED_SPELL_BOOKS.includes(x)))
+    return issue("spell_book_not_allowed",S.FAIL,"Vecna spell source policy",{contradictory:mapped.some(x=>!x)||new Set(mapped).size>1});
+  if (mapped.some(x=>!x) || new Set(mapped).size>1)
+    return issue("spell_book_ambiguous",S.UNKNOWN,"Vecna spell source policy");
+  // The actual raw document must identify its book. A pack name, SRD label or
+  // prepared-only metadata does not establish membership in the four books.
+  if (![raw.book,doc?._source?.flags?.plutonium?.source].some(x=>bookOf(x)))
+    return issue("spell_book_unverified",S.UNKNOWN,"Vecna spell source policy");
+  if (mapped.length)
     return issue("spell_book_declared",S.OK,"Vecna spell source policy",{observed:mapped[0],scope:"declaration_only"});
   return issue("spell_book_unverified",S.UNKNOWN,"Vecna spell source policy");
 }
 export function admitDocument(doc, requested, user, expectedType) {
-  if (!UUID.test(requested??"") || !doc?.pack || doc.uuid!==canonicalRef(requested) ||
+  if (!UUID.test(requested??"") || doc?.pack!==requested.split(".").slice(1,3).join(".") || doc.uuid!==requested ||
       !doc.testUserPermission?.(user,"OBSERVER"))
     return report([issue("source_exact_unavailable",S.UNKNOWN)]);
   const edition = doc._source?.system?.source?.rules;
-  if (LEGACY.has(doc.pack) || edition==="2014") return report([issue("source_legacy_edition",S.FAIL)]);
+  if (LEGACY.has(doc.pack) || edition==="2014" || doc.system?.source?.rules==="2014") return report([issue("source_legacy_edition",S.FAIL)]);
   if (expectedType && doc.type!==expectedType) return report([issue("source_type_mismatch",S.FAIL)]);
-  if (edition!=="2024") return report([issue("source_edition_unverified",S.UNKNOWN)]);
+  if (edition!=="2024" || (doc.system?.source?.rules && doc.system.source.rules!==edition)) return report([issue("source_edition_unverified",S.UNKNOWN)]);
   const ds=[issue("source_exact_declared",S.OK,SOURCE,{scope:"identity_and_declaration_only"})];
   if (doc.type==="spell") ds.push(spellBookDeclaration(doc));
   return report(ds);

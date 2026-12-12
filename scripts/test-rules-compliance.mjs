@@ -217,8 +217,9 @@ const visibleDoc=(ref,type,book="XPHB",over={})=>({
   system:{identifier:"test",level:1},testUserPermission:u=>u?.id==="owner",...over
 });
 test("shared admission: exact caller-visible source, raw edition, campaign only for spells",()=>{
-  for(const book of ["XPHB","FRHoF","FRAiF","AU","EFA"])
+  for(const book of ["XPHB","FRHoF","AU","EFA"])
     assert.equal(admitDocument(visibleDoc(spellRef("a"),"spell",book),spellRef("a"),owner).status,S.OK);
+  assert.equal(admitDocument(visibleDoc(spellRef("a"),"spell","FRAiF"),spellRef("a"),owner).status,S.FAIL);
   const wow=visibleDoc(spellRef("w"),"spell","WoW");
   assert.equal(admitDocument(wow,wow.uuid,owner).status,S.FAIL);
   assert.equal(admitDocument({...wow,type:"feat"},wow.uuid,owner).status,S.OK);
@@ -402,4 +403,16 @@ test("native registry redirect alone does not demonstrate exact spell membership
     assert.equal(checkClassSpell({uuid:exact,level:1,maxLevel:1,list:{uuids:new Set([alias])}}).status,S.UNKNOWN);
     assert.equal(checkClassSpell({uuid:exact,level:1,maxLevel:1,list:{uuids:new Set([exact,alias])}}).status,S.OK);
   } finally {globalThis.CONFIG=old;}
+});
+
+test("spell declarations require exact raw evidence and never infer a book from the carrying pack",()=>{
+ const ref="Compendium.dnd5e.spells24.Item."+"a".repeat(16);
+ assert.equal(admitDocument(visibleDoc(ref,"spell",""),ref,owner).blocking,true);
+ assert.equal(admitDocument(visibleDoc(ref,"spell","SRD 5.2"),ref,owner).blocking,true);
+ const codeOnly=visibleDoc(ref,"spell","",{_source:{system:{source:{rules:"2024",book:""}},flags:{plutonium:{source:"XPHB"}}}});
+ assert.equal(admitDocument(codeOnly,ref,owner).blocking,false);
+ assert.equal(admitDocument({...codeOnly,_source:{system:{source:{rules:"2024",book:""}}},flags:{plutonium:{source:"XPHB"}}},ref,owner).blocking,true);
+ assert.equal(admitDocument({...codeOnly,pack:"world.other"},ref,owner).blocking,true);
+ assert.equal(admitDocument(visibleDoc(ref,"spell","XPHB",{system:{source:{rules:"2024",book:"EFA"}}}),ref,owner).blocking,true);
+ assert.equal(admitDocument(visibleDoc(ref,"spell","XPHB",{flags:{plutonium:{source:"WoW"}}}),ref,owner).status,S.FAIL);
 });
