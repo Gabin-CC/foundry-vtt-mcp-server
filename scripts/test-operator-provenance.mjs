@@ -731,3 +731,41 @@ test("declared use observes a fresh authenticated raw source and refuses identit
  setNativeCatalogue(null,"world",identity,"certified");
  assert.equal((await check()).blocking,true);
 });
+
+test("declared import and scroll adapters enforce spell-only books before native conversion",async t=>{
+ const user={id:"u",role:4},pack={documentName:"Item",testUserPermission:()=>true};
+ const runtime={user,world:{id:"world"},packs:new Map([["synthetic.items",pack]])};
+ const identity={userId:"u",role:4,worldId:"world",profileDigest:"a".repeat(64)};
+ const make=(key,type,book)=>{
+  const id=key.repeat(16);
+  return {uuid:"Compendium.synthetic.items.Item."+id,pack:"synthetic.items",id,type,documentName:"Item",
+   system:{identifier:key,level:1},_source:{_id:id,type,system:{source:{rules:"2024",book},identifier:key,level:1}},
+   testUserPermission:()=>true};
+ };
+ const docs=[make("A","spell","XPHB"),make("B","spell","FRAiF"),make("C","spell","WoW"),
+  make("D","weapon","WoW"),make("E","equipment","FRAiF"),make("F","feat","other non-spell source")];
+ const byUuid=new Map(docs.map(d=>[d.uuid,d]));
+ attachSyntheticSocket(runtime,docs);
+ setNativeCatalogue(null,"world",identity,"native-declared");t.after(()=>setNativeCatalogue(null,"world"));
+ const {nativeSourcePolicyMetadata}=await import("../native-client/source-policy.mjs");
+ assert.deepEqual(nativeSourcePolicyMetadata(),{mode:"native-declared",spell_policy:"native-declared",
+  spell_books:["XPHB","FRHoF","AU","EFA"],spell_certification:"not_claimed",non_spell_certification:"not_claimed",
+  scope:"server_policy_configuration_not_operation_certification"});
+ const {prepareNativeItem,prepareNativeScroll}=await import("../native-client/document-imports.mjs");
+ let converted=0,scrolls=0;
+ runtime.items={fromCompendium:item=>{converted++;return {type:item.type};}};
+ const env={runtime,resolve:async uuid=>byUuid.get(uuid),config:{Item:{documentClass:{createScrollFromCompendiumSpell:async()=>{
+  scrolls++;return {type:"consumable",toObject:()=>({type:"consumable"})};
+ }}}}};
+ for(const d of [docs[0],...docs.slice(3)])assert.equal((await prepareNativeItem({sourceUuid:d.uuid},env)).type,d.type);
+ for(const d of docs.slice(1,3)){
+  await assert.rejects(prepareNativeItem({sourceUuid:d.uuid},env),/spell_book_not_allowed/);
+  await assert.rejects(prepareNativeScroll({spellUuid:d.uuid},env),/spell_book_not_allowed/);
+ }
+ assert.equal(converted,4);assert.equal(scrolls,0);
+ assert.equal((await prepareNativeScroll({spellUuid:docs[0].uuid},env)).type,"consumable");assert.equal(scrolls,1);
+ setNativeCatalogue(null,"world",identity,"certified");
+ assert.equal(nativeSourcePolicyMetadata().spell_certification,"required");
+ await assert.rejects(prepareNativeItem({sourceUuid:docs[0].uuid},env),/operator_catalogue_context_unverified/);
+ assert.equal(converted,4);
+});

@@ -1,6 +1,6 @@
 // Server-owned proof catalogue is checked in the caller's native client at each use.
 import {STATUS,report} from "./rules-compliance.mjs";
-import {spellBookDeclaration} from "./rules-admission.mjs";
+import {spellBookDeclaration,ALLOWED_SPELL_BOOKS} from "./rules-admission.mjs";
 import {checkRawItemProof,rawItemDigest} from "./workspace-proof-preflight.mjs";
 import {nativeValueDigest,NATIVE_VALUE_FORMAT} from "./native-projection-values.mjs";
 import {verifyNativeObservation,readServerItem} from "./native-projection-proof.mjs";
@@ -24,6 +24,13 @@ export function setNativeCatalogue(value,worldId,identity=null,mode="certified")
 }
 export function nativeCatalogueRevision(){return catalogue?.revision??null;}
 export function spellCatalogueRequired(){return sourceMode==="certified";}
+ // Configuration only; does not certify any operation or document.
+export function nativeSourcePolicyMetadata(){
+ const certification=spellCatalogueRequired()?"required":"not_claimed";
+ return {mode:sourceMode,spell_policy:sourceMode,spell_books:[...ALLOWED_SPELL_BOOKS],
+  spell_certification:certification,non_spell_certification:certification,
+  scope:"server_policy_configuration_not_operation_certification"};
+}
 // Discovery only: never authorizes an index row or a mutation.
 export function runtimeSpellCandidate(uuid){return sourceMode==="native-declared"?UUID.test(uuid??""):reviewedSpellCandidate(uuid);}
 export function sourceDeclaration(doc,uuid,user){
