@@ -360,3 +360,29 @@ test("damage proposal cannot cross login sessions or roles and current target ac
     assert.equal(_proposals.get(id).uncertain,undefined);
   } finally {_proposals.delete(id);}
 }));
+
+test("worker reauthorizes exact bare actors, hidden tokens and combat-scene access",async()=>{
+  const {targetDocuments}=await import("../native-client/actions.mjs");
+  const user={role:1,isGM:false};
+  const actor={documentName:"Actor",uuid:"Actor."+"a".repeat(16),name:"actor",testUserPermission:()=>false};
+  const scene={id:"s".repeat(16),active:true,testUserPermission:()=>false};
+  const token={documentName:"Token",uuid:"Scene."+scene.id+".Token."+"t".repeat(16),name:"token",parent:scene,actor,hidden:false};
+  const runtime={user,combats:[]};
+  const resolve=async uuid=>uuid===actor.uuid?actor:token;
+  const query=uuid=>targetDocuments([{uuid}],runtime,resolve);
+  await assert.rejects(query(actor.uuid),/Target unavailable/);
+  assert.equal((await query(token.uuid))[0].actor,actor);
+  await assert.rejects(query("Actor."+"z".repeat(16)),/Target unavailable/);
+  token.hidden=true;await assert.rejects(query(token.uuid),/Target unavailable/);
+  token.hidden=false;scene.active=false;await assert.rejects(query(token.uuid),/Target unavailable/);
+  runtime.combats.push({scene,testUserPermission:()=>true});
+  await assert.rejects(query(token.uuid),/Target unavailable/);
+  scene.testUserPermission=()=>true;
+  assert.equal((await query(token.uuid))[0].token,token);
+  runtime.combats[0].testUserPermission=()=>false;
+  await assert.rejects(query(token.uuid),/Target unavailable/);
+  actor.testUserPermission=()=>true;
+  assert.equal((await query(actor.uuid))[0].actor,actor);
+  runtime.user={role:4,isGM:true};token.hidden=true;
+  assert.equal((await query(token.uuid))[0].token,token);
+});
