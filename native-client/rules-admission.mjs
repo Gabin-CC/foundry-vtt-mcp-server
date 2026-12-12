@@ -19,7 +19,10 @@ const BOOKS = new Map([
   ["frhof","FRHoF"],["forgotten realms: heroes of faerun","FRHoF"],["forgotten realms: heroes of faerûn","FRHoF"],
   ["fraif","FRAiF"],["forgotten realms: adventures in faerun","FRAiF"],["forgotten realms: adventures in faerûn","FRAiF"],
   ["au","AU"],["arcana unleashed","AU"],["efa","EFA"],["eberron: forge of the artificer","EFA"],
-  ["wow","WoW"],["world of warcraft","WoW"],["d&d: world of warcraft gameplay expansion","WoW"]
+  ["wow","WoW"],["world of warcraft","WoW"],["d&d: world of warcraft gameplay expansion","WoW"],
+  ["xdmg","XDMG"],["dmg 2024","XDMG"],["xmm","XMM"],["mm 2025","XMM"],
+  ["abh","ABH"],["astarion's book of hungers","ABH"],["lfl","LFL"],["lorwyn: first light","LFL"],
+  ["srd","SRD"],["srd 5.2","SRD"],["srd 5.2.1","SRD"]
 ]);
 const normalize = x => typeof x === "string" ? x.trim().toLowerCase().replace(/[’`]/g,"'") : "";
 export const issue = (code,status,rule=SOURCE,extra={}) => ({code,status,rule,
@@ -35,19 +38,19 @@ export function spellBookDeclaration(doc) {
   const mapped = present.map(bookOf);
   // A known excluded book wins even if another field claims an allowed book.
   if (mapped.some(x => x && !ALLOWED_SPELL_BOOKS.includes(x)))
-    return issue("spell_book_not_allowed",S.FAIL,"Vecna spell source policy");
+    return issue("spell_book_not_allowed",S.FAIL,"Vecna spell source policy",{contradictory:mapped.some(x=>!x)||new Set(mapped).size>1});
   if (mapped.some(x=>!x) || new Set(mapped).size>1)
     return issue("spell_book_ambiguous",S.UNKNOWN,"Vecna spell source policy");
   // The actual raw document must identify its book. A pack name, SRD label or
   // prepared-only metadata does not establish membership in the four books.
-  if (![raw.book,doc?._source?.flags?.plutonium?.source,doc?.flags?.plutonium?.source].some(x=>bookOf(x)))
+  if (![raw.book,doc?._source?.flags?.plutonium?.source].some(x=>bookOf(x)))
     return issue("spell_book_unverified",S.UNKNOWN,"Vecna spell source policy");
   if (mapped.length)
     return issue("spell_book_declared",S.OK,"Vecna spell source policy",{observed:mapped[0],scope:"declaration_only"});
   return issue("spell_book_unverified",S.UNKNOWN,"Vecna spell source policy");
 }
 export function admitDocument(doc, requested, user, expectedType) {
-  if (!UUID.test(requested??"") || !doc?.pack || doc.uuid!==canonicalRef(requested) ||
+  if (!UUID.test(requested??"") || doc?.pack!==requested.split(".").slice(1,3).join(".") || doc.uuid!==requested ||
       !doc.testUserPermission?.(user,"OBSERVER"))
     return report([issue("source_exact_unavailable",S.UNKNOWN)]);
   const edition = doc._source?.system?.source?.rules;

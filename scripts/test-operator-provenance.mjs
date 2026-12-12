@@ -568,7 +568,7 @@ test("ordinary native mode accepts only exact visible non-spell 2024 sources wit
  const runtime={user,world:{id:"world"},packs:new Map([["synthetic.items",pack]])};
  const identity={userId:"u",role:1,worldId:"world",profileDigest:"a".repeat(64)};
  const doc={uuid,pack:"synthetic.items",type:"class",system:{identifier:"synthetic"},
-  _source:{system:{source:{rules:"2024"}}},testUserPermission:()=>true};
+  _source:{_id:id,type:"class",system:{source:{rules:"2024"}}},testUserPermission:()=>true};
  t.after(()=>setNativeCatalogue(null,"world"));
  setNativeCatalogue(null,"world",identity);
  assert.equal((await checkRuntimeSource(doc,uuid,user,"sources","class",runtime)).blocking,true);
@@ -654,4 +654,32 @@ test("declared spells use the exact installed source, not a catalogue or an infe
  assert.equal((await checkRuntimeOwned(owned,user,async()=>doc,"spells")).blocking,true);
  setNativeCatalogue(null,"world",identity,"certified");
  assert.equal((await check()).blocking,true,"no automatic fallback after certified refusal");
+});
+
+test("declared native registry discovery is exact, permission-scoped, and independent of indexes",async t=>{
+ const user={id:"u",role:1},pack={documentName:"Item",testUserPermission:()=>true,getIndex:()=>{throw Error("no index required");}};
+ const hidden={documentName:"Item",testUserPermission:()=>false,getIndex:()=>{throw Error("private index");}};
+ const runtime={user,world:{id:"world"},packs:new Map([["synthetic.items",pack],["hidden.items",hidden]])};
+ const identity={userId:"u",role:1,worldId:"world",profileDigest:"a".repeat(64)};
+ setNativeCatalogue(null,"world",identity,"native-declared");t.after(()=>setNativeCatalogue(null,"world"));
+ const {collectSpellSourceOptions}=await import("../native-client/spellbook.mjs");
+ const make=(key,identifier,book,pack="synthetic.items")=>{
+  const id=key.repeat(16);
+  return {uuid:"Compendium."+pack+".Item."+id,pack,id,type:"spell",system:{identifier,level:1},
+   _source:{_id:id,type:"spell",system:{source:{rules:"2024",book}}},testUserPermission:()=>true};
+ };
+ const a=make("A","allowed","XPHB"), b=make("B","blocked","FRAiF"), duplicate=make("C","allowed","AU"),
+  unknown=make("D","allowed","unrecognized"), privateDoc=make("E","allowed","XPHB","hidden.items");
+ const rows=new Map([a,b,duplicate,unknown,privateDoc].map(d=>[d.uuid,d]));
+ const resolve=async uuid=>{if(uuid===privateDoc.uuid)throw Error("must not resolve private pack");return rows.get(uuid);};
+ const check=(docs,ids)=>collectSpellSourceOptions({uuids:new Set(docs.map(d=>d.uuid)),identifiers:new Set(ids)},{runtime,resolve,resolveIndex:()=>{throw Error("index unavailable");}});
+ let result=await check([a,b,privateDoc],["allowed","blocked"]);
+ assert.equal(result.candidates.get("allowed").uuid,a.uuid);assert.equal(result.candidates.has("blocked"),false);
+ assert.equal(result.unlinked,0);assert.equal(result.unresolved,0);assert.equal(result.disagreement,0);
+ result=await check([a,duplicate],["allowed"]);
+ assert.equal(result.ambiguous.has("allowed"),true);assert.equal(result.candidates.has("allowed"),false);
+ result=await check([a,unknown],["allowed"]);assert.equal(result.unresolved,1);
+ result=await check([a],["wrong"]);assert.equal(result.disagreement,1);
+ result=await check([a],["allowed","missing"]);assert.equal(result.unlinked,1);
+ rows.set(a.uuid,duplicate);result=await check([a],["allowed"]);assert.equal(result.unresolved,1);assert.equal(result.candidates.size,0);
 });

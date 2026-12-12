@@ -78,7 +78,7 @@ function checkDeclaredNative(doc,uuid,user,domain,runtime,expectedType){
   return diagnostic("source_pack_permission");
  if(!["sources","grants","equipment","imports","spells"].includes(domain)||!doc.type||(domain==="spells"&&doc.type!=="spell"))
   return diagnostic("native_source_domain_unverified");
- if(doc.id!==undefined&&doc.id!==m[3]||doc._source?._id!==undefined&&doc._source._id!==m[3]||doc._source?.type!==undefined&&doc._source.type!==doc.type)
+ if((doc.id!==undefined&&doc.id!==m[3])||doc._source?._id!==m[3]||doc._source?.type!==doc.type)
   return diagnostic("source_type_or_id_mismatch",STATUS.FAIL);
  if(expectedType&&doc.type!==expectedType)return diagnostic("source_type_mismatch",STATUS.FAIL);
  const declared=sourceDeclaration(doc,uuid,user);
@@ -108,7 +108,7 @@ export async function checkRuntimeSource(doc,uuid,user,domain="sources",expected
   }
   return result;
 }
-export function checkReviewedSpell(doc,uuid,user){return checkRuntimeSource(doc,uuid,user,"spells","spell");}
+export function checkReviewedSpell(doc,uuid,user,runtime=globalThis.game){return checkRuntimeSource(doc,uuid,user,"spells","spell",runtime);}
 export async function assertRuntimeSource(doc,uuid,user,domain,expectedType,runtime){
  const d=await checkRuntimeSource(doc,uuid,user,domain,expectedType,runtime);
  if(d.blocking)throw new Error("Runtime provenance: "+d.code);

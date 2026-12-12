@@ -23,7 +23,7 @@ export function indexVerifiedSpellOptions(documents) {
   const candidates=new Map(), ambiguous=new Set();
   for(const entry of documents) {
     const id=ident(entry);
-    if(!id||!entry.uuid||entry.type!=="spell"||!Number.isInteger(entry.system?.level)) continue;
+    if(typeof id!=="string"||!id||!entry.uuid||entry.type!=="spell"||!Number.isInteger(entry.system?.level)||entry.system.level<0||entry.system.level>9) continue;
     if(ambiguous.has(id)) continue;
     const previous=candidates.get(id);
     if(previous&&(previous.uuid!==entry.uuid||previous.system.level!==entry.system.level)) {
@@ -32,6 +32,52 @@ export function indexVerifiedSpellOptions(documents) {
     candidates.set(id,entry);
   }
   return {candidates,ambiguous};
+}
+
+// Registry membership supplies the UUID, the caller-visible full document supplies
+// identity, edition and book. In declared mode no pack-index or catalogue proof is
+// necessary. A visible unresolved duplicate never silently becomes an alias.
+export async function collectSpellSourceOptions(list,{runtime=globalThis.game,resolve=globalThis.fromUuid,resolveIndex=globalThis.fromUuidSync}={}){
+  const certified=spellCatalogueRequired();
+  const admitted=[],excluded=new Set(),pending=new Set();
+  const ids=new Set(list.identifiers),packs=new Map();
+  let disagreement=0,unresolved=0;
+  for(const uuid of new Set(list.uuids)){
+    if(!runtimeSpellCandidate(uuid))continue;
+    const pack=runtime.packs.get(uuid.split(".").slice(1,3).join("."));
+    if(pack?.documentName!=="Item"||!pack.testUserPermission?.(runtime.user,"OBSERVER"))continue;
+    if(certified&&!packs.has(pack)){
+      await pack.getIndex?.({fields:["system.level","system.identifier","system.school","system.source","flags.plutonium.source"]});
+      packs.set(pack,true);
+    }
+    const entry=certified?resolveIndex?.(uuid):null;
+    if(certified&&(!entry||entry.uuid!==uuid||entry.type!=="spell"||!ident(entry)))continue;
+    let source;
+    try{source=await resolve(uuid);}catch{}
+    if(!source||source.uuid!==uuid||!source.testUserPermission?.(runtime.user,"OBSERVER")){
+      if(!certified)unresolved++;
+      continue;
+    }
+    const id=ident(source);
+    if(source.type!=="spell"||typeof id!=="string"||!id||!ids.has(id)||
+       !Number.isInteger(source.system?.level)||source.system.level<0||source.system.level>9||
+       (certified&&(id!==ident(entry)||source.system.level!==entry.system?.level))){
+      disagreement++;continue;
+    }
+    const proof=await checkReviewedSpell(source,uuid,runtime.user,runtime);
+    if(proof.blocking){
+      if(!certified&&["spell_book_not_allowed","source_legacy_edition"].includes(proof.code)&&!proof.contradictory)excluded.add(id);
+      else if(!certified)pending.add(id);
+      continue;
+    }
+    admitted.push(source);
+  }
+  const {candidates,ambiguous}=indexVerifiedSpellOptions(admitted);
+  // Exclude only a positively classified visible document; an unresolved
+  // occurrence with the same identifier still blocks selection.
+  const unlinked=[...ids].filter(id=>!candidates.has(id)&&(!excluded.has(id)||pending.has(id))).length;
+  unresolved+=pending.size;
+  return {candidates,ambiguous,unlinked,disagreement,unresolved};
 }
 
 // A missing native option never reduces a required number of choices.
@@ -62,36 +108,11 @@ async function planClass(actor, identifier, cls, choices) {
   if(!list||maxLevel===null){plan.errors.push("Native spell list or class-specific progression unavailable: "+identifier);return plan;}
   plan.max_spell_level=maxLevel;
 
-  // The registry indexes packs with default fields: add the ones read here (dnd5e's own pack index API).
-  const packs = new Set([...list.uuids].map(u => foundry.utils.parseUuid(u)?.collection).filter(pack=>pack?.testUserPermission?.(game.user,"OBSERVER")));
-  for (const pack of packs) await pack.getIndex?.({ fields: ["system.level", "system.identifier", "system.school", "system.source", "flags.plutonium.source"] });
-  const admitted=[], excluded=new Set(), unresolved=new Set();
-  for (const uuid of new Set(list.uuids)) {
-    if(!runtimeSpellCandidate(uuid))continue;
-    const pack=game.packs.get(uuid.split(".").slice(1,3).join("."));
-    if(!pack?.testUserPermission?.(game.user,"OBSERVER"))continue;
-    const entry=fromUuidSync(uuid);
-    if (!entry || entry.uuid!==uuid || entry.type !== "spell" || !ident(entry)) continue;
-    const source = await fromUuid(uuid);
-    if (!source || source.uuid !== uuid || !source.testUserPermission(game.user,"OBSERVER")) continue;
-    const proof=await checkReviewedSpell(source,uuid,game.user);
-    // The full document, not the pack index, supplies the presented identifier and level.
-    if(ident(source)!==ident(entry)||source.system?.level!==entry.system?.level) {
-      plan.unverified.push("Native spell index and resolved document disagree");continue;
-    }
-    if(proof.blocking){
-      // A visible, exact known-policy exclusion is not a missing selectable option.
-      // Unknown or contradictory metadata is not evidence of exclusion.
-      if(!spellCatalogueRequired()&&["spell_book_not_allowed","source_legacy_edition"].includes(proof.code))excluded.add(ident(source));
-      else unresolved.add(ident(source));
-      continue;
-    }
-    admitted.push(source);
-  }
-  const {candidates,ambiguous}=indexVerifiedSpellOptions(admitted);
+  const {candidates,ambiguous,unlinked,disagreement,unresolved}=await collectSpellSourceOptions(list);
   if(ambiguous.size) plan.unverified.push(`${ambiguous.size} spell identifiers have multiple exact admitted sources; operator must reconcile native list membership`);
-  const unlinked = [...list.identifiers].filter(id => !candidates.has(id)&&(!excluded.has(id)||unresolved.has(id))).length;
-  if (unlinked) plan.unverified.push(`${unlinked} native spell list identifiers lack verified and visible options; source coverage incomplete`);
+  if(unlinked) plan.unverified.push(`${unlinked} native spell list identifiers lack verified and visible options; source coverage incomplete`);
+  if(disagreement) plan.unverified.push("Native spell list/index and resolved document disagree");
+  if(unresolved) plan.unverified.push("A visible native spell source remains unresolved; exact selection is not established");
   const ordinaryClassSpells = actor.itemTypes.spell.filter(s => s.system.sourceItem === `class:${identifier}` && !s.flags?.dnd5e?.advancementOrigin);
   // A grant (including always-prepared spells) must not silently satisfy an ordinary
   // class selection. Do not equate an owned item to a new source by identifier alone.

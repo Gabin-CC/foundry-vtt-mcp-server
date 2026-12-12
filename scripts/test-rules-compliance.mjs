@@ -404,3 +404,15 @@ test("native registry redirect alone does not demonstrate exact spell membership
     assert.equal(checkClassSpell({uuid:exact,level:1,maxLevel:1,list:{uuids:new Set([exact,alias])}}).status,S.OK);
   } finally {globalThis.CONFIG=old;}
 });
+
+test("spell declarations require exact raw evidence and never infer a book from the carrying pack",()=>{
+ const ref="Compendium.dnd5e.spells24.Item."+"a".repeat(16);
+ assert.equal(admitDocument(visibleDoc(ref,"spell",""),ref,owner).blocking,true);
+ assert.equal(admitDocument(visibleDoc(ref,"spell","SRD 5.2"),ref,owner).blocking,true);
+ const codeOnly=visibleDoc(ref,"spell","",{_source:{system:{source:{rules:"2024",book:""}},flags:{plutonium:{source:"XPHB"}}}});
+ assert.equal(admitDocument(codeOnly,ref,owner).blocking,false);
+ assert.equal(admitDocument({...codeOnly,_source:{system:{source:{rules:"2024",book:""}}},flags:{plutonium:{source:"XPHB"}}},ref,owner).blocking,true);
+ assert.equal(admitDocument({...codeOnly,pack:"world.other"},ref,owner).blocking,true);
+ assert.equal(admitDocument(visibleDoc(ref,"spell","XPHB",{system:{source:{rules:"2024",book:"EFA"}}}),ref,owner).blocking,true);
+ assert.equal(admitDocument(visibleDoc(ref,"spell","XPHB",{flags:{plutonium:{source:"WoW"}}}),ref,owner).status,S.FAIL);
+});
