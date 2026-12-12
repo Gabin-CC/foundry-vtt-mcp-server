@@ -120,8 +120,10 @@ export async function bindOperation(session, id, request) {
   const key = id ?? randomUUID();
   const digest = hash(JSON.stringify(canonical(request)));
   const file = operationFile(session,key);
-  checkRecorded(await readOperation(file),digest);
+  // Reserve the identity synchronously before journal I/O so two concurrent
+  // bind attempts cannot both pass the rebinding guard.
   state.binding = identityOf(session);
+  checkRecorded(await readOperation(file),digest);
   state.operation = { id:key, file, digest, user:session.userId, world:session.world.id };
 }
 async function createOperation(state, session, label) {
