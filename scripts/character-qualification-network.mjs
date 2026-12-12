@@ -1,6 +1,6 @@
 // Kernel probes run only in the trusted MCP parent / qualification runner.
 import {execFileSync} from "node:child_process";
-import {lstatSync,statSync,statfsSync,readFileSync,readlinkSync,openSync,fstatSync,closeSync,writeFileSync,fsyncSync,constants} from "node:fs";
+import {lstatSync,statSync,statfsSync,readFileSync,readlinkSync,openSync,fstatSync,closeSync,writeFileSync,fsyncSync,readSync,constants} from "node:fs";
 import {isNetNamespace,hasProxyEnvironment,verifyNamespaceEvidence} from "../native-client/qualification-network-proof.mjs";
 export {verifyNamespaceEvidence};
 export const INITIAL_NAMESPACE_PIN="/run/foundry-character-qualification/initial-netns";
@@ -41,8 +41,15 @@ function readWitness(){
     const opened=fstatSync(fd);
     if(!trustedWitnessStat(opened)||!same(before,opened))throw Error("Namespace witness substituted");
     // A regular file is bounded; check metadata and path again after reading.
-    const n=readFileSync(fd,{encoding:"utf8"});
-    if(Buffer.byteLength(n)>4096)throw Error("Namespace witness too large");
+    const buffer=Buffer.alloc(4097);
+    let used=0;
+    while(used<buffer.length){
+      const count=readSync(fd,buffer,used,buffer.length-used,null);
+      if(!count)break;
+      used+=count;
+    }
+    if(used>4096||used!==opened.size)throw Error("Namespace witness size changed");
+    const n=buffer.subarray(0,used).toString("utf8");
     const after=fstatSync(fd),path=lstatSync(INITIAL_NAMESPACE_WITNESS);
     if(!trustedWitnessStat(after)||!trustedWitnessStat(path)||!same(opened,after)||!same(after,path)||
        after.size!==opened.size||after.mtimeMs!==opened.mtimeMs||after.ctimeMs!==opened.ctimeMs)
@@ -60,6 +67,16 @@ export function verifyOverflowNamespaceWitness(pin,context,witness,directIdentit
     throw Error("Overflow-owned nsfs pin lacks matching independent root witness");
 }
 
+function verifyPinMount(pin,mountinfo){
+  const name="net:["+pin.ino+"]";
+  const mounts=mountinfo.split("\n").map(line=>line.split(" ")).filter(fields=>fields[4]===INITIAL_NAMESPACE_PIN);
+  if(!isNetNamespace(name)||mounts.length!==1||mounts.some(fields=>{
+    const separator=fields.indexOf("-");
+    return separator<6||fields[separator+1]!=="nsfs"||fields[3].replace(/^\//,"")!==name;
+  }))throw Error("Operator pin is not a mounted network namespace");
+  return name;
+}
+
 // Fixed root-controlled nsfs bind mount, not a string or a path from the model,
 // manifest, environment or IPC. Pinning also prevents recycling its inode.
 export function verifyInitialNamespacePin({directories,pin,fsType,mountinfo,direct,directError,directIdentity,context,witness}){
@@ -69,12 +86,7 @@ export function verifyInitialNamespacePin({directories,pin,fsType,mountinfo,dire
   if(overflow)verifyOverflowNamespaceWitness(pin,context,witness,directIdentity);
   if(!overflow&&!protectedStat(pin))
     throw Error("Missing or untrusted operator initial namespace pin");
-  const name="net:["+pin.ino+"]";
-  const mounts=mountinfo.split("\n").map(line=>line.split(" ")).filter(fields=>fields[4]===INITIAL_NAMESPACE_PIN);
-  if(!isNetNamespace(name)||!mounts.length||mounts.some(fields=>{
-    const separator=fields.indexOf("-");
-    return separator<6||fields[separator+1]!=="nsfs"||fields[3].replace(/^\//,"")!==name;
-  }))throw Error("Operator pin is not a mounted network namespace");
+  const name=verifyPinMount(pin,mountinfo);
   if(directError!==undefined){
     if(direct!==undefined||!["EACCES","EPERM"].includes(directError))throw Error("Initial namespace observation failed");
     return {initNamespace:name,initSource:overflow?"operator-pin+root-witness":"operator-pin"};
@@ -113,9 +125,7 @@ export function createInitialNamespaceWitness(){
     throw Error("Cannot witness initial namespace");
   // Check mount type/root and live device/inode before creating the separate witness.
   const record={version:1,context,initial};
-  const syntheticStat={uid:0,mode:0o444,nlink:1,size:1,isFile:()=>true};
-  verifyInitialNamespacePin({directories,pin,fsType:NSFS_MAGIC,mountinfo:readFileSync("/proc/self/mountinfo","utf8"),
-    direct:initial.name,directIdentity:initial,context,witness:{stat:syntheticStat,record}});
+  if(verifyPinMount(pin,readFileSync("/proc/self/mountinfo","utf8"))!==initial.name)throw Error("Initial namespace mount disagrees with PID 1");
   if(!same(initial,observeNamespace("/proc/1/ns/net"))||!same(pin,lstatSync(INITIAL_NAMESPACE_PIN)))
     throw Error("Initial namespace changed before witness creation");
   const fd=openSync(INITIAL_NAMESPACE_WITNESS,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o444);
@@ -143,7 +153,7 @@ export function inspectQualificationNamespace(origin,workerPid){
     listeners:sockets("-ltn"),udpListeners:sockets("-lun"),port:new URL(origin).port,proxy:hasProxyEnvironment(process.env)});
   // Detect observable changes during the scan. This is not an atomic kernel snapshot.
   const finalInitial=initialNamespace();
-  if(!same(initial,finalInitial)||!same(self,observeNamespace("/proc/self/ns/net"))||
+  if(!same(initial,finalInitial)||initial.initSource!==finalInitial.initSource||!same(self,observeNamespace("/proc/self/ns/net"))||
     workerPath&&!same(worker,observeNamespace(workerPath)))
     throw Error("Qualification network namespace changed during inspection");
   return {...evidence,initSource:initial.initSource,...(worker?{workerPid,workerNamespace:worker.name}:{})};
