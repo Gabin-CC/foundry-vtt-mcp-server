@@ -96,5 +96,11 @@ export async function bootFoundryClient({ url, session, userId, skipPackages = [
   }
   if (!userId || globalThis.game.user.id !== userId) throw new Error("Foundry client identity mismatch");
   metrics.ready = performance.now() - metrics.start;
+  metrics.babeleReady = Boolean(babele && adapters.length === 1);
+  metrics.babeleVersion = metrics.babeleReady ? globalThis.game.modules.get("babele")?.version : null;
+  metrics.loadedModules = [...new Set(loaded.flatMap(src => {
+    const match = /^\/modules\/([^/]+)\//.exec(src);
+    return match ? [match[1]] : [];
+  }))].sort().map(id => ({id,version:globalThis.game.modules?.get(id)?.version??null}));
   return { game: globalThis.game, window, dom, loaded, skipped: [...skipped], metrics, adapters, checkAdapters: () => babele?.check() };
 }
