@@ -1,4 +1,3 @@
-import {operationHistory} from "./rules-history.mjs";
 import {refusal} from "./rules-admission.mjs";
 import {spellPlanAdmission,preparationContext,nativeSpellClassFacts,checkWizardAcquisition} from "./rules-spells.mjs";
 import {report,STATUS} from "./rules-compliance.mjs";
@@ -10,7 +9,7 @@ import {report,STATUS} from "./rules-compliance.mjs";
 // MCP inventory policy, not a rest rule: FULL_LIST imports the list unprepared.
 // Distinct exact sources sharing an identifier are not interchangeable. No pack ranking.
 import { installAdvancementDriver } from "./advancement-driver.mjs";
-import { recoverSpellbook, recoverySource } from "./recovery.mjs";
+import { spellbookRecoverySuggestion, recoverySource } from "./recovery.mjs";
 import {runtimeSpellCandidate,spellCatalogueRequired,checkSpellDiscovery,checkReviewedSpell,nativeCatalogueRevision,sourceRefusal,checkRuntimeOwned,assertRuntimeSource,exactOwnedRef} from "./source-policy.mjs";
 
 const FULL_LIST = new Set(["cleric", "druid", "paladin", "ranger"]);
@@ -205,16 +204,14 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
     for (const [id, cls] of Object.entries(actor.spellcastingClasses)) list.push(await planClass(actor, id, cls, current));
     return list;
   };
-  const current = { ...choices }, recovered = [];
-  let plans = await planAll(current);
-  // A decision opens the next one (Wizard: spellbook, then prepared spells): a few rounds at most.
-  for (let round = 0; record && round < 4; round++) {
-    const found = plans.flatMap(p => p.required).map(d => [d, recoverSpellbook(d, record)]).filter(([, picks]) => picks);
-    if (!found.length) break;
-    for (const [d, picks] of found) { current[d.key] = picks; recovered.push({ key: d.key, value: picks,history:operationHistory("recovered") }); }
-    plans = await planAll(current);
-  }
-  const extra = recovered.length ? { recovered } : {};
+  const plans = await planAll(choices);
+  // A final spell inventory does not establish historical acquisition or
+  // preparation chronology. Offer matching candidates, never apply them.
+  const suggestions = record ? plans.flatMap(p=>p.required).flatMap(d=>{
+    const suggestion=spellbookRecoverySuggestion(d,record);
+    return suggestion?[{key:d.key,...suggestion}]:[];
+  }):[];
+  const extra = suggestions.length ? { recovery_suggestions:suggestions } : {};
   const summary = plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level, add: p.add.length,
     prepare: p.prepare.map(s => s.name), incomplete:p.incomplete, notes: p.notes }));
   const unverified = plans.flatMap(p => p.unverified);

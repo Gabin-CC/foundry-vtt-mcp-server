@@ -2,7 +2,7 @@ import {refusal,issue} from "./rules-admission.mjs";
 import {runtimeAdmissionReport as admitDocument,runtimeOwnedReport as admitOwned,assertRuntimeSource} from "./source-policy.mjs";
 import {report,STATUS} from "./rules-compliance.mjs";
 import { AdvancementSession, installAdvancementDriver, advancementTranscript } from "./advancement-driver.mjs";
-import { recoverDecision, recoverySource } from "./recovery.mjs";
+import { recoveryAssessment, recoverySource } from "./recovery.mjs";
 import { classProgressPreflight } from "./rules-preflight.mjs";
 import {sourceDeclaration,sourceRefusal} from "./source-policy.mjs";
 
@@ -88,7 +88,7 @@ async function runAdvancementStage({ actorId, itemId, sourceUuid, level, choices
   // hit point mode (hp), after the same checks as a decision (native-client/recovery.mjs).
   if (recover === actorId) throw new Error("choices_from must be another character");
   const record = recoverySource(recover);
-  const answer = record || hp ? step => recoverDecision(step, record, { hp }) : null;
+  const answer = record || hp ? step => recoveryAssessment(step, record, { hp }) : null;
   const session = new AdvancementSession({actor, decisions: choices, commit: apply, recover: answer, expectedTranscript});
   // Start the manager on its native actor clone. A sheet drop without any steps could write directly.
   const result = await session.run(() => manager.render(true));

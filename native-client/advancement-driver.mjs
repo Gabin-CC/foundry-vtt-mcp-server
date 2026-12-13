@@ -186,7 +186,7 @@ export class AdvancementSession {
     const flow = step.flow;
     const key = stepKey(step, this.keys);
     const hasDecision = this.decisions.has(key);
-    let value, source = hasDecision ? "decision" : "dnd5e-automatic";
+    let value, recoveryHistory, source = hasDecision ? "decision" : "dnd5e-automatic";
     if (hasDecision) {
       value = this.decisions.get(key);
       const description = { ...(await describeStep(step)), key };
@@ -251,9 +251,10 @@ export class AdvancementSession {
         const description = { ...(await describeStep(step)), key };
         const recovered = this.recover && !step.error ? await this.recover(description) : undefined;
         if (recovered !== undefined) {
-          const errors = await validateDecision(step, recovered, description);
-          if (errors.length) description.recovery_refused = { decision: recovered, errors };
-          else { value = recovered; source = "recovered"; }
+          const errors = await validateDecision(step, recovered.value, description);
+          if (errors.length) description.recovery_refused = { decision: recovered.value, errors, history:recovered.history };
+          else if (recovered.auto === true) { value = recovered.value; source = "recovered"; recoveryHistory=recovered.history; }
+          else description.recovery_suggestion = {decision:recovered.value,history:recovered.history};
         }
         if (value === false || value === undefined) {
           this.resolve({ status: "decision_required", step: description, applied: this.applied });
@@ -280,7 +281,7 @@ export class AdvancementSession {
       return value;
     };   // this flow instance only
     this.applied.push({ key, type: flow.advancement.constructor.typeName, level: flow.level,
-      item: flow.item?.name, source, value, history:operationHistory(source), ...(findings.length?{compliance:report(findings)}:{}) });
+      item: flow.item?.name, source, value, history:recoveryHistory??operationHistory(source), ...(findings.length?{compliance:report(findings)}:{}) });
     this.allowed.add(step);
     manager.render(true);
   }
@@ -480,10 +481,10 @@ export async function describeStep(step) {
   const type = adv.constructor.typeName;
   const config = adv.toObject().configuration;
   const d = {
-    key: stepKey(step), type, level: flow.level, character_level: step.level ?? null, class_level: step.class?.level ?? null,
+    key: stepKey(step), advancement_id:adv.id, type, level: flow.level, character_level: step.level ?? null, class_level: step.class?.level ?? null,
     item: { name: flow.item?.name, type: flow.item?.type, identifier: flow.item?.identifier,
       classIdentifier: flow.item?.system?.classIdentifier ?? undefined,
-      source: flow.item?._stats?.compendiumSource ?? flow.item?.flags?.dnd5e?.sourceId ?? null },
+      source: exactOwnedRef(flow.item) },
     origin: originOf(flow.item),
     title: adv.titleForLevel?.(flow.level) ?? adv.title, hint: adv.hint || undefined,
     error: step.error?.message

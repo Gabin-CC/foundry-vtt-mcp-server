@@ -14,7 +14,7 @@ import {runtimeAdmissionReport as admitDocument,assertRuntimeSource} from "./sou
 // What the record cannot answer stays a decision. The commit replays the preview's decisions, recovered ones included.
 import { AdvancementSession, installAdvancementDriver, advancementTranscript } from "./advancement-driver.mjs";
 import { spellbookFor } from "./spellbook.mjs";
-import { recoverDecision, recoverySource } from "./recovery.mjs";
+import { recoveryAssessment, recoverySource } from "./recovery.mjs";
 import { startingEquipmentOptions, planStartingEquipment, prepareEquipmentDocuments, acquireStartingEquipment } from "./starting-equipment.mjs";
 import {sourceDeclaration,sourceRefusal} from "./source-policy.mjs";
 
@@ -85,7 +85,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   const advancementChoices = { ...explicit };
   const spellChoices = Object.fromEntries(Object.entries(choices).filter(([k]) => k.startsWith("spellbook:")));
   const record = recoverySource(recover);
-  const answer = record || hp ? step => recoverDecision(step, record, { hp }) : null;
+  const answer = record || hp ? step => recoveryAssessment(step, record, { hp }) : null;
   const recovered = [];
   const withRecovered = r => ({ ...r, starting_equipment: startingEquipment, ...(recovered.length ? { recovered, ...(record ? { recovered_from: { id: record.id, name: record.name } } : {}) } : {}) });
   const data = { name: name.trim(), type: "character", system: { abilities: Object.fromEntries(ABILITIES.map(k => [k, { value: abilities[k] }])) },
