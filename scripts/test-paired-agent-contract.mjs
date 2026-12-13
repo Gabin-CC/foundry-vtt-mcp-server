@@ -135,3 +135,64 @@ test("lost response after real MCP receipt seals the agent across restart; no se
     assert.equal(f.writes.length,1);
   }finally{await m.close();}
 });
+
+test("role revoked after mutation suppresses privileged data but returns the actual uncertain receipt",async t=>{
+  const root=await mkdtemp(join(tmpdir(),"paired-role-loss-"));t.after(()=>rm(root,{recursive:true,force:true}));
+  process.env.SNAPSHOT_DIR=join(root,"mcp");
+  const f=fixture(),original=f.fs.doc.bind(f.fs);
+  let liveRole=4;
+  f.fs.doc=async(action,type,opts)=>{
+    if(action==="get"&&type==="User")return [{_id:f.fs.userId,role:liveRole}];
+    const value=await original(action,type,opts);
+    if(action==="create")liveRole=1;
+    return value;
+  };
+  const m=await memory(f);
+  try{
+    const args=journalArgs("private-fixture-content"),id=operationIdentity(f.identity,"create_documents",args);
+    const result=await m.client.callTool({name:"create_documents",arguments:{...args,operation_id:id}});
+    assert.equal(result.isError,true);
+    assert.deepEqual(result._meta[key],{id,status:"uncertain"});
+    assert.doesNotMatch(JSON.stringify(result),/private-fixture-content/);
+    assert.equal(f.writes.length,1);
+    assert.equal((await records(process.env.SNAPSHOT_DIR))[0].status,"uncertain");
+    liveRole=4;
+    const retry=await m.client.callTool({name:"create_documents",arguments:{...args,operation_id:"retry-role-123"}});
+    assert.equal(retry.isError,true);
+    assert.equal(f.writes.length,1);
+  }finally{await m.close();}
+});
+
+test("agent read-only guard seals on a cold-boot uncertain receipt, without forwarding later mutations",async t=>{
+  const root=await mkdtemp(join(tmpdir(),"paired-read-boot-"));t.after(()=>rm(root,{recursive:true,force:true}));
+  process.env.SNAPSHOT_DIR=join(root,"mcp");
+  const f=fixture(),m=await memory(f);
+  try{
+    const {withWorldTransaction}=await import("../src/world-transaction.mjs");
+    const {runNativeBootWithReceipt,nativeFailure}=await import("../src/native-advancement.mjs");
+    const catalog=new Map((await m.client.listTools()).tools.map(t=>[t.name,t]));
+    const args={actor:"synthetic"};
+    assert.equal(readOnlyCall("actor_sheet",args),true);
+    let forwards=0,receipt;
+    const guard=await createSessionMutationGuard({root:join(root,"agent"),identity:f.identity,catalog,verify:async()=>true,
+      forward:async(name,body)=>{
+        forwards++;
+        assert.equal(name,"actor_sheet");
+        assert.deepEqual(body,args);
+        // Actual MCP receipt boundary with a synthetic lost initialization reply.
+        try{await withWorldTransaction(()=>runNativeBootWithReceipt(f.fs,false,async()=>{
+          throw nativeFailure({error:"synthetic lost boot reply"},"boot_dispatched",false);
+        }));}
+        catch(error){receipt=error.operationReceipt;return {isError:true,content:[{type:"text",text:error.message}],_meta:{[key]:receipt}};}
+        assert.fail("boot uncertainty not propagated");
+      }});
+    const result=await guard.call("actor_sheet",args);
+    assert.equal(result.isError,true);
+    assert.equal(result._meta[key].status,"uncertain");
+    assert.deepEqual(result._meta[key],receipt);
+    assert.equal(await guard.uncertain(),true);
+    assert.equal((await guard.call("create_documents",journalArgs("must not send"))).isError,true);
+    assert.equal(forwards,1);
+    assert.equal((await records(process.env.SNAPSHOT_DIR))[0].status,"uncertain");
+  }finally{await m.close();}
+});

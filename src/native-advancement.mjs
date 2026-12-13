@@ -3,12 +3,14 @@ import { fork } from "node:child_process";
 import {attestQualificationWorker} from "../scripts/character-qualification-network.mjs";
 import { assertRuntimeCompatibility } from "../native-client/runtime-compatibility.mjs";
 import { fileURLToPath } from "node:url";
+import {nativeQualificationLoaderEnv} from "./native-runtime-loader.mjs";
 import { FOUNDRY } from "./foundry.mjs";
 import {validateSourceMode} from "../native-client/source-policy.mjs";
 import {loadNativeCatalogue} from "./native-catalogue.mjs";
 import { saveSnapshot, finalizeActorSnapshot } from "./snapshots.mjs";
 import { captureActorState, sameActorState } from "./actor-progress.mjs";
 import { levelFor, LEVEL, isStub } from "./access.mjs";
+import { mutationNeedsReconciliation } from "./mutation-outcome.mjs";
 import { withWorldTransaction, withMutationTransport, nativeRequestMayWrite, notStarted, markTransactionUncertain } from "./world-transaction.mjs";
 
 // A booted headless client costs ~15 s and ~0.7–0.8 GB: keep at most one, for one Foundry user, while it is
@@ -58,19 +60,19 @@ async function awaitRetirement() {
 }
 
 // Shared by the real fork and the operator/CI dependency smoke test. Do not relax these flags.
-export function nativeWorkerOptions() {
+export function nativeWorkerOptions({qualification=false}={}) {
   return {
     execArgv: ["--permission", `--allow-fs-read=${CLIENT_DIR}`, `--allow-fs-read=${MODULES_DIR}`, "--allow-worker", ...NET,
       "--max-old-space-size=640", "--max-semi-space-size=4", "--optimize-for-size"],
-    env: { PATH: process.env.PATH, LANG: "C.UTF-8" },
+    env: { PATH: process.env.PATH, LANG: "C.UTF-8", ...nativeQualificationLoaderEnv(qualification) },
     stdio: ["ignore", "ignore", "ignore", "ipc"]
   };
 }
 
-function spawn(userId, sessionId, role, worldId) {
-  const child = fork(new URL("../native-client/worker.mjs", import.meta.url), nativeWorkerOptions());
+function spawn(userId, sessionId, role, worldId, qualification) {
+  const child = fork(new URL("../native-client/worker.mjs", import.meta.url), nativeWorkerOptions({qualification}));
   let exited;
-  const worker = { child, userId, sessionId, role, worldId, started: Date.now(), pending: new Map(),
+  const worker = { child, userId, sessionId, role, worldId, qualification, started: Date.now(), pending: new Map(),
     exited: new Promise(resolve => { exited = resolve; }), closed: false, ready: false };
   child.on("message", message => {
     const pending = worker.pending.get(message?.id);
@@ -116,9 +118,12 @@ export function sendNativeRequest(worker, payload, { timeoutMs = REQUEST_MS, sto
   });
 }
 
-// Boot receives no operation at all. Absence of an IPC acknowledgement after execution is
-// NOT evidence that a write did not happen. Never infer that from a timeout or exit signal.
+// Boot receives no executable request, but initialization can have its own effects.
+// A failed boot IPC is not evidence that no persistent write took place.
 export function nativeFailure(message, phase, mayWrite) {
+  if (phase === "boot_dispatched") return Object.assign(
+    new Error("[native_boot_effects_uncertain] " + message.error + " (requested operation not dispatched; initialization effects unverified; inspect Foundry before retrying)"),
+    { code: "native_boot_effects_uncertain", outcome: "uncertain", requestedOperationDispatched: false });
   if (phase === "boot") {
     const code = message.timeout ? (mayWrite ? "native_timeout_before_mutation" : "native_startup_timeout") : "native_startup_failed";
     return Object.assign(notStarted(`[${code}] ${message.error} (operation not dispatched)`), { code });
@@ -238,6 +243,13 @@ function runNative(session, request) {
     : runNativeNow(session, request)));
 }
 
+// A mutating request already owns its transport receipt. For a cold read,
+// reserve the same durable world marker around initialization. This is boot
+// acknowledgement, not evidence that initialization performed zero writes.
+export function runNativeBootWithReceipt(session, mayWrite, initialize) {
+  return mayWrite ? initialize() : withMutationTransport(session, "native:boot", initialize);
+}
+
 async function runNativeNow(session, request) {
   const staging = process.env.FOUNDRY_NATIVE_WORLD_STAGING === "1" &&
     session.world?.id === process.env.FOUNDRY_TEST_WORLD_ID &&
@@ -258,19 +270,16 @@ async function runNativeNow(session, request) {
     if(session.world?.title!==policy.title)throw notStarted("Qualification world title mismatch");
     payload.connection.qualification=policy;
   }
+  const qualification=Boolean(payload.connection.qualification);
   try {
-    if (current && (current.userId !== session.userId || current.sessionId !== session.session || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
+    if (current && (current.qualification!==qualification || current.userId !== session.userId || current.sessionId !== session.session || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
     const deadline = performance.now() + REQUEST_MS;
     const mayWrite = nativeRequestMayWrite(request);
     try { assertRuntimeCompatibility(session.world?.coreVersion); }
     catch (error) { throw Object.assign(notStarted("[native_runtime_incompatible] " + error.message), {code:"native_runtime_incompatible"}); }
     await awaitRetirement();
-    if (!current) {
-      try { current = spawn(session.userId, session.session, session.user?.role, session.world?.id); }
-      catch { throw notStarted("[native_startup_failed] Could not launch native worker; no operation dispatched."); }
-    }
-    const worker = current;
-    clearTimeout(worker.idle);
+    let worker = current;
+    if (worker) clearTimeout(worker.idle);
     const policy = payload.connection.qualification;
     function attestBefore() {
       if (!policy) return {};
@@ -289,17 +298,27 @@ async function runNativeNow(session, request) {
         throw Error("Qualification network changed or unavailable after IPC; inspect Foundry.");
       }
     }
-    if (!worker.ready) {
+    if (!worker?.ready) {
+      // Even a read-only request may initialize modules with persistent side
+      // effects. Reserve a receipt before fork/boot, not after a lost reply.
+      await runNativeBootWithReceipt(session, mayWrite, async () => {
+      if (!worker) {
+        try { current = worker = spawn(session.userId, session.session, session.user?.role, session.world?.id, qualification); }
+        catch { throw notStarted("[native_startup_failed] Could not launch native worker; no operation dispatched."); }
+      }
       // Do not send the catalogue or an executable request during initialization.
       const { catalogue: _catalogue, approvedItems: _approvedItems, ...bootConnection } = payload.connection;
       const boot = await sendNativeRequest(worker, { connection: bootConnection, bootOnly: true, ...attestBefore() }, { timeoutMs: Math.max(1, Math.floor(deadline - performance.now())) });
       if (boot.error || boot.result?.ready !== true || worker.closed || worker.stopping) {
         stop(worker);
-        throw nativeFailure({ ...boot, error: boot.error ?? "Native boot acknowledgement missing or worker exited." }, "boot", mayWrite);
+        throw nativeFailure({ ...boot, error: boot.error ?? "Native boot acknowledgement missing or worker exited." }, "boot_dispatched", mayWrite);
       }
-      attestAfter(false);
+      try { attestAfter(false); }
+      catch { throw nativeFailure({error:"Qualification network changed or unavailable after boot IPC."},"boot_dispatched",mayWrite); }
       worker.ready = true;
       diagnostic("boot", boot.result.metrics);
+      return boot.result;
+      });
     }
     const begin = performance.now();
     const remaining = Math.floor(deadline - begin);
@@ -315,8 +334,7 @@ async function runNativeNow(session, request) {
       throw nativeFailure({ ...message, error: message.error ?? "Missing native result." }, "execute", mayWrite);
     if(message.completion?.requires_reconciliation)markTransactionUncertain();
     if(message.completion)message.result={...message.result,native_completion:message.completion};
-    if (nativeRequestMayWrite(request) && (message.result.status === "error" || message.result.actor?.partial ||
-        (Array.isArray(message.result.applied) && message.result.applied.some(row => row.error))))
+    if (nativeRequestMayWrite(request) && mutationNeedsReconciliation(message.result))
       markTransactionUncertain();
     return message.result;
   } finally {
@@ -370,8 +388,10 @@ export async function withActorSnapshot(fs, actor, tool, apply, operation) {
     let result;
     try {
       result = await operation();
-      if(result?.native_completion?.requires_reconciliation)
+      if(mutationNeedsReconciliation(result)) {
+        markTransactionUncertain();
         return {...result,snapshot,snapshot_status:"not_finalized",automatic_restore:false,outcome:"uncertain"};
+      }
       const after = captureActorState(await read());
       if (["preview", "decision_required", "invalid_decision", "no_change"].includes(result?.status)) {
         if (!sameActorState(before, after)) throw new Error("Non-commit result but actor changed; inspect actor.");

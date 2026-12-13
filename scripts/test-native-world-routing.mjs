@@ -180,3 +180,47 @@ test("world request mutation classification never classifies recursive roll/impo
    assert.equal(nativeRequestMayWrite({kind:"world",domain,request:{operation}}),true);
  assert.equal(nativeRequestMayWrite({kind:"world",domain:"unknown",request:{}}),true);
 });
+
+test("declared inventory candidate and preview omit legacy book gate without granting worker admission",async()=>{
+ const restore=enableStaging(),prior=process.env.FOUNDRY_NATIVE_SOURCE_MODE;
+ process.env.FOUNDRY_NATIVE_SOURCE_MODE="native-declared";
+ try{
+   const {planNativeInventoryCandidate,planInventoryAcquisition}=await import("../src/inventory-acquisition.mjs");
+   const fs=fixture(),actor={_id:id("a"),name:"Character",type:"character",items:[]};
+   const pack="world.warcraft",uuid="Compendium."+pack+".Item."+id("i");
+   let raw={_id:id("i"),name:"Synthetic gear",type:"equipment",system:{source:{rules:"2024",book:"World of Warcraft"}}},packs=[{id:pack,type:"Item"}];
+   fs.worldData=async()=>({packs});
+   fs.doc=async(action,type,opts)=>{assert.equal(action,"get");return type==="Actor"?[actor]:type==="Item"&&opts.pack===pack?[raw]:[];};
+   const args={actor:actor._id,compendium_items:[{uuid}],apply:false};
+   assert.equal(selectsNativePublicWorld("give_loot",args),true);
+   const preview=await planNativePublicWorld(fs,"give_loot",args);
+   assert.deepEqual(preview,{domain:"import",request:{operation:"inventory_preview",sourceUuid:uuid,actorId:actor._id}});
+   const guard={hasWorldTransaction:()=>true,markTransactionUncertain:()=>assert.fail("no mutation")};
+   const result=await dispatchNativeWorld(fs,fs,preview,{guard,invoke:()=>assert.fail("preview must not invoke worker")});
+   assert.equal(result.status,"preview");assert.equal(result.source_certified,false);assert.equal(result.pret,false);
+   assert.equal(result.articles[0].uuid,uuid);assert.equal(result.scope,"parent_metadata_only_native_admission_required");
+   const response=await handleTool(fs,{name:"give_loot",arguments:args},{profile:"legacy"});
+   assert.notEqual(response.isError,true,response.content?.[0]?.text);
+   assert.match(response.content[0].text,/parent_metadata_only_native_admission_required/);
+   const otherWorld={...fs,world:{...fs.world,id:"other-world"}};
+   const denied=await handleTool(otherWorld,{name:"give_loot",arguments:args},{profile:"legacy"});
+   assert.equal(denied.isError,true);assert.match(denied.content[0].text,/staging unavailable/);
+   assert.deepEqual(await planNativePublicWorld(fs,"give_loot",{...args,apply:true}),
+     {domain:"import",request:{operation:"inventory",sourceUuid:uuid,actorId:actor._id}});
+   await assert.rejects(planInventoryAcquisition(fs,actor,[{uuid}]),/Source book is unverified/);
+   await assert.rejects(planNativeInventoryCandidate({...fs,user:{role:1}},actor,[{uuid}]),/Full GM/);
+   await assert.rejects(planNativeInventoryCandidate(fs,actor,[{uuid,quantity:2}]),/quantity 1/);
+   const original=raw;
+   for(const altered of [{...raw,type:"spell"},{...raw,system:{source:{rules:"2014"}}},{...raw,system:{...raw.system,advancement:{x:{}}}},{...raw,system:{...raw.system,container:"x"}}]){
+     raw=altered;await assert.rejects(planNativeInventoryCandidate(fs,actor,[{uuid}]));
+   }
+   raw=original;packs=[];await assert.rejects(planNativeInventoryCandidate(fs,actor,[{uuid}]),/pack is unavailable/);
+   packs=[{id:pack,type:"Item"}];
+   process.env.FOUNDRY_NATIVE_SOURCE_MODE="certified";
+   await assert.rejects(planNativeInventoryCandidate(fs,actor,[{uuid}]),/Source book is unverified/);
+   assert.equal(selectsNativePublicWorld("give_loot",args),false);
+ }finally{
+   if(prior===undefined)delete process.env.FOUNDRY_NATIVE_SOURCE_MODE;else process.env.FOUNDRY_NATIVE_SOURCE_MODE=prior;
+   restore();
+ }
+});

@@ -26,6 +26,7 @@ import { runAdvancement } from "./tools/advancement.mjs";
 import { assertNativeEnabled } from "./native-advancement.mjs";
 import {stagingWorldEnabled,dispatchNativeWorld} from "./native-world.mjs";
 import {selectsNativePublicWorld,planNativePublicWorld} from "./native-world-routing.mjs";
+import { mutationNeedsReconciliation } from "./mutation-outcome.mjs";
 import { withWorldTransaction, transactionSnapshots, markTransactionUncertain, bindOperation } from "./world-transaction.mjs";
 const handlers = new Map([
   ["rules_list_sources", runRules],
@@ -104,7 +105,8 @@ export async function handleTool(fs, params, context = {}) {
       await assertCurrentRole(fs);
       return response;
     }, { signal: context.signal });
-  } catch (e) { return { isError: true, content: [{ type: "text", text: e.message }] }; }
+  } catch (e) { return { isError: true, content: [{ type: "text", text: e.message }],
+    ...(e.operationReceipt ? { _meta: { "foundry/operation": e.operationReceipt } } : {}) }; }
 }
 
 async function handleToolLocked(fs, params, context) {
@@ -139,7 +141,7 @@ async function handleToolLocked(fs, params, context) {
     if (r?.isError && snapshots.length) return { ...r, content: [...r.content, { type: "text", text: "Recovery snapshots: " + snapshots.join(", ") + ". Inspect current state before retrying; automatic restore is unavailable." }] };
     return r;
   }
-  if (r.value?.outcome === "uncertain" || r.value?.status === "error" || r.value?.acteur_partiel || r.value?.erreur || r.value?.actor?.partial)
+  if (mutationNeedsReconciliation(r.value))
     markTransactionUncertain();
   return { content: [{ type: "text", text: r.value === undefined ? message("(empty)", "(vide)") : render(responseAliases(params.name, r.value), pageOwner(fs, context.rulesAudience), r.scope) }] };
 }

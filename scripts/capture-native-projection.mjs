@@ -34,7 +34,7 @@ async function main(){
  if(evidence.netNamespace!==connection.qualification.netNamespace||
     evidence.initNamespace!==connection.qualification.initNamespace)
   throw Error("Operator namespace mismatch");
- const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions());
+ const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions({qualification:true}));
  const worker={child,pending:new Map()};
  child.on("message",m=>{const callback=worker.pending.get(m.id);worker.pending.delete(m.id);callback?.(m);});
  const fail=()=>{for(const callback of worker.pending.values())callback({error:"worker exited"});worker.pending.clear();};

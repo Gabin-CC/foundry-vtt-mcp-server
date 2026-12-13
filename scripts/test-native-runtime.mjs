@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { withWorldTransaction, withMutationTransport } from "../src/world-transaction.mjs";
 import {runtimeCompatibility, assertRuntimeCompatibility, expectedMediaRejection} from "../native-client/runtime-compatibility.mjs";
 import {nativeFailure, nativeWorkerOptions, sendNativeRequest} from "../src/native-advancement.mjs";
+import {nativeQualificationLoaderEnv,validateNativeLoaderDirectory} from "../src/native-runtime-loader.mjs";
 
 test("Foundry 14 preflight refuses absent upsert APIs without modifying globals", () => {
   const realm = { ...globalThis, Map: class {}, Set: class {}, fetch, structuredClone, AbortSignal, Headers };
@@ -27,6 +28,12 @@ test("timeout and loss distinguish boot from dispatched writes and reads", () =>
   assert.equal(nativeFailure(timeout,"boot",true).outcome,"not_started");
   assert.equal(nativeFailure(timeout,"boot",false).code,"native_startup_timeout");
   assert.equal(nativeFailure({error:"exit"},"boot",true).code,"native_startup_failed");
+  for(const mayWrite of [true,false]){
+    const error=nativeFailure(timeout,"boot_dispatched",mayWrite);
+    assert.equal(error.code,"native_boot_effects_uncertain");
+    assert.equal(error.outcome,"uncertain");
+    assert.equal(error.requestedOperationDispatched,false);
+  }
   assert.equal(nativeFailure(timeout,"execute",false).code,"native_read_timeout");
   assert.equal(nativeFailure(timeout,"execute",true).outcome,"uncertain");
   assert.equal(nativeFailure({error:"exit",notStarted:true},"execute",true).outcome,"uncertain");
@@ -48,7 +55,7 @@ test("real worker imports dependencies and probes browser realm under unchanged 
     assert.equal(report.compatible,false);
     return t.skip("Node does not support the existing worker permission flag");
   }
-  const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions());
+  const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions({qualification:true}));
   const worker={child,pending:new Map()};
   const receive=message=>{const callback=worker.pending.get(message.id);worker.pending.delete(message.id);callback?.(message);};
   child.on("message",receive);
@@ -70,7 +77,7 @@ test("real worker refuses execution without boot and reports fatal direct/detach
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   const connection={coreVersion:"14.371",url:"http://127.0.0.1:"+server.address().port,session:"synthetic",userId:"synthetic"};
   const request = async (payload) => {
-    const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions());
+    const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions({qualification:true}));
     const worker={child,pending:new Map()};
     child.on("message",m=>{const callback=worker.pending.get(m.id);worker.pending.delete(m.id);callback?.(m);});
     const fail=()=>{for(const callback of worker.pending.values())callback({error:"worker exited"});worker.pending.clear();};
@@ -93,19 +100,21 @@ test("real worker refuses execution without boot and reports fatal direct/detach
   } finally {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 });
 
-test("boot refusal clears operation receipt while dispatched mutation timeout retains it", async () => {
+test("pre-dispatch refusal clears operation receipt; failed boot IPC or dispatched mutation retains it", async () => {
   const prior=process.env.SNAPSHOT_DIR;
   const dir=await mkdtemp(join(tmpdir(),"native-runtime-receipts-"));
   process.env.SNAPSHOT_DIR=dir;
   const session={world:{id:"synthetic-runtime"}};
   const timedOut={error:"timeout",timeout:true,transportFailure:"timeout"};
   const pending=async()=>(await readdir(dir)).filter(n=>n.endsWith(".pending"));
-  const invoke=phase=>withWorldTransaction(()=>withMutationTransport(session,"native:build",async()=>{throw nativeFailure(timedOut,phase,true);}));
+  const invoke=(phase,world=session)=>withWorldTransaction(()=>withMutationTransport(world,"native:build",async()=>{throw nativeFailure(timedOut,phase,true);}));
   try {
     await assert.rejects(invoke("boot"),/native_timeout_before_mutation/);
     assert.equal((await pending()).length,0);
-    await assert.rejects(invoke("execute"),/reconciliation/);
+    await assert.rejects(invoke("boot_dispatched"),error=>error.operationReceipt?.status==="uncertain"&&/native_boot_effects_uncertain.*reconciliation/.test(error.message));
     assert.equal((await pending()).length,1);
+    await assert.rejects(invoke("execute",{world:{id:"synthetic-runtime-2"}}),/reconciliation/);
+    assert.equal((await pending()).length,2);
   } finally {
     if(prior===undefined)delete process.env.SNAPSHOT_DIR;else process.env.SNAPSHOT_DIR=prior;
     await rm(dir,{recursive:true,force:true});
@@ -212,7 +221,7 @@ test("restricted worker waits for Babele native application before acknowledging
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   const connection={coreVersion:"14.371",url:"http://127.0.0.1:"+server.address().port,session:"synthetic",userId:"synthetic",role:4,worldId:"synthetic"};
   const request=async()=>{
-    const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions());
+    const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions({qualification:true}));
     const worker={child,pending:new Map()};
     child.on("message",m=>{const callback=worker.pending.get(m.id);worker.pending.delete(m.id);callback?.(m);});
     const fail=()=>{for(const callback of worker.pending.values())callback({error:"worker exited"});worker.pending.clear();};
@@ -239,7 +248,7 @@ test("restricted worker waits for Babele native application before acknowledging
 
 test("real worker refuses private capture boot outside existing qualification", {timeout:10000}, async t=>{
  if(!process.allowedNodeEnvironmentFlags.has("--permission"))return t.skip("Node does not support the existing worker permission flag");
- const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions());
+ const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions({qualification:true}));
  const worker={child,pending:new Map()};
  child.on("message",m=>{const callback=worker.pending.get(m.id);worker.pending.delete(m.id);callback?.(m);});
  const fail=()=>{for(const callback of worker.pending.values())callback({error:"worker exited"});worker.pending.clear();};
@@ -252,4 +261,52 @@ test("real worker refuses private capture boot outside existing qualification", 
   assert.equal(result.notStarted,true);
   assert.match(result.error,/Native initialization failed at startup/);
  }finally{child.kill("SIGKILL");}
+});
+
+test("qualification loader never forwards ambient or arbitrary library environment",()=>{
+ assert.deepEqual(nativeQualificationLoaderEnv(false,{LD_LIBRARY_PATH:"/tmp/evil",LD_PRELOAD:"/tmp/evil.so"}),{});
+ const key="FOUNDRY_NATIVE_QUALIFICATION_LIBATOMIC_DIR";
+ for(const [env,platform,version] of [[{[key]:"/x",LD_LIBRARY_PATH:"/y"},"linux","26.14.0"],[{[key]:"/x",LD_LIBRARY_PATH:"/x"},"linux","24.22.3"],[{[key]:"/x",LD_LIBRARY_PATH:"/x"},"darwin","26.14.0"],[{[key]:"/tmp:/x",LD_LIBRARY_PATH:"/tmp:/x"},"linux","26.14.0"]])
+   assert.throws(()=>nativeQualificationLoaderEnv(true,env,platform,version));
+ assert.throws(()=>nativeQualificationLoaderEnv(false,{[key]:"/x",LD_LIBRARY_PATH:"/x"},"linux","26.14.0"),/ordinary worker/);
+});
+test("qualification loader accepts only a root-controlled single-library directory",()=>{
+ const p="/var/lib/test-loader";
+ const dir={uid:0,mode:0o755,isDirectory:()=>true};
+ const file={uid:0,mode:0o444,isFile:()=>true,nlink:1,size:123};
+ const fs=(override={},names=["libatomic.so.1"])=>({lstatSync:path=>override[path]??(path.endsWith("libatomic.so.1")?file:dir),readdirSync:()=>names});
+ assert.equal(validateNativeLoaderDirectory(p,fs()),p);
+ for(const path of ["relative","/","/var/../test","/a:b","/a;b","/a b","/a/"]){assert.throws(()=>validateNativeLoaderDirectory(path,fs()));}
+ for(const path of ["/","/var","/var/lib",p])for(const stat of [{...dir,uid:994},{...dir,mode:0o777},{...dir,isDirectory:()=>false}])assert.throws(()=>validateNativeLoaderDirectory(p,fs({[path]:stat})));
+ for(const stat of [{...file,uid:994},{...file,mode:0o666},{...file,nlink:2},{...file,size:0},{...file,isFile:()=>false}])assert.throws(()=>validateNativeLoaderDirectory(p,fs({[p+"/libatomic.so.1"]:stat})));
+ assert.throws(()=>validateNativeLoaderDirectory(p,fs({},["libatomic.so.1","libc.so.6"])));
+});
+
+test("cold read boot is journaled before initialization; lost boot reply quarantines the world",async()=>{
+  const {runNativeBootWithReceipt}=await import("../src/native-advancement.mjs");
+  const prior=process.env.SNAPSHOT_DIR;
+  const dir=await mkdtemp(join(tmpdir(),"native-read-boot-receipt-"));
+  process.env.SNAPSHOT_DIR=dir;
+  const pending=async()=>(await readdir(dir)).filter(n=>n.endsWith(".pending"));
+  const session={world:{id:"read-boot"},userId:"reader"};
+  let attempts=0;
+  try {
+    await assert.rejects(withWorldTransaction(()=>runNativeBootWithReceipt(session,false,async()=>{
+      attempts++;
+      assert.equal((await pending()).length,1);
+      throw nativeFailure({error:"lost boot reply"},"boot_dispatched",false);
+    })),error=>error.operationReceipt?.status==="uncertain"&&/native_boot_effects_uncertain/.test(error.message));
+    assert.equal((await pending()).length,1);
+    await assert.rejects(withWorldTransaction(()=>runNativeBootWithReceipt(session,false,async()=>{attempts++;})),/Unresolved MCP mutation receipt/);
+    assert.equal(attempts,1);
+    assert.equal(await withWorldTransaction(async()=>42),42);
+    const fresh={world:{id:"fresh-boot"},userId:"reader"};
+    assert.equal(await withWorldTransaction(()=>runNativeBootWithReceipt(fresh,false,async()=>({ready:true}))).then(x=>x.ready),true);
+    assert.equal((await pending()).length,1);
+    await withWorldTransaction(()=>withMutationTransport(fresh,"native:edit",()=>runNativeBootWithReceipt(fresh,true,async()=>({ready:true}))));
+    assert.equal((await pending()).length,1);
+  } finally {
+    if(prior===undefined)delete process.env.SNAPSHOT_DIR;else process.env.SNAPSHOT_DIR=prior;
+    await rm(dir,{recursive:true,force:true});
+  }
 });

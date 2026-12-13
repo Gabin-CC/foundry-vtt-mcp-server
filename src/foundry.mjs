@@ -148,6 +148,24 @@ export class FoundrySession {
           markTransactionUncertain();
           throw new Error("Foundry document mutation acknowledgement count differs from request; inspect possible partial write.");
         }
+        // A matching count alone does not establish which documents were
+        // acknowledged. For explicit update/delete IDs (and preserved create
+        // IDs), compare the exact set, accepting native deletion ID strings.
+        const checkIds = action === "update" || action === "delete" ||
+          (action === "create" && operation.keepId === true);
+        if (checkIds && Array.isArray(requested)) {
+          const idOf = row => typeof row === "string" ? row : row?._id;
+          const expected = requested.map(idOf), observed = result.map(idOf);
+          const valid = ids => ids.every(id => typeof id === "string" && id.length > 0) &&
+            new Set(ids).size === ids.length;
+          // A create with keepId may still include documents without supplied
+          // IDs; the native backend allocates them. Only compare explicit IDs.
+          const explicit = action === "create" ? expected.filter(id => id !== undefined) : expected;
+          if (!valid(explicit) || !valid(observed) || explicit.some(id => !observed.includes(id))) {
+            markTransactionUncertain();
+            throw new Error("Foundry document mutation acknowledgement identity differs from request; inspect possible partial write.");
+          }
+        }
       }
       if (type === "ChatMessage" && ["create", "update", "delete"].includes(action)) {
         this._chatHistory?.observe({ type, action, result });

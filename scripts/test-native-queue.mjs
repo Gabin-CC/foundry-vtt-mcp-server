@@ -310,3 +310,92 @@ test("another OS process sharing the receipt directory cannot send a concurrent 
   }));
   assert.deepEqual(await receipts(dir),[]);
 }));
+
+test("fulfilled uncertain transport cannot retire quarantine or send a second mutation",async()=>withReceiptDir(async dir=>{
+  for(const payload of [{outcome:"uncertain"},{outcome:"partial"},{native_completion:{requires_reconciliation:true}},{completion:{requires_reconciliation:true}},{status:"error"},{status:"partial"},{actor:{partial:true}},{acteur_partiel:true},{erreur:"partial"},{applied:[{error:"partial"}]}]){
+    const session={world:{id:"world-"+JSON.stringify(payload)},userId:"owner"};
+    let writes=0;
+    const result=await withWorldTransaction(async()=>{
+      const response=await withMutationTransport(session,"first",async()=>{writes++;return payload;});
+      await assert.rejects(withMutationTransport(session,"second",async()=>{writes++;}),/Previous mutation outcome uncertain/);
+      return response;
+    });
+    assert.equal(result.outcome,"uncertain");
+    assert.ok(result.mutation_receipt);
+    await assert.rejects(withWorldTransaction(()=>withMutationTransport(session,"retry",async()=>{writes++;})),/Unresolved MCP mutation receipt/);
+    assert.equal(writes,1);
+  }
+  assert.equal((await receipts(dir)).length,10);
+}));
+
+test("shared write policy covers explicit native read-only exceptions and unknown operations",async()=>{
+  const {nativeRequestMayWrite: workerPolicy}=await import("../native-client/request-write-policy.mjs");
+  assert.equal(workerPolicy,nativeRequestMayWrite);
+  for(const [domain,operation] of [["combat","status"],["table","show"],["cards","list"],["playlist","list"]]){
+    assert.equal(workerPolicy({kind:"world",domain,request:{operation}}),false);
+    assert.equal(workerPolicy({kind:"world",domain,request:{operation:"unknown"}}),true);
+    assert.equal(workerPolicy({kind:"world",domain}),true);
+  }
+  assert.equal(workerPolicy({kind:"unknown"}),true);
+  assert.equal(workerPolicy(null),true);
+  for(const kind of ["build","advancement","spellbook"]){
+    for(const apply of [undefined, null, "true", 1])assert.equal(workerPolicy({kind,apply}),true);
+    assert.equal(workerPolicy({kind,apply:false}),false);
+  }
+  assert.equal(workerPolicy({kind:"action",action:"edit"}),true);
+  assert.equal(workerPolicy({kind:"action",action:"rest",apply:true}),true);
+});
+
+test("failure after acknowledgement exposes only a structured receipt and preserves the durable quarantine",async()=>withReceiptDir(async dir=>{
+  const {bindOperation}=await import("../src/world-transaction.mjs");
+  const session={world:{id:"world"},userId:"owner",session:"cookie",user:{role:4}};
+  await assert.rejects(withWorldTransaction(async()=>{
+    await bindOperation(session,"revoked-123",{name:"fixture"});
+    await withMutationTransport(session,"write",async()=>({private:"not returned"}));
+    throw Error("role changed");
+  }),error=>{
+    assert.equal(error.outcome,"uncertain");
+    assert.deepEqual(error.operationReceipt,{id:"revoked-123",status:"uncertain"});
+    assert.doesNotMatch(error.message,/not returned|cookie/);
+    return /role changed.*reconciliation/.test(error.message);
+  });
+  assert.equal((await receipts(dir)).length,1);
+  const reopened=await import("../src/world-transaction.mjs?revocation-restart");
+  await assert.rejects(reopened.withWorldTransaction(()=>reopened.withMutationTransport(session,"retry",async()=>assert.fail("replayed"))),/Unresolved MCP mutation receipt/);
+}));
+
+test("reconciliation classifier preserves decisions and previews as non-error results",async()=>{
+  const {mutationNeedsReconciliation}=await import("../src/mutation-outcome.mjs");
+  for(const status of ["preview","decision_required","invalid_decision","no_change","committed","rested"])
+    assert.equal(mutationNeedsReconciliation({status,applied:[]}),false);
+  assert.equal(mutationNeedsReconciliation({applied:"not an array"}),false);
+  assert.equal(mutationNeedsReconciliation({applied:[null,{error:null}]}),false);
+  assert.equal(mutationNeedsReconciliation({actor:{partial:{id:"fixture"}}}),true);
+  assert.equal(mutationNeedsReconciliation({status:"observed_unqualified"}),true);
+});
+
+test("raw document acknowledgements require exact explicit IDs, not just matching counts",async()=>withReceiptDir(async dir=>{
+  const {FoundrySession}=await import("../src/foundry.mjs");
+  const cases=[
+    ["update",{updates:[{_id:"a"},{_id:"b"}]},[{_id:"b"},{_id:"a"}],true],
+    ["update",{updates:[{_id:"a"},{_id:"b"}]},[{_id:"a"},{_id:"c"}],false],
+    ["update",{updates:[{_id:"a"},{_id:"b"}]},[{_id:"a"},{_id:"a"}],false],
+    ["delete",{ids:["a","b"]},["b","a"],true],
+    ["delete",{ids:["a","b"]},[{_id:"a"},{_id:"c"}],false],
+    ["create",{keepId:true,data:[{_id:"a"},{name:"assigned"}]},[{_id:"a"},{_id:"b"}],true],
+    ["create",{keepId:true,data:[{_id:"a"}]},[{_id:"b"}],false]
+  ];
+  for(const [i,[action,request,response,ok]] of cases.entries()){
+    const session=new FoundrySession();session.world={id:"ack-world-"+i};
+    let sent=0;
+    session.socket={emit(event,payload,cb){sent++;cb({result:response});}};
+    const invoke=()=>withWorldTransaction(()=>session.doc(action,"Actor",request));
+    if(ok)assert.deepEqual(await invoke(),response);
+    else {
+      await assert.rejects(invoke(),/acknowledgement identity differs.*reconciliation/);
+      await assert.rejects(invoke(),/Unresolved MCP mutation receipt/);
+    }
+    assert.equal(sent,1);
+  }
+  assert.equal((await receipts(dir)).length,4);
+}));

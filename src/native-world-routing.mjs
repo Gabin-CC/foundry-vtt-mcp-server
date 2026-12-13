@@ -2,7 +2,7 @@
 // Staging only: #178 must be installed, and a complete MCP world transaction must already be active.
 // No raw write fallback after selecting native. No independent transaction queue.
 import { findActor } from "./tool-context.mjs";
-import { planInventoryAcquisition } from "./inventory-acquisition.mjs";
+import { planNativeInventoryCandidate } from "./inventory-acquisition.mjs";
 const ID = /^[A-Za-z0-9]{16}$/;
 const modes = { public: "public", mj: "gm", aveugle: "blind", prive: "self" };
 const isGM = fs => Number(fs.user?.role)===4;
@@ -10,7 +10,7 @@ export function selectsNativePublicWorld(name,a,env=process.env){
   if(env.FOUNDRY_NATIVE_WORLD_STAGING!=="1")return false;
   return ["gm_combat","gm_music","roll_table","cards","add_from_compendium","give_loot","gm_scene"].includes(name)
     && !(name==="gm_scene"&&a.action==="list")
-    && !(name==="give_loot"&&a.compendium_items!==undefined&&(a.apply===false||a.apply===undefined));
+    && !(name==="give_loot"&&a.compendium_items!==undefined&&(a.apply===false||a.apply===undefined)&&env.FOUNDRY_NATIVE_SOURCE_MODE!=="native-declared");
 }
 function only(a, keys) {
   if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).some(k => !keys.includes(k))) throw new Error("Unsupported native world arguments");
@@ -142,11 +142,12 @@ export async function planNativeWorld(fs, name, a) {
   }
   if(name==="give_loot"){
     only(a,["actor","compendium_items","apply"]);
-    if(a.apply!==true)throw new Error("Use the existing read-only exact-source preview before native commit");
+    if(a.apply!==undefined&&typeof a.apply!=="boolean")throw new Error("apply must be a boolean.");
+    if(a.apply!==true&&process.env.FOUNDRY_NATIVE_SOURCE_MODE!=="native-declared")
+      throw new Error("Use the existing read-only exact-source preview before native commit");
     const actor=await findActor(fs,a.actor);
-    const plan=await planInventoryAcquisition(fs,actor,a.compendium_items);
-    if(plan.length!==1||plan[0].quantity!==1)throw new Error("Native staging accepts exactly one approved item with quantity 1");
-    return {domain:"import",payload:{operation:"inventory",sourceUuid:plan[0].source,actorId:actor._id}};
+    const plan=await planNativeInventoryCandidate(fs,actor,a.compendium_items);
+    return {domain:"import",payload:{operation:a.apply===true?"inventory":"inventory_preview",sourceUuid:plan.source,actorId:actor._id}};
   }
   throw new Error("Unknown native world tool");
 }

@@ -2,7 +2,7 @@
 import {nativeWorldOperation,withActorSnapshot} from "./native-advancement.mjs";
 import {findActor} from "./tool-context.mjs";
 import {hasWorldTransaction,markTransactionUncertain} from "./world-transaction.mjs";
-import {planInventoryAcquisition} from "./inventory-acquisition.mjs";
+import {planNativeInventoryCandidate} from "./inventory-acquisition.mjs";
 const DOMAINS=new Set(["combat","table","cards","playlist","scene","import"]);
 export function stagingWorldEnabled(session,env=process.env) {
   const w=session.world;
@@ -18,6 +18,8 @@ export async function dispatchNativeWorld(fs,session,a,{invoke=nativeWorldOperat
   if(!stagingWorldEnabled(session))throw new Error("Native world staging unavailable.");
   if(!a||Object.keys(a).some(k=>!["domain","request"].includes(k))||!DOMAINS.has(a.domain)||
      !a.request||typeof a.request!=="object"||Array.isArray(a.request))throw new Error("Invalid typed native world request.");
+  if(a.request.operation==="inventory_preview"&&(a.domain!=="import"||a.request.actorId===undefined))
+    throw new Error("Exact character inventory preview required.");
   const execute=async()=>{
     const result=await invoke(session,a.domain,a.request);
     if(result?.status==="observed_unqualified"){
@@ -31,9 +33,18 @@ export async function dispatchNativeWorld(fs,session,a,{invoke=nativeWorldOperat
     if(!/^[A-Za-z0-9]{16}$/.test(a.request.actorId??""))throw new Error("Exact actor ID required.");
     const actor=await findActor(fs,a.request.actorId);
     if(actor._id!==a.request.actorId)throw new Error("Exact actor ID required.");
+    if(a.request.operation==="inventory_preview"&&actor.type!=="character")throw new Error("Character inventory preview required.");
     if(actor.type==="character"){
-      if(a.request.operation!=="inventory")throw new Error("Use exact-source character inventory workflow.");
-      await planInventoryAcquisition(fs,actor,[{uuid:a.request.sourceUuid,quantity:1}]);
+      if(!["inventory","inventory_preview"].includes(a.request.operation))throw new Error("Use exact-source character inventory workflow.");
+      const plan=await planNativeInventoryCandidate(fs,actor,[{uuid:a.request.sourceUuid,quantity:1}]);
+      if(a.request.operation==="inventory_preview"){
+        if(process.env.FOUNDRY_NATIVE_SOURCE_MODE!=="native-declared")throw new Error("Native declared preview unavailable.");
+        // This is an exact caller-visible candidate, not an observed native
+        // admission, mechanical preview, or approval of the staged fixture.
+        return {status:"preview",simulation:true,pret:false,a:actor.name,
+          articles:[{uuid:plan.source,nom:plan.name,type:plan.type,quantity:plan.quantity,book:plan.book}],
+          scope:plan.source_scope,source_certified:false};
+      }
     }
     return withActorSnapshot(fs,actor,"native_public_world",true,execute);
   }
