@@ -976,6 +976,9 @@ test("native grant projection uses exact current parent config and native spell 
  const check=()=>checkRuntimeOwned(owned,user,resolve,"spells");
  const proof=await check();assert.equal(proof.blocking,false);assert.equal(proof.scope,"current_native_grant_projection_observed_not_historical_or_cas");assert.equal(proof.certified,false);
  assert.equal(raw.system.activities[ownedForwardId]._id,ownedForwardId);assert.equal(raw.system.uses.spent,1);
+ parent._source.unrelated=new Number(1);assert.equal((await check()).blocking,false,"unrelated parent serialization is not a grant mechanic");
+ delete parent._source.unrelated;
+ owned.flags.dnd5e.advancementRoot="wrong";assert.equal((await check()).code,"embedded_grant_context_unverified");owned.flags.dnd5e.advancementRoot=origin;
  raw.system.activities[ownedForwardId].consumption.targets[0].value="0";assert.equal((await check()).blocking,true);raw.system.activities[ownedForwardId].consumption.targets[0].value="1";
  raw.system.activities[attackId].damage.formula="9d4";assert.equal((await check()).blocking,true);raw.system.activities[attackId].damage.formula="1d4";
  const extra="IIIIIIIIIIIIIIII";raw.system.activities[extra]={...structuredClone(raw.system.activities[ownedForwardId]),_id:extra};assert.equal((await check()).blocking,true);delete raw.system.activities[extra];
@@ -983,6 +986,11 @@ test("native grant projection uses exact current parent config and native spell 
  value.ability="cha";assert.equal((await check()).blocking,true);value.ability="int";
  sourceConfig.spell.method="pact";assert.equal((await check()).code,"embedded_grant_configuration_unverified");sourceConfig.spell.method="innate";
  parent.isOwner=false;assert.equal((await check()).blocking,true);parent.isOwner=true;
+ const originalParentRef=parent._stats.compendiumSource;
+ spellConfig.applySpellChanges=(data,options)=>{transform(data,options);parent._stats.compendiumSource=uuid;};assert.equal((await check()).blocking,true);
+ parent._stats.compendiumSource=originalParentRef;spellConfig.applySpellChanges=transform;
+ spellConfig.applySpellChanges=(data,options)=>{transform(data,options);sourceConfig.spell.method="pact";};assert.equal((await check()).code,"embedded_grant_context_changed");
+ sourceConfig.spell.method="innate";spellConfig.applySpellChanges=transform;
  const before=calls;spellRaw.system.source.book="WoW";server.set(uuid,structuredClone(spellRaw));assert.equal((await check()).code,"spell_book_not_allowed");assert.equal(calls,before);spellRaw.system.source.book="XPHB";server.set(uuid,structuredClone(spellRaw));
  spellConfig.applySpellChanges=(data,options)=>{transform(data,options);parent.isOwner=false;};assert.equal((await check()).blocking,true);parent.isOwner=true;spellConfig.applySpellChanges=transform;
  // Native ItemChoice uses its level-keyed record and native type restriction.
