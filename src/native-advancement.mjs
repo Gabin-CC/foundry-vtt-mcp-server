@@ -117,9 +117,12 @@ export function sendNativeRequest(worker, payload, { timeoutMs = REQUEST_MS, sto
   });
 }
 
-// Boot receives no operation at all. Absence of an IPC acknowledgement after execution is
-// NOT evidence that a write did not happen. Never infer that from a timeout or exit signal.
+// Boot receives no executable request, but initialization can have its own effects.
+// A failed boot IPC is not evidence that no persistent write took place.
 export function nativeFailure(message, phase, mayWrite) {
+  if (phase === "boot_dispatched") return Object.assign(
+    new Error("[native_boot_effects_uncertain] " + message.error + " (requested operation not dispatched; initialization effects unverified; inspect Foundry before retrying)"),
+    { code: "native_boot_effects_uncertain", outcome: "uncertain", requestedOperationDispatched: false });
   if (phase === "boot") {
     const code = message.timeout ? (mayWrite ? "native_timeout_before_mutation" : "native_startup_timeout") : "native_startup_failed";
     return Object.assign(notStarted(`[${code}] ${message.error} (operation not dispatched)`), { code });
@@ -296,9 +299,10 @@ async function runNativeNow(session, request) {
       const boot = await sendNativeRequest(worker, { connection: bootConnection, bootOnly: true, ...attestBefore() }, { timeoutMs: Math.max(1, Math.floor(deadline - performance.now())) });
       if (boot.error || boot.result?.ready !== true || worker.closed || worker.stopping) {
         stop(worker);
-        throw nativeFailure({ ...boot, error: boot.error ?? "Native boot acknowledgement missing or worker exited." }, "boot", mayWrite);
+        throw nativeFailure({ ...boot, error: boot.error ?? "Native boot acknowledgement missing or worker exited." }, "boot_dispatched", mayWrite);
       }
-      attestAfter(false);
+      try { attestAfter(false); }
+      catch { throw nativeFailure({error:"Qualification network changed or unavailable after boot IPC."},"boot_dispatched",mayWrite); }
       worker.ready = true;
       diagnostic("boot", boot.result.metrics);
     }
