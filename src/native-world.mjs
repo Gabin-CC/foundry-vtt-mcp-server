@@ -18,6 +18,8 @@ export async function dispatchNativeWorld(fs,session,a,{invoke=nativeWorldOperat
   if(!stagingWorldEnabled(session))throw new Error("Native world staging unavailable.");
   if(!a||Object.keys(a).some(k=>!["domain","request"].includes(k))||!DOMAINS.has(a.domain)||
      !a.request||typeof a.request!=="object"||Array.isArray(a.request))throw new Error("Invalid typed native world request.");
+  if(a.request.operation==="inventory_preview"&&(a.domain!=="import"||a.request.actorId===undefined))
+    throw new Error("Exact character inventory preview required.");
   const execute=async()=>{
     const result=await invoke(session,a.domain,a.request);
     if(result?.status==="observed_unqualified"){
@@ -31,6 +33,7 @@ export async function dispatchNativeWorld(fs,session,a,{invoke=nativeWorldOperat
     if(!/^[A-Za-z0-9]{16}$/.test(a.request.actorId??""))throw new Error("Exact actor ID required.");
     const actor=await findActor(fs,a.request.actorId);
     if(actor._id!==a.request.actorId)throw new Error("Exact actor ID required.");
+    if(a.request.operation==="inventory_preview"&&actor.type!=="character")throw new Error("Character inventory preview required.");
     if(actor.type==="character"){
       if(!["inventory","inventory_preview"].includes(a.request.operation))throw new Error("Use exact-source character inventory workflow.");
       const plan=await planNativeInventoryCandidate(fs,actor,[{uuid:a.request.sourceUuid,quantity:1}]);
