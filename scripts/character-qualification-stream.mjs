@@ -1,6 +1,7 @@
 import {CLASSES,ID,ABILITIES,SKILLS,checkRow,documents} from "./character-qualification-core.mjs";
 import {createHash} from "node:crypto";
 import {isDeepStrictEqual as equal} from "node:util";
+import {comparePersistentCharacterEvidence} from "./character-qualification-persistent.mjs";
 export const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 export const keys=[...CLASSES,...Array.from({length:8},(_,i)=>"R"+String(i+1).padStart(2,"0"))];
 const obj=v=>v&&typeof v==="object"&&!Array.isArray(v);
@@ -101,7 +102,9 @@ export function verifyCheckpoint(row,input){
   if(sheet?.engine!=="native"||sheet._id!==row.target_id||sheet.pv_max_source!=="dnd5e"||sheet.niveau!==a.prepared.level||sheet.pv?.max!==a.prepared.hp_max||sheet.ca!==a.prepared.ac||sheet.bonus_maitrise!==a.prepared.prof)
     return {key:row.key,status:"FAIL",reasons:["public_sheet_mismatch"]};
   if(a.prepared.level!==input.level||b.prepared.level!==input.level)return {key:row.key,status:"FAIL",reasons:["checkpoint_level_mismatch"]};
-  return checkRow({...row,oracle:b},{actual:a.prepared,reference:b.prepared,actualDocs:input.actualDocs,referenceDocs:input.referenceDocs,audit:input.audit,comparison:input.comparison,unchanged:input.unchanged,historyDocs:input.historyDocs,historyObserved:input.historyObserved});
+  const base=checkRow({...row,oracle:b},{actual:a.prepared,reference:b.prepared,actualDocs:input.actualDocs,referenceDocs:input.referenceDocs,audit:input.audit,comparison:input.comparison,unchanged:input.unchanged,historyDocs:input.historyDocs,historyObserved:input.historyObserved});
+  const persisted=comparePersistentCharacterEvidence(input.actualPersistent,input.referencePersistent);
+  return {...base,status:base.status==="FAIL"||persisted.status==="FAIL"?"FAIL":base.status==="BLOCKED"||persisted.status==="BLOCKED"?"BLOCKED":"PASS",reasons:[...base.reasons,...persisted.reasons],persistent_parity:persisted.status};
 }
 export function canonical(raw,catalogue,sources,options){
   return documents(raw,catalogue,sources,options);

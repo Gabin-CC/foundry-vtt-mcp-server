@@ -75,3 +75,30 @@ test("preview must have observed zero native persistent database calls",async()=
   for(const v of [{},{native_completion:{database_calls:1,requires_reconciliation:false}},{native_completion:{database_calls:0,requires_reconciliation:true}}])
     assert.throws(()=>assertZeroPreviewWrites(v),/zero-write/);
 });
+
+
+import {persistentCharacterEvidence,comparePersistentCharacterEvidence} from "./character-qualification-persistent.mjs";
+const persistentFixture=(side)=>{
+  const id=c=>side.repeat(15)+c;
+  const actor=id("A"), bag=id("B"), gear=id("G"), feat=id("F");
+  const source=c=>"Compendium.synthetic.items.Item."+c.repeat(16);
+  return {_id:actor,type:"character",effects:[{_id:id("E"),origin:"Actor."+actor+".Item."+feat,disabled:false,changes:[{key:"system.attributes.ac.bonus",mode:2,value:"1"}],_stats:{createdTime:side==="a"?1:2,compendiumSource:source("Z")}}],
+    system:{attributes:{hp:{value:12,temp:0,max:12}},currency:{gp:5},spells:{spell1:{value:1,max:2}},resources:{primary:{value:1,max:2}}},
+    items:[{_id:bag,type:"container",_stats:{compendiumSource:source("B")},effects:[],system:{quantity:1,container:null}},
+      {_id:gear,type:"consumable",_stats:{compendiumSource:source("G")},effects:[],system:{quantity:2,container:bag,uses:{max:"2",spent:1}}},
+      {_id:feat,type:"feat",_stats:{compendiumSource:source("F")},system:{activities:{stable:{uses:{spent:0,max:"1"}}}},effects:[{_id:id("H"),origin:"Actor."+actor+".Item."+feat,disabled:false,transfer:true,flags:{dnd5e:{advancementOrigin:feat+"."+"X".repeat(16)}},changes:[{key:"system.attributes.hp.bonuses.level",value:"1",mode:2}]}]}]};
+};
+test("persistent parity ignores only generated identity and editor metadata with unambiguous references",()=>{
+  const a=persistentCharacterEvidence(persistentFixture("a")), b=persistentCharacterEvidence(persistentFixture("b"));
+  assert.deepEqual(a,b);assert.equal(comparePersistentCharacterEvidence(a,b).status,"PASS");
+  for(const mutate of [x=>x.effects[0].disabled=true,x=>x.items[2].effects[0].changes[0].value="2",x=>x.items[1].system.container=null,x=>x.items[1].system.uses.spent=2,x=>x.system.attributes.hp.value=11,x=>x.system.spells.spell1.value=0,x=>x.items[2].system.activities.stable.uses.spent=1]){
+    const bad=persistentFixture("b");mutate(bad);assert.equal(comparePersistentCharacterEvidence(a,persistentCharacterEvidence(bad)).status,"FAIL");
+  }
+});
+test("missing effect observations and ambiguous container identities never count as parity",()=>{
+  const a=persistentFixture("a");delete a.effects;assert.throws(()=>persistentCharacterEvidence(a),/incomplete/);
+  const b=persistentFixture("b");delete b.items[0].effects;assert.throws(()=>persistentCharacterEvidence(b),/incomplete/);
+  const c=persistentFixture("b");c.items.push({...structuredClone(c.items[0]),_id:"D".repeat(16)});assert.throws(()=>persistentCharacterEvidence(c),/ambiguous/);
+  const d=persistentFixture("b");d.items[1].system.container="Z".repeat(16);assert.throws(()=>persistentCharacterEvidence(d),/incomplete/);
+  assert.equal(comparePersistentCharacterEvidence({},{}).status,"BLOCKED");
+});
