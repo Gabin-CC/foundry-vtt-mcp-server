@@ -1,4 +1,5 @@
-import {assertRuntimeSource} from "./source-policy.mjs";
+import {assertRuntimeSource,exactOwnedRef} from "./source-policy.mjs";
+import {nativeValueDigest} from "./native-projection-values.mjs";
 import { tryNativeNpcConsumableStack } from "./consumable-stack.mjs";
 // Native import candidates; not wired to public tools until lifecycle/transaction parity is demonstrated.
 const UUID = /^Compendium\.([^.]+)\.([^.]+)\.Item\.([A-Za-z0-9]{16})$/;
@@ -16,16 +17,95 @@ export async function exactCompendiumItem(uuid, { runtime = globalThis.game, res
   return item;
 }
 
-export async function prepareNativeScroll({ spellUuid }, env = {}) {
-  const runtime = env.runtime ?? globalThis.game;
-  const config = env.config ?? globalThis.CONFIG;
-  const spell = await exactCompendiumItem(spellUuid, { ...env, runtime });
-  if (spell.type !== "spell") throw new Error("Source is not a spell");
-  const Item = config?.Item?.documentClass;
-  if (typeof Item?.createScrollFromCompendiumSpell !== "function") throw new Error("Native scroll creation unavailable");
-  const scroll = await Item.createScrollFromCompendiumSpell(spell.uuid, { dialog: false, explanation: "reference" });
-  if (!scroll || typeof scroll.toObject !== "function" || scroll.type !== "consumable") throw new Error("Native scroll creation refused or unavailable");
-  return scroll.toObject();
+// Native 6.1.0 factory resolves its configured scroll template, then generates
+// a Cast activity for the exact compendium spell. Validate the observed link,
+// not a substitute scroll implementation or a name-based inference.
+const scrollRefused=()=>{throw Error("Native scroll source or Cast link unverified");};
+const scrollLevel=doc=>doc?.system?.level;
+function exactScrollLink(doc,data,{spellUuid,templateUuid,level,identifier}){
+  if(doc?.type!=="consumable"||data?.type!=="consumable"||
+     data.system?.type?.value!=="scroll"||doc.system?.type?.value!=="scroll"||
+     data.system?.source?.rules!=="2024"||doc.system?.source?.rules!=="2024"||
+     data.system?.identifier!==identifier||doc.system?.identifier!==identifier||
+     exactOwnedRef(data)!==templateUuid||exactOwnedRef(doc)!==templateUuid||
+     data.flags?.dnd5e?.spellLevel?.base!==level||data.flags?.dnd5e?.spellLevel?.value!==level)
+    scrollRefused();
+  const raw=data.system?.activities;
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))scrollRefused();
+  const entries=Object.entries(raw);
+  if(entries.length!==1)scrollRefused();
+  const [id,activity]=entries[0],native=doc.system?.activities?.get?.(id);
+  if(!ID.test(id)||activity?._id!==id||activity.type!=="cast"||
+     doc.system?.activities?.size!==1||native?.id!==id||native.type!=="cast"||
+     activity.spell?.uuid!==spellUuid||native.spell?.uuid!==spellUuid||
+     activity.spell?.level!==level||native.spell?.level!==level||
+     activity.spell?.challenge?.override!==true||native.spell?.challenge?.override!==true)
+    scrollRefused();
+  // Native factory creates one item-use consumption. Never synthesize a
+  // replacement target or a cache if the returned activity differs.
+  const consumes=targets=>{
+    if(!Array.isArray(targets)||targets.length!==1)return false;
+    const target=targets[0];
+    return target?.type==="itemUses"&&target.value==="1"&&!(target.target??"");
+  };
+  if(!consumes(activity.consumption?.targets)||!consumes(native.consumption?.targets))scrollRefused();
+  return id;
+}
+async function prepareNativeScrollPlan({spellUuid},env={}){
+  const runtime=env.runtime??globalThis.game,config=env.config??globalThis.CONFIG;
+  const user=runtime?.user,role=user?.role,world=runtime?.world?.id;
+  const principal=()=>!!user&&runtime.user===user&&user.role===role&&runtime.world?.id===world;
+  const spell=await exactCompendiumItem(spellUuid,{...env,runtime});
+  if(spell.type!=="spell")throw Error("Source is not a spell");
+  const Item=config?.Item?.documentClass;
+  if(typeof Item?.createScrollFromCompendiumSpell!=="function")throw Error("Native scroll creation unavailable");
+  const level=scrollLevel(spell),templateUuid=config?.DND5E?.spellScrollIds?.[level];
+  // Modern configuration supplies a complete UUID. Legacy short IDs and
+  // unqualified factory variants are not substitutes.
+  if(runtime.system?.version!=="6.1.0"||!principal()||
+     !Number.isInteger(level)||level<0||level>9||spell._source?.system?.level!==level||
+     typeof templateUuid!=="string"||!UUID.test(templateUuid))scrollRefused();
+  const spellDigest=nativeValueDigest(spell._source);
+  const template=await exactCompendiumItem(templateUuid,{...env,runtime});
+  const identifier=template.system?.identifier;
+  if(template.type!=="consumable"||template.system?.type?.value!=="scroll"||
+     template._source?.system?.type?.value!=="scroll"||
+     template.system?.source?.rules!=="2024"||template._source?.system?.source?.rules!=="2024"||
+     typeof identifier!=="string"||!identifier||template._source?.system?.identifier!==identifier||
+     template._source?.flags?.dnd5e?.spellLevel?.base!==level||
+     template._source?.flags?.dnd5e?.spellLevel?.value!==level||
+     Object.keys(template._source?.system?.activities??{}).length!==0||
+     template.system?.activities?.size!==0)scrollRefused();
+  const templateDigest=nativeValueDigest(template._source);
+  const context={spellUuid,templateUuid,level,identifier};
+  const sourceCurrent=(doc,uuid,digest)=>principal()&&doc.uuid===uuid&&
+    doc.testUserPermission?.(user,"OBSERVER")&&
+    runtime.packs.get(uuid.split(".").slice(1,3).join("."))?.testUserPermission?.(user,"OBSERVER")&&
+    nativeValueDigest(doc._source)===digest;
+  const basis=()=>sourceCurrent(spell,spellUuid,spellDigest)&&sourceCurrent(template,templateUuid,templateDigest)&&
+    config.DND5E.spellScrollIds[level]===templateUuid&&scrollLevel(spell)===level&&
+    template.system?.identifier===identifier&&template.system?.type?.value==="scroll";
+  if(!basis())scrollRefused();
+  const scroll=await Item.createScrollFromCompendiumSpell(spellUuid,{dialog:false,explanation:"reference"});
+  if(!scroll||typeof scroll.toObject!=="function"||scroll.type!=="consumable")
+    throw Error("Native scroll creation refused or unavailable");
+  const data=scroll.toObject(),activityId=exactScrollLink(scroll,data,context),digest=nativeValueDigest(data);
+  const current=()=>basis()&&exactScrollLink(scroll,data,context)===activityId&&nativeValueDigest(data)===digest;
+  async function recheck(){
+    if(!current())scrollRefused();
+    const currentSpell=await exactCompendiumItem(spellUuid,{...env,runtime});
+    if(!current()||!sourceCurrent(currentSpell,spellUuid,spellDigest)||currentSpell.type!=="spell"||
+       scrollLevel(currentSpell)!==level)scrollRefused();
+    const currentTemplate=await exactCompendiumItem(templateUuid,{...env,runtime});
+    if(!current()||!sourceCurrent(currentSpell,spellUuid,spellDigest)||
+       !sourceCurrent(currentTemplate,templateUuid,templateDigest)||currentTemplate.type!=="consumable"||
+       currentTemplate.system?.identifier!==identifier||currentTemplate.system?.type?.value!=="scroll")scrollRefused();
+  }
+  await recheck();
+  return {data,recheck,current,context,activityId};
+}
+export async function prepareNativeScroll(args,env={}){
+  return (await prepareNativeScrollPlan(args,env)).data;
 }
 
 export async function prepareNativeItem({ sourceUuid }, env = {}) {
@@ -80,7 +160,8 @@ export async function importOrdinaryItem({ actorId, sourceUuid }, env = {}) {
 export async function executeNativeImport(a,env={}){
   if(!a||Object.keys(a).some(k=>!["operation","sourceUuid","actorId"].includes(k))||!["import","inventory","scroll","world_actor"].includes(a.operation))throw new Error("Invalid native import operation");
   const runtime=env.runtime??globalThis.game, config=env.config??globalThis.CONFIG;
-  if(![3,4].includes(Number(runtime.user?.role)))throw new Error("GM required");
+  const principal=runtime.user,role=principal?.role;
+  if(![3,4].includes(Number(role)))throw new Error("GM required");
   if(a.operation==="world_actor")throw new Error("Actor compendium provenance is outside Item proof scope; import refused");
   const source=await exactCompendiumItem(a.sourceUuid,{...env,runtime});
   if(source.system?.source?.rules!=="2024")throw new Error("D&D 2024 metadata required");
@@ -93,8 +174,8 @@ export async function executeNativeImport(a,env={}){
   if((source.system?.advancement?.size??Object.keys(source.system?.advancement??{}).length)||source.items?.length||source.system?.container)throw new Error("Bundled item, container or advancement requires a dedicated workflow");
   await authorizeCastReferences(source,{...env,runtime});
   if(source.type==="container"&&a.operation!=="scroll")return importNativeContainer(a,source,actor,{...env,runtime,config});
-  const data=a.operation==="scroll"?await prepareNativeScroll({spellUuid:a.sourceUuid},{...env,runtime,config}):await prepareNativeItem({sourceUuid:a.sourceUuid},{...env,runtime});
-  if(a.operation==="scroll"){data.flags??={};data.flags.mcp??={};data.flags.mcp.spellScroll=a.sourceUuid;}
+  const scrollPlan=a.operation==="scroll"?await prepareNativeScrollPlan({spellUuid:a.sourceUuid},{...env,runtime,config}):null;
+  const data=scrollPlan?scrollPlan.data:await prepareNativeItem({sourceUuid:a.sourceUuid},{...env,runtime});
   if(a.operation==="inventory"){
     data.system.quantity=1;
     if("equipped" in data.system)data.system.equipped=false;
@@ -113,10 +194,29 @@ export async function executeNativeImport(a,env={}){
   if(!actor&&!Item?.canUserCreate?.(runtime.user))throw new Error("World Item creation not authorized");
   const current=await exactCompendiumItem(a.sourceUuid,{...env,runtime});
   await authorizeCastReferences(current,{...env,runtime});
+  if(scrollPlan){
+    await scrollPlan.recheck();
+    if(runtime.user!==principal||principal.role!==role||!scrollPlan.current()||
+       (actor&&(runtime.actors.get(a.actorId)!==actor||!actor.isOwner||!actor.canUserModify(principal,"update"))))
+      scrollRefused();
+    // This marker is descriptive only, never source or cache authorization.
+    data.flags??={};data.flags.mcp??={};data.flags.mcp.spellScroll=a.sourceUuid;
+  }
   if(actor?!actor.canUserModify(runtime.user,"update"):!Item?.canUserCreate?.(runtime.user))throw new Error("Import permission changed");
   const result=actor?await actor.createEmbeddedDocuments("Item",[data]):await Item.createDocuments([data]);
   if(!Array.isArray(result)||result.length!==1||!result[0]?.id)throw new Error("Native import acknowledgement incomplete; inspect Foundry before retrying");
   const item=result[0];
+  if(scrollPlan){
+    // A native creation acknowledgement is not proof of detached Cast cache
+    // completion. Verify the actual scroll's exact link and identity only.
+    const collection=actor?.items??runtime.items;
+    try{
+      if(runtime.user!==principal||principal.role!==role||
+         (actor&&runtime.actors.get(a.actorId)!==actor)||collection?.get?.(item.id)!==item||
+         typeof item.toObject!=="function"||
+         exactScrollLink(item,item.toObject(),scrollPlan.context)!==scrollPlan.activityId)scrollRefused();
+    }catch{throw Error("Native scroll creation acknowledgement unverified; inspect Foundry before retrying");}
+  }
   if(a.operation==="inventory"&&(item.system?.quantity!==1||item._stats?.compendiumSource!==a.sourceUuid||item.system?.equipped===true||item.system?.attuned===true))throw new Error("Inventory acknowledgement incomplete; inspect Foundry before retrying");
   const cached=actor?[...(item.system?.activities??[])].filter(x=>x.type==="cast").map(x=>({activityId:x.id??x._id,observedCacheId:x.cachedSpell?.id??null})):[];
   return {status:"committed",id:item.id,sourceUuid:a.sourceUuid,actorId:actor?.id??null,cached};

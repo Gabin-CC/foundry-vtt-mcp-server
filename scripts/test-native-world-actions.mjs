@@ -2,7 +2,7 @@ import {attachSyntheticPolicy} from "./native-provenance-fixture.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { executeWorldCombat, validateWorldCombat } from "../native-client/world-combat.mjs";
-import { exactCompendiumItem, prepareNativeScroll, importOrdinaryItem } from "../native-client/document-imports.mjs";
+import { exactCompendiumItem, prepareNativeScroll, importOrdinaryItem, executeNativeImport } from "../native-client/document-imports.mjs";
 
 const id = c => c.repeat(16);
 const uuid = "Compendium.world.spells.Item." + id("s");
@@ -71,14 +71,73 @@ function sourceFixture(type="spell") {
   const env = { runtime, resolve: async () => source };
   return { source, pack, runtime, env };
 }
-test("scroll preparation calls D&D5e native factory with exact UUID and no dialog", async () => {
-  const { env } = sourceFixture();
-  const nativeData = { name: "Native scroll", system: { activities: { native: {} } } };
-  env.config = { Item: { documentClass: { async createScrollFromCompendiumSpell(...args) {
-    assert.deepEqual(args, [uuid, { dialog: false, explanation: "reference" }]);
-    return { type: "consumable", toObject: () => nativeData };
-  } } } };
-  assert.equal(await prepareNativeScroll({ spellUuid: uuid }, env), nativeData);
+function scrollFixture(){
+  const {env,runtime,source}=sourceFixture();
+  source.system.level=1;source._source.system.level=1;
+  const templateId=id("t"),templateUuid="Compendium.world.spells.Item."+templateId,castId=id("c");
+  const template={uuid:templateUuid,documentName:"Item",type:"consumable",testUserPermission:allowed,
+    system:{identifier:"spell-scroll",type:{value:"scroll"},source:{rules:"2024"},activities:new Map()},
+    _source:{_id:templateId,type:"consumable",system:{identifier:"spell-scroll",type:{value:"scroll"},
+      source:{rules:"2024",book:"Synthetic source"},activities:{}},flags:{dnd5e:{spellLevel:{base:1,value:1}}}}};
+  attachSyntheticPolicy(runtime,[source,template]);
+  env.resolve=async u=>u===uuid?source:u===templateUuid?template:null;
+  const raw={name:"Native scroll",type:"consumable",_stats:{compendiumSource:templateUuid},
+    flags:{dnd5e:{spellLevel:{base:1,value:1}}},system:{identifier:"spell-scroll",type:{value:"scroll"},
+      source:{rules:"2024"},activities:{[castId]:{_id:castId,type:"cast",spell:{uuid,level:1,challenge:{override:true}},
+        consumption:{targets:[{type:"itemUses",value:"1"}]}}}}};
+  function document(data=raw){
+    const a=structuredClone(data.system.activities[castId]);
+    return {type:data.type,_stats:structuredClone(data._stats),system:{...structuredClone(data.system),
+      activities:new Map([[castId,{...a,id:castId}]])},toObject:()=>data};
+  }
+  let calls=0,writes=0,make=()=>document(),afterWrite=d=>d;
+  runtime.items=new Map();runtime.actors=new Map();
+  env.config={DND5E:{spellScrollIds:{1:templateUuid}},Item:{documentClass:{
+    canUserCreate:allowed,async createScrollFromCompendiumSpell(...args){
+      calls++;assert.deepEqual(args,[uuid,{dialog:false,explanation:"reference"}]);return make();
+    },async createDocuments(data){writes++;const d=afterWrite(document(structuredClone(data[0])));
+      d.id=id("w");runtime.items.set(d.id,d);return [d];}
+  }}};
+  return {env,runtime,source,template,templateUuid,castId,raw,document,calls:()=>calls,writes:()=>writes,
+    factory:fn=>make=fn,after:fn=>afterWrite=fn};
+}
+test("scroll preparation calls native factory with admitted template, exact spell link and no dialog",async()=>{
+  const f=scrollFixture();
+  assert.equal(await prepareNativeScroll({spellUuid:uuid},f.env),f.raw);
+  assert.equal(f.calls(),1);assert.equal(f.writes(),0);
+  const result=await executeNativeImport({operation:"scroll",sourceUuid:uuid},f.env);
+  assert.equal(result.status,"committed");assert.equal(f.writes(),1);
+});
+test("scroll factory result cannot substitute source, level, template or consumption",async()=>{
+  for(const mutate of [
+    f=>f.raw.system.activities[f.castId].spell.uuid=f.templateUuid,
+    f=>f.raw.system.activities[f.castId].spell.level=2,
+    f=>f.raw.system.activities[f.castId].consumption.targets[0].value="2",
+    f=>f.raw.system.activities[f.castId].consumption.targets.push({type:"itemUses",value:"1"}),
+    f=>f.raw.system.activities[id("x")]={type:"utility"},
+    f=>f.raw._stats.compendiumSource=uuid,
+    f=>f.raw.flags.dnd5e.spellLevel.base=0,
+    f=>f.raw.system.type.value="potion"
+  ]){
+    const f=scrollFixture();mutate(f);
+    await assert.rejects(executeNativeImport({operation:"scroll",sourceUuid:uuid},f.env),/scroll source or Cast link unverified/);
+    assert.equal(f.writes(),0);
+  }
+  const f=scrollFixture();
+  f.factory(()=>{const d=f.document();d.system.activities.get(f.castId).spell.uuid=f.templateUuid;return d;});
+  await assert.rejects(prepareNativeScroll({spellUuid:uuid},f.env),/Cast link unverified/);
+});
+test("scroll template/source drift and wrong creation acknowledgement never silently succeed",async()=>{
+  let f=scrollFixture();
+  f.env.config.DND5E.spellScrollIds[1]=id("t");
+  await assert.rejects(prepareNativeScroll({spellUuid:uuid},f.env));assert.equal(f.calls(),0);
+  f=scrollFixture();f.factory(()=>{f.source._source.system.level=2;return f.document();});
+  await assert.rejects(executeNativeImport({operation:"scroll",sourceUuid:uuid},f.env));assert.equal(f.writes(),0);
+  f=scrollFixture();f.factory(()=>{f.template.testUserPermission=()=>false;return f.document();});
+  await assert.rejects(executeNativeImport({operation:"scroll",sourceUuid:uuid},f.env));assert.equal(f.writes(),0);
+  f=scrollFixture();f.after(d=>{d.system.activities.get(f.castId).spell.level=2;return d;});
+  await assert.rejects(executeNativeImport({operation:"scroll",sourceUuid:uuid},f.env),/acknowledgement unverified/);
+  assert.equal(f.writes(),1);
 });
 test("exact source rejects private packs, wrong UUID and unavailable method", async () => {
   const { env, pack, source } = sourceFixture();
