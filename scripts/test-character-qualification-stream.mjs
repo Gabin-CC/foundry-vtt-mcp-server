@@ -157,7 +157,8 @@ test("stream accepts only explicitly correlated acknowledged native boot-only re
   assert.deepEqual(assertReadReceipt(response(receipt),{status:"preview"},{...read,tool:"build_actor",args:{apply:false,operation_id:id}}),receipt);
   for(const bad of [{id,status:"acknowledged"},{...receipt,id:"other-id"},{...receipt,status:"uncertain"},{...receipt,status:"not_started"},{...receipt,scope:"mutation"},{...receipt,extra:true},null])assert.throws(()=>assertReadReceipt(response(bad),{},read),/read receipt/);
   for(const tool of ["world_info","get_document","give_loot","unknown"])assert.throws(()=>assertReadReceipt(response(receipt),{},{...read,tool,args:{apply:false}}));
-  for(const args of [{apply:true},{}])assert.throws(()=>assertReadReceipt(response(receipt),{},{...read,tool:"build_actor",args}));
+  for(const args of [{apply:true,operation_id:id},{operation_id:id},{apply:false,operation_id:"other-id"}])assert.throws(()=>assertReadReceipt(response(receipt),{},{...read,tool:"build_actor",args}));
+  assert.throws(()=>assertReadReceipt(response(receipt),{},{...read,args:{actor:"fixture",operation_id:"other-id"}}));
   for(const value of [{outcome:"uncertain"},{status:"partial"},{native_completion:{requires_reconciliation:true}}])assert.throws(()=>assertReadReceipt({},value,read));
   assert.throws(()=>assertReceipt(response(receipt),{status:"committed",native_completion:{requires_reconciliation:false}},id));
 });

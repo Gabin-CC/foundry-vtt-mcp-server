@@ -28,7 +28,7 @@ export async function withWorldTransaction(operation, { signal } = {}) {
       new Promise(resolve => { cancel = () => resolve("cancelled"); signal?.addEventListener("abort", cancel, { once: true }); })
     ]);
     if (turn !== "ready" || signal?.aborted) throw new Error("MCP transaction not started: " + (signal?.aborted ? "cancelled" : turn));
-    const state = { active: true, snapshots: [], acknowledged: false, uncertain: false, dispatchedLabels: [], signal };
+    const state = { active: true, snapshots: [], acknowledged: false, uncertain: false, attemptedLabels: [], dispatchedLabels: [], signal };
     let result, failure;
     try { result = await scope.run(state, operation); }
     catch (error) { failure = error; }
@@ -74,6 +74,9 @@ export async function withWorldTransaction(operation, { signal } = {}) {
       });
     }
     if (failure) throw failure;
+    // Never accept a tool-supplied receipt when no server transport reserved an intent.
+    if (!state.intent && Array.isArray(result?.content) && Object.hasOwn(result._meta??{},"foundry/operation"))
+      throw notStarted("Unexpected operation receipt without server transport.");
     return result;
   } finally {
     clearTimeout(timer);
@@ -152,7 +155,8 @@ async function createOperation(state, session, label) {
 // An acknowledged cold-boot transport is not an acknowledged semantic write.
 // Derive scope from actual dispatched labels, never from caller metadata.
 function receiptScope(state){
-  return state.dispatchedLabels.length===1&&state.dispatchedLabels[0]==="native:boot"?{scope:"native_boot"}:{};
+  return state.attemptedLabels.length===1&&state.attemptedLabels[0]==="native:boot"&&
+    state.dispatchedLabels.length===1&&state.dispatchedLabels[0]==="native:boot"?{scope:"native_boot"}:{};
 }
 async function finishOperation(state,status) {
   const op=state.operationRecord;
@@ -236,6 +240,7 @@ export function withMutationTransport(session, label, operation) {
   // expired MCP scope is NOT standalone: a late callback must never bypass the journal.
   if (!state) return Promise.resolve().then(operation);
   if (!state.active || state.closing) return Promise.reject(notStarted("MCP transaction scope already closed; detached mutation refused."));
+  state.attemptedLabels.push(label);
   if (state.transportActive) return Promise.reject(notStarted("Parallel mutation inside one MCP operation refused."));
   state.transportActive = true;
   const task = (async () => {

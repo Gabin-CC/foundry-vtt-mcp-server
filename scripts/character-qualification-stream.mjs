@@ -92,7 +92,7 @@ export function assertReadReceipt(response,value,{tool,args,id}){
   const receipt=metadata["foundry/operation"];
   const allowed=nativeReadTools.has(tool)||nativePreviewTools.has(tool)&&args?.apply===false;
   if(!allowed||!obj(receipt)||Object.keys(receipt).length!==3||
-     receipt.scope!=="native_boot"||receipt.status!=="acknowledged"||receipt.id!==id||
+     receipt.scope!=="native_boot"||receipt.status!=="acknowledged"||receipt.id!==id||args?.operation_id!==id||
      typeof id!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_.-]{7,127}$/.test(id))
     throw Error("Unexpected or uncertain read receipt; stop and reconcile");
   return receipt;

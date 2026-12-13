@@ -330,6 +330,14 @@ test("boot-only receipt scope is bound to the exact operation, never mixed trans
       await runNativeBootWithReceipt(session,false,async()=>({ready:true}));
       await withMutationTransport(session,"native:edit",async()=>({status:"committed"}));
     });assert.deepEqual(mixed._meta["foundry/operation"],{id:"read-mixed-001",status:"acknowledged"});
+    const reverse=await invoke("read-reverse-001",async()=>{
+      await withMutationTransport(session,"native:edit",async()=>({status:"committed"}));
+      await runNativeBootWithReceipt(session,false,async()=>({ready:true}));
+    });assert.equal(reverse._meta["foundry/operation"].scope,undefined);
+    const refused=await invoke("read-refused-001",async()=>{
+      await runNativeBootWithReceipt(session,false,async()=>({ready:true}));
+      await assert.rejects(withMutationTransport({...session,userId:"changed"},"native:edit",async()=>assert.fail("wrong identity")));
+    });assert.equal(refused._meta["foundry/operation"].scope,undefined);
     const twice=await invoke("read-twice-001",async()=>{
       await runNativeBootWithReceipt(session,false,async()=>({ready:true}));
       await runNativeBootWithReceipt(session,false,async()=>({ready:true}));
@@ -338,7 +346,12 @@ test("boot-only receipt scope is bound to the exact operation, never mixed trans
     const journal=await Promise.all((await readdir(join(dir,".operations"))).map(async f=>JSON.parse(await readFile(join(dir,".operations",f),"utf8"))));
     assert.equal(journal.find(x=>x.id==="read-boot-001").scope,"native_boot");
     assert.equal(journal.find(x=>x.id==="read-mixed-001").scope,undefined);
+    await assert.rejects(withWorldTransaction(async()=>({content:[],_meta:{"foundry/operation":{id:"fake",scope:"native_boot",status:"acknowledged"}}})),/Unexpected operation receipt/);
+    for(const [id,world,work] of [["read-posterror-001","posterror",async()=>{throw Error("post-boot error");}],["read-revoke-001","revoke",async()=>{throw Error("role revoked");}]]){
+      const actor={...session,world:{id:world}};
+      await assert.rejects(withWorldTransaction(async()=>{await bindOperation(actor,id,{name:"actor_sheet"});await runNativeBootWithReceipt(actor,false,async()=>({ready:true}));await work();}),e=>e.operationReceipt?.scope==="native_boot"&&e.operationReceipt.status==="uncertain");
+    }
     await assert.rejects(invoke("read-uncertain-001",()=>runNativeBootWithReceipt(session,false,async()=>{throw Error("lost");})),e=>e.operationReceipt?.scope==="native_boot"&&e.operationReceipt.status==="uncertain");
-    assert.equal((await readdir(dir)).filter(n=>n.endsWith(".pending")).length,1);
+    assert.equal((await readdir(dir)).filter(n=>n.endsWith(".pending")).length,3);
   }finally{if(prior===undefined)delete process.env.SNAPSHOT_DIR;else process.env.SNAPSHOT_DIR=prior;await rm(dir,{recursive:true,force:true});}
 });
