@@ -779,9 +779,11 @@ test("declared import and scroll adapters enforce spell-only books before native
  const docs=[make("A","spell","XPHB"),make("B","spell","FRAiF"),make("C","spell","WoW"),
   make("D","weapon","WoW"),make("E","equipment","FRAiF"),make("F","feat","other non-spell source")];
  const template=make("G","consumable","WoW");
- template.system={identifier:"spell-scroll",source:{rules:"2024"},type:{value:"scroll"},activities:new Map()};
- template._source.system={identifier:"spell-scroll",source:{rules:"2024",book:"WoW"},type:{value:"scroll"},activities:{}};
+ template.system={identifier:"spell-scroll",source:{rules:"2024"},type:{value:"scroll"},quantity:1,activities:new Map()};
+ template._source.system={identifier:"spell-scroll",source:{rules:"2024",book:"WoW"},type:{value:"scroll"},
+   quantity:1,uses:{max:"1",spent:0,recovery:[],autoDestroy:true},activities:{}};
  template._source.flags={dnd5e:{spellLevel:{base:1,value:1}}};
+ template.flags=structuredClone(template._source.flags);
  runtime.system={version:"6.1.0"};
  const byUuid=new Map([...docs,template].map(d=>[d.uuid,d]));
  attachSyntheticSocket(runtime,[...docs,template]);
@@ -799,8 +801,9 @@ test("declared import and scroll adapters enforce spell-only books before native
     const activity={_id:castId,type:"cast",spell:{uuid:docs[0].uuid,level:1,challenge:{override:true}},
       consumption:{targets:[{type:"itemUses",value:"1"}]}};
     const raw={type:"consumable",_stats:{compendiumSource:template.uuid},flags:{dnd5e:{spellLevel:{base:1,value:1}}},
-      system:{identifier:"spell-scroll",type:{value:"scroll"},source:{rules:"2024"},activities:{[castId]:activity}}};
-    return {type:raw.type,_stats:raw._stats,system:{...raw.system,activities:new Map([[castId,{...activity,id:castId}]])},
+      system:{identifier:"spell-scroll",type:{value:"scroll"},source:{rules:"2024"},quantity:1,
+        uses:structuredClone(template._source.system.uses),activities:{[castId]:activity}}};
+    return {type:raw.type,_stats:raw._stats,flags:raw.flags,system:{...raw.system,activities:new Map([[castId,{...activity,id:castId}]])},
       toObject:()=>raw};
  }}}}};
  for(const d of [docs[0],...docs.slice(3)])assert.equal((await prepareNativeItem({sourceUuid:d.uuid},env)).type,d.type);

@@ -75,19 +75,22 @@ function scrollFixture(){
   const {env,runtime,source}=sourceFixture();
   source.system.level=1;source._source.system.level=1;
   const templateId=id("t"),templateUuid="Compendium.world.spells.Item."+templateId,castId=id("c");
+  const uses={max:"1",spent:0,recovery:[],autoDestroy:true};
   const template={uuid:templateUuid,documentName:"Item",type:"consumable",testUserPermission:allowed,
-    system:{identifier:"spell-scroll",type:{value:"scroll"},source:{rules:"2024"},activities:new Map()},
+    flags:{dnd5e:{spellLevel:{base:1,value:1}}},
+    system:{identifier:"spell-scroll",type:{value:"scroll"},source:{rules:"2024"},quantity:1,activities:new Map()},
     _source:{_id:templateId,type:"consumable",system:{identifier:"spell-scroll",type:{value:"scroll"},
-      source:{rules:"2024",book:"Synthetic source"},activities:{}},flags:{dnd5e:{spellLevel:{base:1,value:1}}}}};
+      source:{rules:"2024",book:"Synthetic source"},quantity:1,uses:structuredClone(uses),activities:{}},flags:{dnd5e:{spellLevel:{base:1,value:1}}}}};
   attachSyntheticPolicy(runtime,[source,template]);
   env.resolve=async u=>u===uuid?source:u===templateUuid?template:null;
   const raw={name:"Native scroll",type:"consumable",_stats:{compendiumSource:templateUuid},
     flags:{dnd5e:{spellLevel:{base:1,value:1}}},system:{identifier:"spell-scroll",type:{value:"scroll"},
-      source:{rules:"2024"},activities:{[castId]:{_id:castId,type:"cast",spell:{uuid,level:1,challenge:{override:true}},
+      source:{rules:"2024"},quantity:1,uses:structuredClone(uses),activities:{[castId]:{_id:castId,type:"cast",spell:{uuid,level:1,challenge:{override:true}},
         consumption:{targets:[{type:"itemUses",value:"1"}]}}}}};
   function document(data=raw){
     const a=structuredClone(data.system.activities[castId]);
-    return {type:data.type,_stats:structuredClone(data._stats),system:{...structuredClone(data.system),
+    return {type:data.type,_stats:structuredClone(data._stats),flags:structuredClone(data.flags),
+      isOwner:true,testUserPermission:allowed,system:{...structuredClone(data.system),
       activities:new Map([[castId,{...a,id:castId}]])},toObject:()=>data};
   }
   let calls=0,writes=0,make=()=>document(),afterWrite=d=>d;
@@ -117,7 +120,10 @@ test("scroll factory result cannot substitute source, level, template or consump
     f=>f.raw.system.activities[id("x")]={type:"utility"},
     f=>f.raw._stats.compendiumSource=uuid,
     f=>f.raw.flags.dnd5e.spellLevel.base=0,
-    f=>f.raw.system.type.value="potion"
+    f=>f.raw.system.type.value="potion",
+    f=>f.raw.system.uses.max="2",
+    f=>f.raw.system.quantity=2,
+    f=>f.raw.system.activities[f.castId].consumption.targets[0].scaling={mode:"amount",formula:"2"}
   ]){
     const f=scrollFixture();mutate(f);
     await assert.rejects(executeNativeImport({operation:"scroll",sourceUuid:uuid},f.env),/scroll source or Cast link unverified/);
@@ -233,4 +239,24 @@ test("playlist delegates playback, does not update playing flags manually", asyn
   assert.deepEqual(await executeWorldPlaylist({ operation: "play", playlistId: p.id, soundId: sound.id }, runtime), { status: "committed", playlistId: p.id });
   delete p.playSound;
   await assert.rejects(executeWorldPlaylist({ operation: "play", playlistId: p.id, soundId: sound.id }, runtime), /unavailable/);
+});
+
+test("scroll preparation refuses stale recipient, principal and changed fresh source at final recheck",async()=>{
+  let f=scrollFixture(),actorId=id("a");
+  let actor={id:actorId,type:"npc",isOwner:true,canUserModify:allowed,
+    createEmbeddedDocuments(){assert.fail("replaced actor must not receive scroll");}};
+  f.runtime.actors.set(actorId,actor);
+  const original=f.env.resolve;
+  let reads=0;
+  f.env.resolve=async u=>{const doc=await original(u);if(u===f.templateUuid&&++reads===3)f.runtime.actors.set(actorId,{...actor});return doc;};
+  await assert.rejects(executeNativeImport({operation:"scroll",sourceUuid:uuid,actorId},f.env),/Cast link unverified/);
+  assert.equal(f.writes(),0);
+  f=scrollFixture();
+  f.factory(()=>{f.runtime.user={...f.runtime.user};return f.document();});
+  await assert.rejects(executeNativeImport({operation:"scroll",sourceUuid:uuid},f.env));
+  assert.equal(f.writes(),0);
+  f=scrollFixture();
+  f.after(d=>{d.isOwner=false;return d;});
+  await assert.rejects(executeNativeImport({operation:"scroll",sourceUuid:uuid},f.env),/acknowledgement unverified/);
+  assert.equal(f.writes(),1);
 });
