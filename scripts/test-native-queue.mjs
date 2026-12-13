@@ -312,7 +312,7 @@ test("another OS process sharing the receipt directory cannot send a concurrent 
 }));
 
 test("fulfilled uncertain transport cannot retire quarantine or send a second mutation",async()=>withReceiptDir(async dir=>{
-  for(const payload of [{outcome:"uncertain"},{outcome:"partial"},{native_completion:{requires_reconciliation:true}},{completion:{requires_reconciliation:true}}]){
+  for(const payload of [{outcome:"uncertain"},{outcome:"partial"},{native_completion:{requires_reconciliation:true}},{completion:{requires_reconciliation:true}},{status:"error"},{status:"partial"},{actor:{partial:true}},{acteur_partiel:true},{erreur:"partial"},{applied:[{error:"partial"}]}]){
     const session={world:{id:"world-"+JSON.stringify(payload)},userId:"owner"};
     let writes=0;
     const result=await withWorldTransaction(async()=>{
@@ -325,7 +325,7 @@ test("fulfilled uncertain transport cannot retire quarantine or send a second mu
     await assert.rejects(withWorldTransaction(()=>withMutationTransport(session,"retry",async()=>{writes++;})),/Unresolved MCP mutation receipt/);
     assert.equal(writes,1);
   }
-  assert.equal((await receipts(dir)).length,4);
+  assert.equal((await receipts(dir)).length,10);
 }));
 
 test("shared write policy covers explicit native read-only exceptions and unknown operations",async()=>{
@@ -340,3 +340,21 @@ test("shared write policy covers explicit native read-only exceptions and unknow
   assert.equal(workerPolicy({kind:"action",action:"edit"}),true);
   assert.equal(workerPolicy({kind:"action",action:"rest",apply:true}),true);
 });
+
+test("failure after acknowledgement exposes only a structured receipt and preserves the durable quarantine",async()=>withReceiptDir(async dir=>{
+  const {bindOperation}=await import("../src/world-transaction.mjs");
+  const session={world:{id:"world"},userId:"owner",session:"cookie",user:{role:4}};
+  await assert.rejects(withWorldTransaction(async()=>{
+    await bindOperation(session,"revoked-123",{name:"fixture"});
+    await withMutationTransport(session,"write",async()=>({private:"not returned"}));
+    throw Error("role changed");
+  }),error=>{
+    assert.equal(error.outcome,"uncertain");
+    assert.deepEqual(error.operationReceipt,{id:"revoked-123",status:"uncertain"});
+    assert.doesNotMatch(error.message,/not returned|cookie/);
+    return /role changed.*reconciliation/.test(error.message);
+  });
+  assert.equal((await receipts(dir)).length,1);
+  const reopened=await import("../src/world-transaction.mjs?revocation-restart");
+  await assert.rejects(reopened.withWorldTransaction(()=>reopened.withMutationTransport(session,"retry",async()=>assert.fail("replayed"))),/Unresolved MCP mutation receipt/);
+}));
