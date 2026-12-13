@@ -1,5 +1,6 @@
 // Process-local, conservative serialization of complete MCP operations. Not a Foundry server lock.
 // Internal helper calls are reentrant only within the still-active operation. Never use for parallel child tasks.
+import { mutationNeedsReconciliation } from "./mutation-outcome.mjs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -57,14 +58,20 @@ export async function withWorldTransaction(operation, { signal } = {}) {
         try { await fsp.unlink(state.intent.file); await syncDir(state.intent.dir); }
         catch { warning = "Mutation receipt cleanup failed; inspect Foundry and receipt: " + state.intent.id; }
       }
+      const receipt = { id: state.intent.id, status: warning ? "uncertain" : status };
       if (Array.isArray(result?.content)) result = { ...result, _meta: { ...result._meta,
-        "foundry/operation": { id: state.intent.id, status: warning ? "uncertain" : status } } };
+        "foundry/operation": receipt } };
       if (warning) {
         if (failure) failure = new Error(failure.message + " " + warning, { cause: failure });
         else if (Array.isArray(result?.content)) result = { ...result, isError: true, content: [...result.content, { type: "text", text: warning }] };
         else if (result && typeof result === "object") result = { ...result, outcome: "uncertain", mutation_receipt: state.intent.id, reconciliation: warning };
         else failure = new Error(warning);
       }
+      // A revoked role or failed post-mutation observation must not expose the
+      // result, but the caller still needs the opaque receipt to reconcile.
+      if (failure) failure = Object.assign(new Error(failure.message, { cause: failure }), {
+        operationReceipt: receipt, outcome: receipt.status === "uncertain" ? "uncertain" : failure.outcome
+      });
     }
     if (failure) throw failure;
     return result;
@@ -238,9 +245,7 @@ export function withMutationTransport(session, label, operation) {
         const result = await operation();
         state.acknowledged = true;
         // A fulfilled transport may explicitly report an incomplete mutation.
-        if (result?.outcome === "uncertain" || result?.outcome === "partial" ||
-            result?.native_completion?.requires_reconciliation === true ||
-            result?.completion?.requires_reconciliation === true) state.uncertain = true;
+        if (mutationNeedsReconciliation(result)) state.uncertain = true;
         return result;
       } catch (error) {
         if (error.outcome !== "not_started") state.uncertain = true;
