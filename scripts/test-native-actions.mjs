@@ -437,3 +437,52 @@ test("native rest observes matching completion and vetoed previews, never a retu
   await assert.rejects(observeNativeRest(actor, "long", false, {}, hooks), /unverified/);
   assert.equal(handlers.size, 0);
 });
+
+test("native edit rejects local quantity, ownership, identity and preparation drift after observation",async()=>{
+ const {assertNativeEditBasis}=await import("../native-client/actions.mjs");
+ const player={id:"player",role:1,isGM:false};
+ const item={id:"gear",isOwner:true,type:"equipment",system:{quantity:3,equipped:false}};
+ const spell={id:"spell",isOwner:true,type:"spell",system:{prepared:0,method:"spell",level:1}};
+ const actor={id:"actor",isOwner:true,canUserModify:()=>true,items:new Map([[item.id,item],[spell.id,spell]])};
+ const runtime={user:{...player},actors:new Map([[actor.id,actor]])};
+ const basis={runtime,actor,principal:player,observed:[
+  {item,type:"equipment",field:"quantity",rawBefore:3},
+  {item,type:"equipment",field:"equipped",rawBefore:false},
+  {item:spell,type:"spell",field:"prepared",rawBefore:0,method:"spell",level:1}
+ ]};
+ assert.doesNotThrow(()=>assertNativeEditBasis(basis));
+ for(const [mutate,restore] of [
+  [()=>item.system.quantity=1,()=>item.system.quantity=3],
+  [()=>item.system.equipped=true,()=>item.system.equipped=false],
+  [()=>item.isOwner=false,()=>item.isOwner=true],
+  [()=>actor.items.set(item.id,{...item}),()=>actor.items.set(item.id,item)],
+  [()=>spell.system.method="pact",()=>spell.system.method="spell"],
+  [()=>spell.system.level=2,()=>spell.system.level=1],
+  [()=>runtime.user.role=4,()=>runtime.user.role=1],
+  [()=>runtime.user.id="other",()=>runtime.user.id="player"],
+  [()=>actor.canUserModify=()=>false,()=>actor.canUserModify=()=>true],
+  [()=>runtime.actors.set(actor.id,{...actor}),()=>runtime.actors.set(actor.id,actor)]
+ ]){
+  await Promise.resolve().then(mutate);
+  assert.throws(()=>assertNativeEditBasis(basis),/changed during native edit/);
+  restore();
+  assert.doesNotThrow(()=>assertNativeEditBasis(basis));
+ }
+});
+test("native edit preview and apply both refuse missing source before cloning or writing",async()=>{
+ const {runAction}=await import("../native-client/actions.mjs");
+ const old={game:globalThis.game,ui:globalThis.ui,foundry:globalThis.foundry,CONFIG:globalThis.CONFIG,fromUuid:globalThis.fromUuid};
+ const item={id:"gear",name:"Unverified",type:"equipment",isOwner:true,system:{quantity:3,equipped:false}};
+ const actor={id:"actor",isOwner:true,canUserModify:()=>true,items:new Map([[item.id,item]]),
+  clone:()=>assert.fail("unverified source must not reach clone"),
+  updateEmbeddedDocuments:()=>assert.fail("unverified source must not reach write")};
+ globalThis.game={user:{id:"player",role:1,isGM:false},actors:new Map([[actor.id,actor]]),settings:{get(){return null;}}};
+ globalThis.ui={notifications:{notify(){}}};
+ globalThis.foundry={applications:{api:{ApplicationV2:class{render(){}}}}};
+ globalThis.CONFIG={DND5E:{}};
+ globalThis.fromUuid=async()=>assert.fail("missing exact source must not resolve another document");
+ try{
+  for(const apply of [false,true])await assert.rejects(runAction({action:"edit",actorId:actor.id,quantities:{gear:2},apply}),/embedded_source_or_permission_unverified/);
+  assert.equal(item.system.quantity,3);
+ }finally{for(const [k,v] of Object.entries(old)){if(v===undefined)delete globalThis[k];else globalThis[k]=v;}}
+});
