@@ -1,6 +1,6 @@
 import {operationHistory} from "./rules-history.mjs";
 import {refusal} from "./rules-admission.mjs";
-import {spellPlanAdmission,preparationContext,nativeSpellClassFacts,checkWizardAcquisition} from "./rules-spells.mjs";
+import {spellPlanAdmission,preparationContext,nativeSpellClassFacts,checkWizardAcquisition,checkClassSpell} from "./rules-spells.mjs";
 import {report,STATUS} from "./rules-compliance.mjs";
 // Class spellbook completion with dnd5e's own data: the registered class spell lists, the spellcasting model's slot
 // progression (each class counted as single-classed), the class preparation formula and dnd5e's prepared-spell
@@ -145,7 +145,8 @@ async function planClass(actor, identifier, cls, choices) {
   const owned=new Map();
   for(const s of ordinaryClassSpells) {
     const id=ident(s), candidate=candidates.get(id);
-    if(!id||owned.has(id)||(candidate&&exactOwnedRef(s)!==candidate.uuid))
+    if(!id||owned.has(id)||(candidate&&exactOwnedRef(s)!==candidate.uuid)||
+       checkClassSpell({uuid:exactOwnedRef(s),level:s.system?.level,list,maxLevel}).blocking)
       plan.unverified.push("Ordinary class spell ownership cannot be reconciled to an exact source");
     else owned.set(id,s);
   }
@@ -219,7 +220,7 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
   if(Object.keys(actor.spellcastingClasses).length&&spellCatalogueRequired()&&!nativeCatalogueRevision())return sourceRefusal({code:"approved_spell_catalogue_missing",status:"NON_VERIFIABLE",blocking:true});
   for(const owned of actor.itemTypes.spell??[]){
-    const proof=await checkRuntimeOwned(owned,game.user,fromUuid,"spells");
+    const proof=await checkRuntimeOwned(owned,game.user,fromUuid,"spells",{nativeCastActivity:owned.system?.linkedActivity});
     if(proof.blocking)return sourceRefusal(proof);
   }
   const known = new Set(Object.entries(actor.spellcastingClasses).map(([id]) => `spellbook:${id}:`));

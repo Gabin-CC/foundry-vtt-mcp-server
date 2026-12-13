@@ -210,7 +210,64 @@ export function checkOwnedSpellMechanics(item,source,{typed=false,nativeSpent=fa
  }
  catch{return false;}
 }
-export async function checkRuntimeOwned(item,user,resolve,domain="sources",{spellMechanicsRequired=true}={}){
+// A native Cast spell is not a copy of the unmodified compendium Item:
+// CastActivity#getCachedSpellData adds an enchantment and a sourceItem.
+// Prove the exact native link and compare the actual generated mechanical
+// payload. Never infer equivalence from cachedFor, a name or an alias.
+function linkedCastContext(item,activity,uuid,user){
+ try{
+   if(globalThis.game?.system?.version!=="6.1.0"||!activity||activity.type!=="cast"||
+      activity.spell?.uuid!==uuid)return null;
+   const linked=item.system?.linkedActivity, parent=item.parent;
+   if(!linked||linked.type!=="cast"||linked.spell?.uuid!==uuid||
+      !linked.relativeUUID||linked.relativeUUID!==activity.relativeUUID||
+      linked.relativeUUID!==item._source?.flags?.dnd5e?.cachedFor||
+      linked.relativeUUID!==item.flags?.dnd5e?.cachedFor)return null;
+   const owner=linked.item,original=activity.item,actor=original?.parent;
+   const authorized=(doc,container,act)=>doc&&container&&doc.type!=="spell"&&doc.isOwner&&
+     (typeof doc.testUserPermission!=="function"||doc.testUserPermission(user,"OWNER"))&&
+     doc.parent===container&&container.items?.get?.(doc.id)===doc&&
+     doc.system?.activities?.get?.(act.id)===act&&act.item===doc;
+   if(!authorized(owner,parent,linked)||!authorized(original,actor,activity)||
+      owner.id!==original.id||!actor.id||actor.id!==parent.id||
+      linked.id!==activity.id||!exactOwnedRef(owner)||exactOwnedRef(owner)!==exactOwnedRef(original)||
+      typeof linked.getCachedSpellData!=="function"||
+      nativeValueDigest(linked.toObject())!==nativeValueDigest(activity.toObject()))return null;
+   return linked;
+ }catch{return null;}
+}
+function castCacheMechanics(raw){
+ nativeValueDigest(raw);
+ // Top-level document identity/stats are separately checked as exact lineage.
+ // Retain every effect (including its identity), flag, method, preparation
+ // and sourceItem; only the two native spent counters are mutable.
+ return {type:raw.type,system:mutableSpellSystem(raw.system),effects:raw.effects??[],flags:raw.flags??{}};
+}
+async function checkNativeCastCache(item,source,user,resolve,domain,activity,stillOwned){
+ const uuid=source.uuid,linked=linkedCastContext(item,activity,uuid,user);
+ if(!linked)return diagnostic("embedded_cast_context_unverified");
+ try{
+   const snapshot=nativeValueDigest(item._source),configuration=nativeValueDigest(linked.toObject());
+   const unchanged=()=>stillOwned()&&linkedCastContext(item,activity,uuid,user)===linked&&
+     nativeValueDigest(item._source)===snapshot&&nativeValueDigest(linked.toObject())===configuration;
+   const owner=activity.item;
+   const parentDomain=["weapon","equipment","consumable","tool","loot","container"].includes(owner.type)?"equipment":"grants";
+   const parentProof=await checkRuntimeOwned(owner,user,resolve,parentDomain);
+   if(parentProof.blocking)return parentProof;
+   if(!unchanged())return diagnostic("embedded_cast_context_changed");
+   const expected=await linked.getCachedSpellData();
+   if(!unchanged())return diagnostic("embedded_cast_context_changed");
+   if(expected?.type!=="spell"||expected._stats?.compendiumSource!==uuid||
+      expected.flags?.dnd5e?.cachedFor!==linked.relativeUUID||
+      nativeValueDigest(castCacheMechanics(item._source))!==nativeValueDigest(castCacheMechanics(expected)))
+     return diagnostic("embedded_cast_mechanics_unverified");
+   const fresh=await checkRuntimeSource(source,uuid,user,domain,"spell");
+   if(fresh.blocking)return fresh;
+   if(!unchanged())return diagnostic("embedded_cast_context_changed");
+   return {...fresh,scope:"exact_native_cast_cache_observed_not_cas"};
+ }catch{return diagnostic("embedded_cast_mechanics_unverified");}
+}
+export async function checkRuntimeOwned(item,user,resolve,domain="sources",{nativeCastActivity}={}){
  const uuid=exactOwnedRef(item),type=item?.type,id=item?.id,parent=item?.parent;
  const stillOwned=()=>uuid&&item?.isOwner&&item.type===type&&item.id===id&&item.parent===parent&&exactOwnedRef(item)===uuid&&
   (typeof item.testUserPermission!=="function"||item.testUserPermission(user,"OWNER"))&&
@@ -222,8 +279,19 @@ export async function checkRuntimeOwned(item,user,resolve,domain="sources",{spel
  if(d.blocking)return d;
  if(!stillOwned())return diagnostic("embedded_source_or_permission_changed");
  if(item.system?.identifier!==doc.system?.identifier||
-    (item.type==="spell"&&(item.system?.level!==doc.system?.level||(spellMechanicsRequired&&!checkOwnedSpellMechanics(item,doc,{typed:sourceMode==="native-declared"||approved.get(uuid)?.nativeProjection?.valueFormat===NATIVE_VALUE_FORMAT,nativeSpent:sourceMode==="native-declared"&&globalThis.game?.system?.version==="6.1.0"})))))
+    (item.type==="spell"&&item.system?.level!==doc.system?.level))
    return diagnostic("embedded_mechanics_unverified",STATUS.UNKNOWN);
+ if(item.type==="spell"){
+   const cached=item.flags?.dnd5e?.cachedFor!==undefined||item._source?.flags?.dnd5e?.cachedFor!==undefined;
+   // Direct use of a cached spell must not bypass the parent Cast activity's
+   // consumption. A caller cannot provide this internal native object.
+   if(cached){
+     if(sourceMode!=="native-declared"||!nativeCastActivity)return diagnostic("embedded_cast_context_unverified");
+     return checkNativeCastCache(item,doc,user,resolve,domain,nativeCastActivity,stillOwned);
+   }
+   if(!checkOwnedSpellMechanics(item,doc,{typed:sourceMode==="native-declared"||approved.get(uuid)?.nativeProjection?.valueFormat===NATIVE_VALUE_FORMAT,nativeSpent:sourceMode==="native-declared"&&globalThis.game?.system?.version==="6.1.0"}))
+     return diagnostic("embedded_mechanics_unverified",STATUS.UNKNOWN);
+ }
  return d;
 }
 export function sourceRefusal(d){

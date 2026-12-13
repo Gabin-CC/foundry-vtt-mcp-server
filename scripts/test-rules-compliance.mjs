@@ -438,3 +438,18 @@ test("spell grant evidence and preparation require exact stored UUIDs, not regis
  assert.ok(result.diagnostics.some(d=>d.code==="source_exact_unavailable"));
  assert.ok(result.diagnostics.some(d=>d.code==="spell_exact_class_list"&&d.blocking));
 });
+
+
+test("native pact and multiclass ceilings use class-local native progression, not combined slots",()=>{
+ const seen=[],lists={wizard:{uuids:new Set()},warlock:{uuids:new Set()}};
+ const registry={forType:(type,id)=>(seen.push([type,id]),lists[id])};
+ const actor={system:{spells:{spell9:{max:1},pact:{level:5,max:2}}}};
+ const make=(key,slots)=>({key,slots:true,computeProgression(p,a,c,sc,count){assert.equal(count,1);assert.equal(a,actor);p[key]=sc.levels;},calculateSlots(level){assert.equal(level,2);return slots;}});
+ const models={spell:make("spell",{1:3}),pact:make("pact",{1:2})};
+ for(const [id,type] of [["wizard","spell"],["warlock","pact"]]){
+  const cls={spellcasting:{type,levels:2}};
+  const fact=nativeSpellClassFacts(actor,id,cls,{registry,models});
+  assert.equal(fact.maxLevel,1);assert.equal(fact.list,lists[id]);
+ }
+ assert.deepEqual(seen,[["class","wizard"],["class","warlock"]]);
+});

@@ -896,3 +896,45 @@ test("native-declared spell spending state is separate from unchanged mechanics"
  a.system.uses.recovery[0].period="lr";a.system.activities.abc.damage.parts[0].formula="2d4";
  assert.equal(checkOwnedSpellMechanics(item,source,options),false);
 });
+
+
+test("ordinary Cast cache requires the exact native parent and generated mechanical payload",async t=>{
+ const user={id:"u",role:1},pack={documentName:"Item",testUserPermission:()=>true};
+ const runtime={user,world:{id:"world"},system:{version:"6.1.0"},packs:new Map([["synthetic.items",pack]])};
+ const identity={userId:"u",role:1,worldId:"world",profileDigest:"a".repeat(64)};
+ const spellRaw={_id:id,type:"spell",system:{source:{rules:"2024",book:"XPHB"},identifier:"synthetic",level:1,method:"spell",prepared:0,uses:{max:"1",spent:0,recovery:[]}},effects:[],flags:{}};
+ const spell={uuid,id,type:"spell",pack:"synthetic.items",_source:spellRaw,system:spellRaw.system,testUserPermission:()=>true};
+ const featId="FFFFFFFFFFFFFFFF",featUuid="Compendium.synthetic.items.Item."+featId;
+ const featRaw={_id:featId,type:"feat",system:{identifier:"synthetic-feat",source:{rules:"2024",book:"WoW"}}};
+ const feat={uuid:featUuid,id:featId,type:"feat",pack:"synthetic.items",_source:featRaw,system:featRaw.system,testUserPermission:()=>true};
+ const docs=new Map([[uuid,spell],[featUuid,feat]]),resolve=async ref=>docs.get(ref);
+ const server=attachSyntheticSocket(runtime,[spell,feat]);
+ const previous=globalThis.game;globalThis.game=runtime;
+ setNativeCatalogue(null,"world",identity,"native-declared");t.after(()=>{globalThis.game=previous;setNativeCatalogue(null,"world");});
+ const actor={id:"actor",items:new Map()};
+ const owner={id:"parent",type:"feat",isOwner:true,parent:actor,_stats:{compendiumSource:featUuid},system:{identifier:"synthetic-feat",activities:new Map()}};
+ actor.items.set(owner.id,owner);
+ const relativeUUID=".Item.parent.Activity.cast";
+ const activity={id:"cast",type:"cast",item:owner,relativeUUID,spell:{uuid},toObject(){return {id:this.id,type:this.type,spell:this.spell};}};
+ owner.system.activities.set(activity.id,activity);
+ const expected=structuredClone(spellRaw);expected._stats={compendiumSource:uuid};expected.flags.dnd5e={cachedFor:relativeUUID};
+ expected.system.sourceItem="feat:synthetic-feat";expected.effects.push({_id:"native-enchantment",type:"enchantment",system:{changes:[{key:"system.method",type:"override",value:"spell"}]}});
+ activity.getCachedSpellData=async()=>structuredClone(expected);
+ const cache={id:"cache",type:"spell",parent:actor,isOwner:true,_stats:{compendiumSource:uuid},flags:structuredClone(expected.flags),_source:structuredClone(expected),system:{...expected.system,linkedActivity:activity}};
+ actor.items.set(cache.id,cache);
+ const check=(options={nativeCastActivity:activity})=>checkRuntimeOwned(cache,user,resolve,"spells",options);
+ assert.equal((await check()).blocking,false);
+ assert.equal((await check({})).code,"embedded_cast_context_unverified","direct cache use must refuse");
+ cache._source.system.uses.spent=1;assert.equal((await check()).blocking,false);
+ cache._source.effects[0].system.changes[0].value="innate";assert.equal((await check()).code,"embedded_cast_mechanics_unverified");
+ cache._source.effects[0].system.changes[0].value="spell";
+ cache._source.system.sourceItem="feat:wrong";assert.equal((await check()).blocking,true);cache._source.system.sourceItem="feat:synthetic-feat";
+ owner.isOwner=false;assert.equal((await check()).blocking,true);owner.isOwner=true;
+ activity.spell.uuid=featUuid;assert.equal((await check()).blocking,true);activity.spell.uuid=uuid;
+ activity.getCachedSpellData=async()=>{owner.isOwner=false;return structuredClone(expected);};
+ assert.equal((await check()).code,"embedded_cast_context_changed");owner.isOwner=true;
+ activity.getCachedSpellData=async()=>structuredClone(expected);
+ spellRaw.system.source.book="WoW";server.set(uuid,structuredClone(spellRaw));
+ assert.equal((await check()).code,"spell_book_not_allowed");spellRaw.system.source.book="XPHB";server.set(uuid,structuredClone(spellRaw));
+ setNativeCatalogue(null,"world",identity,"certified");assert.equal((await check()).blocking,true);
+});
