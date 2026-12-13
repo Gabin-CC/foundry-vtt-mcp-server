@@ -168,3 +168,52 @@ test("native pool and dropped choices enforce exact readability, prerequisites a
   feat.testUserPermission=()=>false;
   assert.match((await validateNativeItemChoices(flow,["feat"],options,ctx)).join(),/unavailable/);
 });
+
+import { captureCompletionItems, assertCompletionItems, advancementTranscript } from "../native-client/advancement-driver.mjs";
+
+const completionItem = (id, value, withSource = true) => ({
+  id, type: "feat", _source: {value},
+  _stats: withSource ? {compendiumSource: "Compendium.world.feats.Item.AAAAAAAAAAAAAAAA"} : {}
+});
+const completionActor = (...items) => ({
+  items: Object.assign(new Map(items.map(i => [i.id,i])), {
+    [Symbol.iterator]() { return this.values(); }
+  })
+});
+
+test("completion snapshots retain unchanged items without demanding source readmission", () => {
+  const before = completionActor(completionItem("a",1,false));
+  const clone = completionActor(completionItem("a",1,false),completionItem("b",2));
+  const capture = captureCompletionItems(before,clone);
+  assert.deepEqual(capture.changed.map(row => row.item.id),["b"]);
+  assert.doesNotThrow(() => assertCompletionItems(capture,clone));
+  clone.items.get("a")._source.value = 3;
+  assert.throws(() => assertCompletionItems(capture,clone),/clone changed/);
+});
+
+test("completion snapshot detects added, removed and replaced items", () => {
+  for (const mutate of [
+    c=>c.items.set("b",completionItem("b",2)),
+    c=>c.items.delete("a"),
+    c=>c.items.set("a",completionItem("a",1))
+  ]) {
+    const clone = completionActor(completionItem("a",1));
+    const capture = captureCompletionItems(completionActor(),clone);
+    mutate(clone);
+    assert.throws(()=>assertCompletionItems(capture,clone),/clone changed/);
+  }
+});
+
+test("completion snapshot refuses changed items without an exact source and unsupported data", () => {
+  assert.throws(()=>captureCompletionItems(completionActor(),completionActor(completionItem("a",1,false))),/exact_document_unavailable/);
+  assert.throws(()=>captureCompletionItems(completionActor(),completionActor(completionItem("a",NaN))),/Unsupported native projection/);
+});
+
+test("preview transcript accepts recovered-to-explicit replay but refuses changed native decisions", () => {
+  const original = {key:"a@1",type:"Trait",level:1,source:"recovered",value:{chosen:["skills:acr"]}};
+  const digest = advancementTranscript([original]);
+  assert.equal(advancementTranscript([{...original,source:"decision"}]),digest);
+  for(const changed of [{key:"b@1"},{level:2},{source:"dnd5e-automatic"},{value:{chosen:["skills:ath"]}}])
+    assert.notEqual(advancementTranscript([{...original,...changed}]),digest);
+  assert.notEqual(advancementTranscript([]),digest);
+});

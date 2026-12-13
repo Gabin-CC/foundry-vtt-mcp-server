@@ -108,13 +108,50 @@ export function stepKey(step, keys) {
   return index === 0 ? base : `${base}#${index + 1}`;
 }
 
+// Capture *every* clone Item, including unchanged Items, so an asynchronous
+// source check cannot hide additions, removals or edits outside the changed set.
+export function captureCompletionItems(actor, clone) {
+  const original = new Map([...actor.items].map(i => [i.id, i]));
+  const snapshot = new Map(), changed = [];
+  for (const item of clone.items) {
+    const digest = nativeValueDigest(item._source);
+    if (!item.id || snapshot.has(item.id)) throw new Error("native_completion_snapshot_unsupported");
+    snapshot.set(item.id, { item, digest });
+    const old = original.get(item.id);
+    if (!old || nativeValueDigest(old._source) !== digest) {
+      const uuid = exactOwnedRef(item);
+      if (!uuid) throw new Error("native_completion_exact_document_unavailable");
+      changed.push({ item, uuid, domain: ["class", "race", "background"].includes(item.type) ? "sources" : "grants" });
+    }
+  }
+  return { clone, snapshot, changed };
+}
+
+export function assertCompletionItems(capture, clone) {
+  if (clone !== capture.clone || clone.items.size !== capture.snapshot.size)
+    throw new Error("Native completion clone changed");
+  for (const [id, row] of capture.snapshot) {
+    if (clone.items.get(id) !== row.item || nativeValueDigest(row.item._source) !== row.digest)
+      throw new Error("Native completion clone changed");
+  }
+}
+
+// Only compare the observed native decision transcript, not generated embedded
+// IDs, derived statistics or a simulated rules engine. A recovered answer
+// becomes an explicit decision during build replay.
+export function advancementTranscript(applied) {
+  return nativeValueDigest(applied.map(({ key, type, level, source, value }) => ({
+    key, type, level, source: source === "recovered" ? "decision" : source, value
+  })));
+}
+
 export class AdvancementSession {
   // allowUnused: decisions may target other steps of a chained build (checked once for the whole build).
   // recover: optional answer for a step that dnd5e asks and the caller did not decide (recorded choices of another
   // character, native-client/recovery.mjs). Checked by the same validators as a decision; refused answers leave the
   // step to the player.
-  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false, recover = null, keys = new Map() }) {
-    Object.assign(this, { actor, commit, timeoutMs, allowUnused, recover, keys });
+  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false, recover = null, keys = new Map(), expectedTranscript = null }) {
+    Object.assign(this, { actor, commit, timeoutMs, allowUnused, recover, keys, expectedTranscript });
     this.decisions = new Map(Object.entries(decisions));
     this.manager = null;
     this.allowed = new WeakSet();
@@ -253,34 +290,37 @@ export class AdvancementSession {
     // The hook cannot await. For previews, defer the answer until authenticated
     // raw checks finish. For commits, register the checks at the asynchronous
     // database boundary before any native persistent write.
-    const original=new Map([...this.actor.items].map(i=>[i.id,i]));
-    const records=[];
-    for(const item of manager.clone.items) {
-      const old=original.get(item.id);
-      let digest;
-      try{
-        digest=nativeValueDigest(item._source);
-        if(old&&nativeValueDigest(old._source)===digest)continue;
-      }catch{
-        this.failed=true;
-        this.resolve({status:"invalid_decision",errors:["native_completion_snapshot_unsupported"]});
-        return false;
-      }
-      const uuid=exactOwnedRef(item), parts=uuid?.split(".");
-      const doc=uuid&&game.packs.get(parts.slice(1,3).join("."))?.get?.(parts[4]);
-      if(!doc||typeof doc.toObject!=="function"){
-        this.resolve({status:"invalid_decision",errors:["native_completion_exact_document_unavailable"]});return false;
-      }
-      records.push({item,doc,uuid,domain:["class","race","background"].includes(item.type)?"sources":"grants",digest});
+    let capture;
+    try {
+      capture = captureCompletionItems(this.actor, manager.clone);
+      if (this.expectedTranscript !== null && advancementTranscript(this.applied) !== this.expectedTranscript)
+        throw new Error("native_completion_decisions_changed_since_preview");
+    } catch (error) {
+      this.failed = true;
+      const code = error.message === "native_completion_exact_document_unavailable" ||
+        error.message === "native_completion_decisions_changed_since_preview"
+        ? error.message : "native_completion_snapshot_unsupported";
+      this.resolve({status:"invalid_decision",errors:[code]});
+      return false;
     }
-    const verify=async()=>{
-      if(this.closed||this.failed||(this.commit&&!this.actor.canUserModify(game.user,"update")))throw new Error("Native completion permission or session changed");
-      for(const row of records){
-        const {item,doc,uuid,domain,digest}=row;
-        if(nativeValueDigest(item._source)!==digest||manager.clone.items.get(item.id)!==item)throw new Error("Native completion clone changed");
-        const proof=await checkRuntimeSource(doc,uuid,game.user,domain,item.type);
-        if(proof.blocking)throw new Error("native_completion_"+proof.code);
+    const assertCurrent = () => {
+      if (this.closed || this.failed || (this.commit && !this.actor.canUserModify(game.user,"update")))
+        throw new Error("Native completion permission or session changed");
+      assertCompletionItems(capture, manager.clone);
+    };
+    const verify = async () => {
+      assertCurrent();
+      for (const {item, uuid, domain} of capture.changed) {
+        // A pool/automatic grant need not already be loaded in the pack cache.
+        // Resolve the exact UUID at the async boundary, never by name or alias.
+        const doc = await fromUuid(uuid);
+        if (!doc || doc.uuid !== uuid || typeof doc.toObject !== "function")
+          throw new Error("native_completion_exact_document_unavailable");
+        const proof = await checkRuntimeSource(doc,uuid,game.user,domain,item.type);
+        if (proof.blocking) throw new Error("native_completion_"+proof.code);
+        assertCurrent();
       }
+      assertCurrent();
     };
     this.changes=summarizeChanges(this.actor,changes);
     this.finalClone=manager.clone;

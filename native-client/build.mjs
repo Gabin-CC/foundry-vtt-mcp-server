@@ -12,7 +12,7 @@ import {runtimeAdmissionReport as admitDocument,assertRuntimeSource} from "./sou
 // answered from that character's recorded choices when they designate offered options (native-client/recovery.mjs),
 // after the same checks as a decision; hp ("avg" or "max") answers hit point steps that the record does not cover.
 // What the record cannot answer stays a decision. The commit replays the preview's decisions, recovered ones included.
-import { AdvancementSession, installAdvancementDriver } from "./advancement-driver.mjs";
+import { AdvancementSession, installAdvancementDriver, advancementTranscript } from "./advancement-driver.mjs";
 import { spellbookFor } from "./spellbook.mjs";
 import { recoverDecision, recoverySource } from "./recovery.mjs";
 import { startingEquipmentOptions, planStartingEquipment, prepareEquipmentDocuments, acquireStartingEquipment } from "./starting-equipment.mjs";
@@ -94,7 +94,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
 
   // Preview on in-memory clones.
   let actor = new Actor.implementation(data);
-  const used = new Set(), stages = [], compliance=[], wizardCeilings=[];
+  const used = new Set(), stages = [], compliance=[], wizardCeilings=[], transcripts = new Map();
   const captureWizard=(actor,stage,target)=>{if(!stage.startsWith("class "))return;const cls=actor.spellcastingClasses?.wizard;if(!cls)return;try{target.push(nativeSpellClassFacts(actor,"wizard",cls,{registry:dnd5e.registry.spellLists,models:CONFIG.DND5E.spellcasting}).maxLevel);}catch{target.push(null);}};
   let equipmentPlan;
   const previewKeys = new Map();   // step keys of repeated documents, numbered across the whole build (stepKey)
@@ -108,6 +108,8 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     if (r.status === "decision_required" || r.status === "invalid_decision") return withRecovered({ ...r, stage: step.stage, notifications: undefined });
     if (r.status !== "preview" || !session.finalClone) return { status: r.status, stage: step.stage, error: r.error ?? null };
     for (const a of r.applied) {if(a.source==="decision")used.add(a.key);if(a.compliance)compliance.push({stage:step.stage,key:a.key,...a.compliance});}
+    try { transcripts.set(step.stage, advancementTranscript(r.applied)); }
+    catch { return withRecovered({status:"invalid_decision",stage:step.stage,errors:["native_preview_transcript_unsupported"]}); }
     stages.push({ stage: step.stage, steps: r.applied.length, decided: r.applied.filter(a => a.source === "decision").length });
     actor = session.finalClone;
     await linkSpecies(actor, { persisted: false });
@@ -144,7 +146,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   try {
   for (const step of plan) {
     commitStage=step.stage;
-    const session = new AdvancementSession({ actor: created, decisions: advancementChoices, commit: true, allowUnused: true, keys: commitKeys });
+    const session = new AdvancementSession({ actor: created, decisions: advancementChoices, commit: true, allowUnused: true, keys: commitKeys, expectedTranscript: transcripts.get(step.stage) });
     const r = await session.run(async () => (await step.start(created)).render(true));
     if (r.status !== "committed") {
       return { status: "error", stage: step.stage, error: `${r.status} ${r.error ?? r.errors?.join("; ") ?? ""}`.trim(),
