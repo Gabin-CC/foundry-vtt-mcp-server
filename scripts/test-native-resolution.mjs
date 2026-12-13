@@ -217,3 +217,42 @@ test("preview transcript accepts recovered-to-explicit replay but refuses change
     assert.notEqual(advancementTranscript([{...original,...changed}]),digest);
   assert.notEqual(advancementTranscript([]),digest);
 });
+
+test("ordinary native PHB equipment links follow only the exact registered system redirect",async t=>{
+  const {planStartingEquipment,startingEquipmentOptions}=await import("../native-client/starting-equipment.mjs");
+  const {setNativeCatalogue}=await import("../native-client/source-policy.mjs");
+  const user={},config={currencies:{gp:{}},defaultCurrency:"gp"};
+  const from="Compendium.dnd-players-handbook.equipment.Item.SSSSSSSSSSSSSSSS";
+  const to="Compendium.dnd5e.equipment24.Item.SSSSSSSSSSSSSSSS";
+  const prefix="Compendium.dnd-players-handbook.equipment";
+  const registered="Compendium.dnd5e.equipment24";
+  const item={uuid:to,type:"weapon",name:"Synthetic equipment",system:{isPhysical:true},testUserPermission:()=>true};
+  const source={uuid:"Compendium.synthetic.items.Item.CCCCCCCCCCCCCCCC",name:"Synthetic class",type:"class",testUserPermission:()=>true,
+    system:{source:{rules:"2024"},startingEquipment:[{_id:"linked",type:"linked",key:from,count:1}]}};
+  const previousGame=globalThis.game,previousConfig=globalThis.CONFIG;
+  const runtime=globalThis.game={user,modules:new Map()};
+  const catalogue=attachSyntheticPolicy(runtime,[item,source]);
+  const identity={userId:user.id,role:user.role,worldId:runtime.world.id,profileDigest:catalogue.profileDigest};
+  t.after(()=>{setNativeCatalogue(null,runtime.world.id);globalThis.game=previousGame;globalThis.CONFIG=previousConfig;});
+  globalThis.CONFIG={compendium:{uuidRedirects:{[prefix]:registered}}};
+  const opts={user,config,resolve:async uuid=>uuid===from||uuid===to?item:null};
+  const choice={"equipment:class":{mode:"equipment"}};
+  await assert.rejects(planStartingEquipment([source],{},choice,opts),/Required native equipment document unavailable/);
+  setNativeCatalogue(null,runtime.world.id,identity,"native-declared");
+  const displayed=await startingEquipmentOptions([source],opts);
+  assert.equal(displayed.sources[0].entries[0].uuid,to);
+  const plan=await planStartingEquipment([source],{},choice,opts);
+  assert.equal(plan.status,"planned");
+  assert.deepEqual(plan.items,[{uuid:to,count:1,source:source.uuid}]);
+  for(const mapping of [undefined,"Compendium.world.unknown","Compendium.dnd5e.items"]){
+    globalThis.CONFIG.compendium.uuidRedirects={[prefix]:mapping};
+    await assert.rejects(planStartingEquipment([source],{},choice,opts),/Required native equipment document unavailable/);
+  }
+  globalThis.CONFIG.compendium.uuidRedirects={[prefix]:registered};
+  runtime.modules.set("dnd-players-handbook",{active:true});
+  await assert.rejects(planStartingEquipment([source],{},choice,opts),/Required native equipment document unavailable/);
+  runtime.modules.clear();
+  await assert.rejects(planStartingEquipment([source],{},choice,{...opts,resolve:async()=>({...item,uuid:"Compendium.world.other.Item.SSSSSSSSSSSSSSSS"})}),/Required native equipment document unavailable/);
+  runtime.packs.get(item.pack).testUserPermission=()=>false;
+  await assert.rejects(planStartingEquipment([source],{},choice,opts),/source_pack_permission/);
+});
