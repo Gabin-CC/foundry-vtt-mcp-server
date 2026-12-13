@@ -337,6 +337,11 @@ test("shared write policy covers explicit native read-only exceptions and unknow
     assert.equal(workerPolicy({kind:"world",domain}),true);
   }
   assert.equal(workerPolicy({kind:"unknown"}),true);
+  assert.equal(workerPolicy(null),true);
+  for(const kind of ["build","advancement","spellbook"]){
+    for(const apply of [undefined, null, "true", 1])assert.equal(workerPolicy({kind,apply}),true);
+    assert.equal(workerPolicy({kind,apply:false}),false);
+  }
   assert.equal(workerPolicy({kind:"action",action:"edit"}),true);
   assert.equal(workerPolicy({kind:"action",action:"rest",apply:true}),true);
 });
@@ -366,6 +371,7 @@ test("reconciliation classifier preserves decisions and previews as non-error re
   assert.equal(mutationNeedsReconciliation({applied:"not an array"}),false);
   assert.equal(mutationNeedsReconciliation({applied:[null,{error:null}]}),false);
   assert.equal(mutationNeedsReconciliation({actor:{partial:{id:"fixture"}}}),true);
+  assert.equal(mutationNeedsReconciliation({status:"observed_unqualified"}),true);
 });
 
 test("raw document acknowledgements require exact explicit IDs, not just matching counts",async()=>withReceiptDir(async dir=>{
