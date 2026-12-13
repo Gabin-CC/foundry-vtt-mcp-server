@@ -209,6 +209,12 @@ test("native prepared spell parity rejects missing or mismatched per-item class 
    const b=structuredClone(a);mutation(b);assert.equal(compareNativePreparedSpells(a,b).status,"FAIL");
  }
  const old={spells:[raw]};assert.equal(compareNativePreparedSpells(a,old).status,"BLOCKED");
+ const oldBoth=structuredClone(a);delete oldBoth.spells[0].source_item;
+ assert.equal(compareNativePreparedSpells(oldBoth,oldBoth).status,"BLOCKED");
+ const reordered=structuredClone(a);
+ reordered.spells[0]=Object.fromEntries(Object.entries(reordered.spells[0]).reverse());
+ reordered.prepared_spells[0]=Object.fromEntries(Object.entries(reordered.prepared_spells[0]).reverse());
+ assert.equal(compareNativePreparedSpells(a,reordered).status,"PASS");
  const wrong=structuredClone(a);wrong.prepared_spells[0].raw.source_item="class:cleric";wrong.spells=[raw];
  assert.equal(compareNativePreparedSpells(a,wrong).status,"BLOCKED");
  assert.equal(compareNativePreparedSpells({spells:[]},{spells:[]}).status,"PASS");

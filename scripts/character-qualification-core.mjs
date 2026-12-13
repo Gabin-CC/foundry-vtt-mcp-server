@@ -176,7 +176,7 @@ export function documents(raw,catalogue,sources,{sourceMode="certified"}={}){
   function spellEvidence(item){
     const s=item.system,f=item.flags?.dnd5e??{};
     if(!Number.isInteger(s.level)||s.level<0||s.level>9||!Number.isInteger(s.prepared)||
-       typeof s.method!=="string"||!s.method||
+       typeof s.method!=="string"||
        !Object.hasOwn(s,"sourceItem")||!Object.hasOwn(s,"ability")||
        !(s.sourceItem===null||typeof s.sourceItem==="string")||
        !(s.ability===null||typeof s.ability==="string"))
@@ -186,7 +186,7 @@ export function documents(raw,catalogue,sources,{sourceMode="certified"}={}){
       throw Error("Unresolved spell class affiliation");
     const parent=(id,kind)=>{
       const p=raw.items.find(i=>i._id===id);
-      if(!p||p===item||p.type==="spell"||counts.get(byId.get(id))!==1)
+      if(!p||p===item||(kind==="grant"&&p.type==="spell")||counts.get(byId.get(id))!==1)
         throw Error("Unresolved or ambiguous spell "+kind+" parent");
       return p;
     };

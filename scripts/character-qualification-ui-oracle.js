@@ -73,16 +73,16 @@ globalThis.captureMcpCharacterOracle = function(actorId){
   function spellRow(i){
     const s=i.system,f=i.flags?.dnd5e??{};
     if(!Number.isInteger(s.level)||s.level<0||s.level>9||!Number.isInteger(s.prepared)||
-       typeof s.method!=="string"||!s.method||
+       typeof s.method!=="string"||
        !Object.hasOwn(s,"sourceItem")||!Object.hasOwn(s,"ability")||
        !(s.sourceItem===null||typeof s.sourceItem==="string")||
        !(s.ability===null||typeof s.ability==="string"))throw Error("Incomplete native spell affiliation");
     if(typeof s.sourceItem==="string"&&s.sourceItem.startsWith("class:")&&
        items.filter(p=>p.type==="class"&&"class:"+p.system?.identifier===s.sourceItem).length!==1)
       throw Error("Unresolved native spell class affiliation");
-    function owner(id){
+    function owner(id,grant=false){
       const p=items.find(p=>p._id===id);
-      if(!p||p===i||p.type==="spell"||[...idSource.values()].filter(u=>u===idSource.get(id)).length!==1)
+      if(!p||p===i||(grant&&p.type==="spell")||[...idSource.values()].filter(u=>u===idSource.get(id)).length!==1)
         throw Error("Unresolved native spell lineage parent");
       return p;
     }
@@ -90,7 +90,7 @@ globalThis.captureMcpCharacterOracle = function(actorId){
       if(value===undefined)return null;
       const m=typeof value==="string"&&/^([A-Za-z0-9]{16})\.([A-Za-z0-9]{16})$/.exec(value);
       if(!m)throw Error("Malformed native spell grant");
-      const p=owner(m[1]);
+      const p=owner(m[1],true);
       if(advancements(p).filter(v=>v._id===m[2]).length!==1)throw Error("Unresolved native spell grant");
       return idSource.get(p._id)+"."+m[2];
     }
