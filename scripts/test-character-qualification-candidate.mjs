@@ -19,7 +19,7 @@ test("uncertain native inventory and build receipt cannot continue",()=>{
 });
 
 import {qualificationRequestScope} from "../native-client/qualification-boundary.mjs";
-import {verifyNamespaceEvidence,verifyInitialNamespacePin,INITIAL_NAMESPACE_PIN,attestQualificationWorker} from "./character-qualification-network.mjs";
+import {verifyNamespaceEvidence,verifyInitialNamespacePin,INITIAL_NAMESPACE_PIN,attestQualificationWorker,MAX_WITNESS_AGE_CS} from "./character-qualification-network.mjs";
 import {verifyWorkerQualificationEvidence,hasProxyEnvironment} from "../native-client/qualification-network-proof.mjs";
 import {spawn,spawnSync} from "node:child_process";
 import {once} from "node:events";
@@ -130,11 +130,11 @@ test("live non-root parent attests actual restricted child; wrong policy refuses
 
 
 // Synthetic facts only; none of these are evidence from the operator's LXC.
-const overflowContext=()=>({bootId:"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",pidNamespace:"pid:[42]",userNamespace:"user:[43]",pid1StartTime:"100",uidMap:"0 100000 65536",overflowUid:65534});
+const overflowContext=()=>({bootId:"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",pidNamespace:"pid:[42]",userNamespace:"user:[43]",timeNamespace:"time:[44]",uptimeCs:100000,pid1StartTime:"100",uidMap:"0 100000 65536",overflowUid:65534});
 const overflowFixture=()=>{
  const context=overflowContext(),initial={name:"net:[11]",dev:4,ino:11};
  return {...pinFixture(),pin:{...pin(65534),dev:4},direct:undefined,directError:"EACCES",context,
-   witness:{stat:{uid:0,mode:0o444,nlink:1,size:300,isFile:()=>true},record:{version:1,context:{...context},initial}}};
+   witness:{stat:{uid:0,mode:0o444,nlink:1,size:300,isFile:()=>true},record:{version:2,context:{...context},initial,operatorMountNamespace:"mnt:[45]"}}};
 };
 test("mapped LXC accepts a separately root-owned, current, exact namespace witness, never overflow UID alone",()=>{
  const x=overflowFixture();
@@ -151,11 +151,20 @@ test("overflow witness refuses substitution, stale kernel context, wrong owner a
  const x=overflowFixture(), w=x.witness;
  for(const change of [{uid:65534},{uid:1000},{mode:0o666},{nlink:2},{size:4097},{isFile:()=>false}])
    assert.throws(()=>verifyInitialNamespacePin({...x,witness:{...w,stat:{...w.stat,...change}}}));
- for(const change of [{bootId:"bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee"},{pidNamespace:"pid:[44]"},{userNamespace:"user:[44]"},{pid1StartTime:"101"},{uidMap:"0 0 65536"},{overflowUid:65533}])
+ for(const change of [{bootId:"bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee"},{pidNamespace:"pid:[44]"},{userNamespace:"user:[44]"},{timeNamespace:"time:[46]"},{pid1StartTime:"101"},{uidMap:"0 0 65536"},{overflowUid:65533}])
    assert.throws(()=>verifyInitialNamespacePin({...x,context:{...x.context,...change}}));
  for(const change of [{dev:5},{ino:12},{name:"net:[12]"}])
    assert.throws(()=>verifyInitialNamespacePin({...x,witness:{...w,record:{...w.record,initial:{...w.record.initial,...change}}}}));
  for(const change of [{mountinfo:mount("net:[12]")},{fsType:0xef53},{pin:{...x.pin,mode:0o644}},{pin:{...x.pin,uid:1000}},{directories:[dir(),dir(),dir(1000)]}])
    assert.throws(()=>verifyInitialNamespacePin({...x,...change}));
  assert.doesNotThrow(()=>verifyWorkerQualificationEvidence(policy,{...receipt(),initSource:"operator-pin+root-witness"},123,{}));
+});
+
+test("overflow witness expires on kernel uptime and refuses old versions or future evidence",()=>{
+ const x=overflowFixture(),w=x.witness;
+ const at=uptimeCs=>({...x,context:{...x.context,uptimeCs}});
+ assert.doesNotThrow(()=>verifyInitialNamespacePin(at(x.context.uptimeCs+MAX_WITNESS_AGE_CS)));
+ for(const n of [x.context.uptimeCs-1,x.context.uptimeCs+MAX_WITNESS_AGE_CS+1,NaN,-1])assert.throws(()=>verifyInitialNamespacePin(at(n)));
+ for(const change of [{version:1},{operatorMountNamespace:undefined},{operatorMountNamespace:"net:[45]"}])
+   assert.throws(()=>verifyInitialNamespacePin({...x,witness:{...w,record:{...w.record,...change}}}));
 });
