@@ -125,9 +125,9 @@ test("pre-dispatch refusal clears operation receipt; failed boot IPC or dispatch
   }
 });
 
-import {waitForBabele,BABELE_ADAPTER} from "../native-client/babele-readiness.mjs";
+import {waitForBabele,BABELE_ADAPTER,formatBabeleDiagnostic} from "../native-client/babele-readiness.mjs";
 import {nativeProfileDigest} from "../native-client/native-projection-proof.mjs";
-function babeleFixture({version="2.9.1", reject=false}={}) {
+function babeleFixture({version="2.9.1", reject=false, initMode="success"}={}) {
   const events=new Map(), calls=[];
   const hooks={
     once(name,fn){events.set(name,fn);return fn;},
@@ -135,6 +135,14 @@ function babeleFixture({version="2.9.1", reject=false}={}) {
     emit(name,...args){const fn=events.get(name);events.delete(name);fn?.(...args);}
   };
   class Facade {
+    async init(callback){
+      if(initMode==="load_failure")return false;
+      if(initMode==="reject")throw new TypeError("PRIVATE_INIT_DETAIL");
+      hooks.emit("babele.dataLoaded");
+      if(initMode==="after_data_failure")return false;
+      try{await callback?.(this);}catch{return false;}
+      return true;
+    }
     async applyRuntimeTranslations(options) {
       calls.push({self:this,options});
       if(reject)throw Error("synthetic Babele failure");
@@ -150,7 +158,9 @@ test("Babele boot uses native shareSources=false and waits for its own ready hoo
   let ready=false;
   gate.ready.then(()=>{ready=true;});
   f.hooks.emit("babele.init",f.babele);
-  assert.equal(await f.babele.applyRuntimeTranslations({shareSources:true,notify:false}),"native");
+  assert.equal(await f.babele.init(async babele=>{
+    assert.equal(await babele.applyRuntimeTranslations({shareSources:true,notify:false}),"native");
+  }),true);
   assert.deepEqual(f.calls,[{self:f.babele,options:{shareSources:false,notify:false}}]);
   await Promise.resolve();
   assert.equal(ready,false);
@@ -197,17 +207,22 @@ test("restricted worker waits for Babele native application before acknowledging
   </script><script src="/modules/babele/script/babele.js"></script>`;
   const script=()=>`
     class Facade{
+      async init(callback){
+        if(${JSON.stringify(mode)}==="load_failure")return false;
+        Hooks.callAll("babele.dataLoaded");
+        try{await callback(this);return true;}catch{return false;}
+      }
       async applyRuntimeTranslations(options){
         if(options.shareSources)await fetch("/synthetic-setting",{method:"POST"});
         await new Promise(resolve=>setTimeout(resolve,60));
-        if(${JSON.stringify(mode)}==="failure")throw Error("synthetic Babele application failure");
+        if(${JSON.stringify(mode)}==="failure")throw Object.assign(Error("synthetic Babele application failure"),{code:"native_runtime_incompatible"});
         await fetch("/synthetic-applied");
       }
     }
     Hooks.once("init",()=>{game.babele=new Facade();Hooks.callAll("babele.init",game.babele);});
     Hooks.once("ready",async()=>{
-      try{await game.babele.applyRuntimeTranslations({shareSources:true});Hooks.callAll("babele.ready");}
-      catch{/* mirror native Babele handling */}
+      const initialized=await game.babele.init(babele=>babele.applyRuntimeTranslations({shareSources:true}));
+      if(initialized)Hooks.callAll("babele.ready");
     });
     document.addEventListener("DOMContentLoaded",()=>{
       globalThis.game={user:{id:"synthetic",role:4},world:{id:"synthetic"},socket:{connected:true},modules:new Map([["babele",{version:"2.9.1"}]])};
@@ -238,6 +253,7 @@ test("restricted worker waits for Babele native application before acknowledging
     assert.equal(good.result?.ready,true,good.error);
     assert.equal(good.result.metrics.babeleReady,true);
     assert.equal(good.result.metrics.babeleVersion,"2.9.1");
+    assert.deepEqual(good.result.metrics.babeleDiagnostic,{initHook:true,dataLoaded:true,applicationEntered:true,applicationResolved:true,readyHook:true,initResult:"true",category:"none",errorKind:"none"});
     assert.deepEqual(good.result.metrics.loadedModules,[{id:"babele",version:"2.9.1"}]);
     assert.equal(applications,1);
     assert.equal(settingsWrites,0);
@@ -245,6 +261,14 @@ test("restricted worker waits for Babele native application before acknowledging
     const failed=await request();
     assert.equal(failed.result,undefined);
     assert.match(failed.error,/initialization failed at babele_ready/);
+    assert.match(failed.error,/initHook=1 dataLoaded=1 applicationEntered=1 applicationResolved=0 readyHook=0/);
+    assert.match(failed.error,/category=application_error/);
+    assert.doesNotMatch(failed.error,/synthetic Babele application failure/);
+    mode="load_failure";
+    const load=await request();
+    assert.equal(load.result,undefined);
+    assert.equal(load.timeout,undefined);
+    assert.match(load.error,/initHook=1 dataLoaded=0 applicationEntered=0 applicationResolved=0 readyHook=0 initResult=false category=init_false_before_data/);
     assert.equal(settingsWrites,0);
     assert.equal(applications,1);
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
@@ -369,4 +393,68 @@ test("qualification shutdown acknowledges only an actual disconnect and browser 
  assert.throws(()=>closeQualificationClient({socket:refused,dom,fence}),/did not disconnect/);
  assert.throws(()=>closeQualificationClient({socket:{connected:true,disconnect(){this.connected=false;}},dom:{window:{close(){throw Error("close failed");}}},fence}),/close failed/);
  assert.throws(()=>closeQualificationClient({socket:{connected:true,disconnect(){throw Error("must not reach");}},dom,fence:{check(){throw Error("fence refused");}}}),/fence refused/);
+});
+
+test("Babele diagnostics observe native callback false/rejection without changing result or leaking details",async()=>{
+ for(const [initMode,category] of [["load_failure","init_false_before_data"],["after_data_failure","init_false_after_data"],["reject","init_rejected"]]){
+   const f=babeleFixture({initMode}), reports=[],gate=waitForBabele(f.hooks,()=>f.game,value=>reports.push(value));
+   const nativeInit=f.babele.init;
+   f.hooks.emit("babele.init",f.babele);
+   if(initMode==="reject")await assert.rejects(f.babele.init(()=>{}),/PRIVATE_INIT_DETAIL/);
+   else assert.equal(await f.babele.init(()=>{}),false);
+   await assert.rejects(gate.ready);
+   const report=gate.diagnostic();
+   assert.equal(report.category,category);
+   assert.equal(report.readyHook,false);
+   assert.equal(report.applicationEntered,false);
+   assert.doesNotMatch(JSON.stringify(reports)+formatBabeleDiagnostic(report),/PRIVATE_INIT_DETAIL/);
+   gate.close();
+   assert.equal(f.babele.init,nativeInit);
+ }
+ const f=babeleFixture(), gate=waitForBabele(f.hooks,()=>f.game);
+ f.hooks.emit("babele.init",f.babele);
+ assert.equal(await f.babele.init(),true);
+ assert.equal(gate.diagnostic().initResult,"not_observed");
+ assert.equal(await f.babele.init(babele=>babele.applyRuntimeTranslations({shareSources:true})),true);
+ f.hooks.emit("babele.ready");
+ assert.equal(await gate.ready,BABELE_ADAPTER);gate.check();gate.close();
+ assert.equal(f.calls[0].options.shareSources,false);
+ assert.equal(formatBabeleDiagnostic({...gate.diagnostic(),category:"PRIVATE_VALUE"}),"");
+});
+
+
+test("Babele readiness requires exactly one completed successful native callback",async()=>{
+ for(const mode of ["no_callback","pending","concurrent","repeated"]){
+  const f=babeleFixture(), gate=waitForBabele(f.hooks,()=>f.game);
+  f.hooks.emit("babele.init",f.babele);
+  if(mode==="no_callback"){
+    await f.babele.applyRuntimeTranslations({shareSources:true});
+    f.hooks.emit("babele.ready");
+    await assert.rejects(gate.ready,/not independently observed/);
+  }else if(mode==="repeated"){
+    assert.equal(await f.babele.init(b=>b.applyRuntimeTranslations({shareSources:true})),true);
+    assert.equal(await f.babele.init(()=>{}),true);
+    await assert.rejects(gate.ready,/repeated or concurrent/);
+    assert.equal(gate.diagnostic().category,"init_multiple_callbacks");
+  }else{
+    let release,entered;
+    const pending=new Promise(resolve=>{release=resolve;});
+    const applied=new Promise(resolve=>{entered=resolve;});
+    const first=f.babele.init(async b=>{await b.applyRuntimeTranslations({shareSources:true});entered();await pending;});
+    await applied;
+    try{
+      if(mode==="concurrent"){
+        assert.equal(await f.babele.init(()=>{}),true);
+        await assert.rejects(gate.ready,/repeated or concurrent/);
+      }else{
+        f.hooks.emit("babele.ready");
+        await assert.rejects(gate.ready,/not independently observed/);
+      }
+    }finally{release();await first;}
+  }
+  f.hooks.emit("babele.ready");
+  assert.throws(()=>gate.check(),/changed/);
+  gate.close();
+  assert.equal(f.calls[0].options.shareSources,false);
+ }
 });
