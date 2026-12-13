@@ -160,3 +160,70 @@ test("Wizard learning is bound to the exact native preview transcript and compan
  let count=0;assert.equal((await replayNativeAdvancement(args,async()=>{count++;return {status:"preview",applied:[]};})).status,"invalid_decision");
  assert.equal(count,1);
 });
+
+
+test("Wizard level learning only adds two unprepared exact spells after the same class transition",async()=>{
+ const {createWizardLearningContext}=await import("../native-client/wizard-level-learning.mjs");
+ const ids=["AAAAAAAAAAAAAAAA","BBBBBBBBBBBBBBBB","CCCCCCCCCCCCCCCC","DDDDDDDDDDDDDDDD"];
+ const refs=ids.map(id=>"Compendium.synthetic.spells.Item."+id),classId="EEEEEEEEEEEEEEEE";
+ const classUuid="Compendium.synthetic.classes.Item."+classId,user={id:"user",role:4};
+ const choices=[refs[1],refs[2]];
+ const fixture=()=>{
+   const states={unprepared:{value:0}},models={spell:{key:"spell",slots:true,
+     computeProgression(p,actor,cls){p.spell=cls.system.levels;},
+     calculateSlots(n){return n>=3?{1:4,2:2}:{1:3};}}};
+   const config={DND5E:{spellPreparationStates:states,spellcasting:models}};
+   const membership=new Set(refs),registry={forType:()=>({uuids:membership})};
+   const docs=refs.map((uuid,i)=>{const s={identifier:"spell-"+i,level:i===1?2:1,source:{rules:"2024",book:"XPHB"}};
+     return {uuid,type:"spell",system:{...s},_source:{type:"spell",system:structuredClone(s)},testUserPermission:()=>true};});
+   function actorAt(level){
+     const sys={identifier:"wizard",source:{rules:"2024"},levels:level,spellcasting:{type:"spell"}};
+     const cls={id:classId,type:"class",isOwner:true,_stats:{compendiumSource:classUuid},
+       system:structuredClone(sys),_source:{system:structuredClone(sys)},testUserPermission:()=>true};
+     const actor={id:"actor",type:"character",items:new Map([[classId,cls]]),spellcastingClasses:{wizard:cls},itemTypes:{spell:[]},
+       canUserModify:u=>u===user};
+     cls.parent=actor;
+     const add=(id,uuid,system)=>{const i={id,type:"spell",parent:actor,isOwner:true,_stats:{compendiumSource:uuid},
+       system:structuredClone(system),_source:{system:structuredClone(system)},testUserPermission:()=>true};
+       actor.items.set(id,i);actor.itemTypes.spell.push(i);return i;};
+     // Deliberately incomplete old spellbook: exactly two new spells, no repair.
+     add("owned-old",refs[0],{...docs[0].system,sourceItem:"class:wizard",method:"spell",prepared:1});
+     actor.add=add;return actor;
+   }
+   const actor=actorAt(2),clone=actorAt(3);let writes=0,ackMode="normal";
+   const runtime={user,system:{version:"6.1.0"},actors:new Map([[actor.id,actor]]),
+     items:{fromCompendium:doc=>({type:"spell",_stats:{compendiumSource:doc.uuid},system:structuredClone(doc.system)})}};
+   actor.createEmbeddedDocuments=async(type,data)=>{writes++;
+     const created=data.map((raw,i)=>actor.add("new-"+i,raw._stats.compendiumSource,raw.system));
+     return ackMode==="wrong"?[created[0],actor.itemTypes.spell[0]]:created;};
+   const deps={runtime,config,registry,resolve:async uuid=>docs.find(d=>d.uuid===uuid),
+     checkSource:async doc=>({blocking:doc._source.system.source.book!=="XPHB"}),checkOwned:async()=>({blocking:false})};
+   const gain=()=>{const cls=actor.items.get(classId);cls.system.levels=3;cls._source.system.levels=3;};
+   const context=(picked=choices)=>createWizardLearningContext(actor,classId,3,picked,deps);
+   return {actor,clone,deps,membership,docs,runtime,context,gain,writes:()=>writes,wrongAck:()=>ackMode="wrong"};
+ };
+ let f=fixture(),ctx=f.context();
+ const preview=await ctx.plan(f.clone);
+ assert.equal(preview.maxLevel,2);assert.equal(preview.rows.length,2);assert.equal(f.writes(),0);
+ await assert.rejects(ctx.applyAfterCompletion(preview.fingerprint));assert.equal(f.writes(),0);
+ f=fixture();ctx=f.context();const p=await ctx.plan(f.clone);f.gain();
+ const committed=await ctx.applyAfterCompletion(p.fingerprint);
+ assert.equal(committed.learned.length,2);assert.equal(f.actor.itemTypes.spell.length,3);assert.equal(f.writes(),1);
+ assert.equal(f.actor.itemTypes.spell[1].system.prepared,0);
+ await assert.rejects(ctx.applyAfterCompletion(p.fingerprint));assert.equal(f.writes(),1);
+ f=fixture();ctx=f.context([refs[0],refs[1]]);await assert.rejects(ctx.plan(f.clone));assert.equal(f.writes(),0);
+ f=fixture();f.docs[2].system.identifier=f.docs[1].system.identifier;f.docs[2]._source.system.identifier=f.docs[1].system.identifier;
+ await assert.rejects(f.context().plan(f.clone));
+ f=fixture();f.docs[2].system.level=3;f.docs[2]._source.system.level=3;await assert.rejects(f.context().plan(f.clone));
+ f=fixture();f.docs[2]._source.system.source.book="WoW";await assert.rejects(f.context().plan(f.clone));
+ f=fixture();ctx=f.context();const stale=await ctx.plan(f.clone);f.gain();f.membership.delete(refs[3]);
+ await assert.rejects(ctx.applyAfterCompletion(stale.fingerprint));assert.equal(f.writes(),0);
+ f=fixture();ctx=f.context();f.gain();await assert.rejects(ctx.applyAfterCompletion("external-fingerprint"));assert.equal(f.writes(),0);
+ f=fixture();ctx=f.context();const revoke=await ctx.plan(f.clone);f.gain();f.runtime.user={...user,role:1};
+ await assert.rejects(ctx.applyAfterCompletion(revoke.fingerprint));assert.equal(f.writes(),0);
+ f=fixture();ctx=f.context();const wrong=await ctx.plan(f.clone);f.gain();f.wrongAck();
+ await assert.rejects(ctx.applyAfterCompletion(wrong.fingerprint));assert.equal(f.writes(),1);
+ f=fixture();ctx=f.context();f.deps.checkSource=async()=>({blocking:false}); // context captures function at creation
+ f=fixture();f.deps.checkSource=async doc=>{if(doc.uuid===refs[2])f.runtime.actors.delete(f.actor.id);return {blocking:false};};
+ await assert.rejects(f.context().plan(f.clone));assert.equal(f.writes(),0);
+});

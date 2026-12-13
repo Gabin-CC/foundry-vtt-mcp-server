@@ -59,7 +59,9 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
  const original=classAt(actor,level-1),classUuid=exactOwnedRef(original);
  if(!original.isOwner||!original.testUserPermission?.(user,"OWNER"))fail();
  const initial=inventory(actor),initialDigest=nativeValueDigest(initial);
- let used=false;
+ let used=false,previewed=null;
+ // Authorization is an operation-local closure; even internal callers cannot
+ // write merely by presenting a fingerprint from a previous invocation.
  const facts=subject=>{
    const cls=classAt(subject,level),fact=nativeSpellClassFacts(subject,"wizard",cls,{registry,models:config.DND5E.spellcasting});
    if(exactOwnedRef(cls)!==classUuid||fact.listType!=="class"||fact.listId!=="wizard"||
@@ -77,7 +79,9 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
      basis.isOwner&&basis.testUserPermission(user,"OWNER")&&exactOwnedRef(basis)===classUuid&&
      nativeValueDigest(inventory(actor))===initialDigest&&nativeValueDigest(inventory(target))===initialDigest&&
      facts(target).cls===state.cls&&facts(target).fingerprint===state.fingerprint&&
-     sources.every(({doc,digest,uuid})=>doc.uuid===uuid&&doc.testUserPermission(user,"OBSERVER")&&nativeValueDigest(doc._source)===digest);
+     sources.every(({doc,digest,uuid,identifier,spellLevel})=>doc.uuid===uuid&&doc.type==="spell"&&
+       doc.system?.identifier===identifier&&doc.system?.level===spellLevel&&doc.testUserPermission(user,"OBSERVER")&&
+       nativeValueDigest(doc._source)===digest);
    if(!unchanged())fail();
    const classProof=await checkOwned(basis,user,resolve,"sources");
    if(classProof.blocking||!unchanged())fail();
@@ -90,19 +94,21 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
         checkClassSpell({uuid,level:doc.system.level,list:state.fact.list,maxLevel:state.fact.maxLevel}).blocking)fail();
      if([...initial,...rows].some(row=>row.uuid===uuid||row.identifier===doc.system.identifier))fail();
      const digest=nativeValueDigest(doc._source);
-     sources.push({doc,digest,uuid});
+     sources.push({doc,digest,uuid,identifier:doc.system.identifier,spellLevel:doc.system.level});
      const proof=await checkSource(doc,uuid,user,"spells","spell");
      if(proof.blocking||!unchanged())fail();
      rows.push({uuid,identifier:doc.system.identifier,level:doc.system.level});
    }
    if(!unchanged())fail();
-   return {rows,sources,current:unchanged,fingerprint:nativeValueDigest({classUuid,level,
+   const result={rows,sources,current:unchanged,fingerprint:nativeValueDigest({classUuid,level,
      facts:state.fingerprint,initial,rows,sourceDigests:sources.map(s=>s.digest)}),maxLevel:state.fact.maxLevel};
+   if(!after)previewed=result.fingerprint;
+   return result;
  }
  async function applyAfterCompletion(expected){
    // No externally supplied event or token. Called only by the advancement
    // orchestrator after its exact native session reports committed.
-   if(used||typeof expected!=="string"||!expected)fail();used=true;
+   if(used||typeof expected!=="string"||!expected||previewed!==expected)fail();used=true;
    const post=await plan(actor,{after:true});
    if(post.fingerprint!==expected||!post.current())fail();
    const data=post.sources.map(({doc,uuid})=>{
@@ -115,16 +121,22 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
    const docs=await actor.createEmbeddedDocuments("Item",data);
    if(!permitted()||!Array.isArray(docs)||docs.length!==2||new Set(docs.map(i=>i.id)).size!==2||
       docs.some(i=>initial.some(r=>r.id===i.id)))fail();
-   for(const row of post.rows){
+   const verifyCreated=row=>{
      const found=docs.filter(i=>exactOwnedRef(i)===row.uuid);
      const item=found[0],s=item?.system,r=item?._source?.system;
      if(found.length!==1||actor.items.get(item.id)!==item||item.parent!==actor||!item.isOwner||
+        !item.testUserPermission?.(user,"OWNER")||
         item.type!=="spell"||s?.identifier!==row.identifier||r?.identifier!==row.identifier||
         s?.level!==row.level||r?.level!==row.level||s?.sourceItem!=="class:wizard"||r?.sourceItem!==s.sourceItem||
         s?.method!=="spell"||r?.method!==s.method||s?.prepared!==unprepared||r?.prepared!==unprepared||lineage(item))fail();
+     return item;
+   };
+   for(const row of post.rows){
+     const item=verifyCreated(row);
      const proof=await checkOwned(item,user,resolve,"spells");
      if(proof.blocking||!permitted())fail();
    }
+   for(const row of post.rows)verifyCreated(row);
    const observed=inventory(actor);
    if(observed.length!==initial.length+2||!initial.every(row=>observed.some(now=>nativeValueDigest(now)===nativeValueDigest(row)))||
       !post.rows.every(row=>observed.some(now=>now.uuid===row.uuid&&now.identifier===row.identifier&&now.level===row.level))||

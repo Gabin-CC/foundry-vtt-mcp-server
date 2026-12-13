@@ -119,7 +119,8 @@ async function runAdvancementStage({ actorId, itemId, sourceUuid, level, choices
     // The session has observed native completion and its provenance boundary.
     // A later failure is uncertain through the enclosing mutation/snapshot.
     if(!learningPlan)throw Error("Native class advancement completed; Wizard learning proof missing. Inspect Foundry before retrying");
-    result.wizard_learning=await learning.applyAfterCompletion(expectedLearning);
+    try{result.wizard_learning=await learning.applyAfterCompletion(expectedLearning);}
+    catch{throw Error("Native class advancement completed; Wizard learning outcome uncertain. Inspect Foundry before retrying");}
   }
   const recovered = (result.applied ?? []).filter(a => a.source === "recovered");
   return recovered.length ? { ...result, recovered, ...(record ? { recovered_from: { id: record.id, name: record.name } } : {}) } : result;
