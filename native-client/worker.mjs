@@ -2,6 +2,7 @@ import {nativeRequestMayWrite} from "./request-write-policy.mjs";
 import {validateQualificationConnection,installQualificationSocket,qualificationRequestScope} from "./qualification-boundary.mjs";
 import {verifyWorkerQualificationEvidence} from "./qualification-network-proof.mjs";
 import { bootFoundryClient } from "./foundry-client.mjs";
+import {closeQualificationClient} from "./qualification-shutdown.mjs";
 import { runNativeAdvancement } from "./run.mjs";
 import { runSpellbook } from "./spellbook.mjs";
 import { runBuild } from "./build.mjs";
@@ -35,11 +36,13 @@ let captureBinding = null;
 let sourceModeBinding = null;
 let busy = false;
 
-process.on("message", async ({ id, connection, request, bootOnly, probeOnly, qualificationNetwork }) => {
+process.on("message", async ({ id, connection, request, bootOnly, probeOnly, shutdownOnly, qualificationNetwork }) => {
   if (busy) process.exit(1);
   busy = true;
   let response, started = false, phase = "startup";
   try {
+    if(shutdownOnly!==undefined&&(shutdownOnly!==true||!booted||!qualification||!connection?.qualification||
+       request!==undefined||bootOnly||probeOnly||connection.projectionCapture))throw Error("Invalid qualification shutdown request");
     if (probeOnly === true) {
       if (booted || connection.qualification || qualificationNetwork !== undefined || request !== undefined || bootOnly) throw Error("Invalid runtime probe");
       const before = runtimeCompatibility(connection.coreVersion);
@@ -94,7 +97,9 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, qua
           (connection.role !== undefined && Number(globalThis.game.user.role) !== Number(connection.role)) ||
           (connection.worldId && globalThis.game.world?.id !== connection.worldId))
         throw Object.assign(new Error("Native session identity, role or world changed."), { restart: true });
-      if (bootOnly === true) {
+      if(shutdownOnly===true){
+        response={id,result:closeQualificationClient({socket:globalThis.game.socket,dom:booted.dom,fence:qualificationFence})};
+      } else if (bootOnly === true) {
         response = {id, result:{ready:true, metrics:{...booted.metrics, memory:process.memoryUsage()}}};
       } else if(captureMode){
         validateCaptureRequest(request,connection);

@@ -32,9 +32,14 @@ test("socket attempts are observed before validation, backend context reaches na
    async _deleteDocuments(){return [];}
  }
  observer.installBackend(Backend.prototype);
- const handlers={},socket={on(event,handler){handlers[event]=handler;return this;}},old=socket.on;
+ const handlers={},socket={on(event,handler){handlers[event]=handler;return this;},prependAny(handler){this.ingress=handler;return this;},run(event,callback){callback(event[1]?.blocked?Error("blocked"):undefined);}},old=socket.on;
  new Backend().socketListeners(socket);assert.equal(socket.on,old);
+ socket.ingress("modifyDocument",{action:"update",type:"Actor",blocked:true});
+ socket.run(["modifyDocument",{action:"update",type:"Actor",blocked:true}],error=>assert.match(error.message,/blocked/));
+ assert.equal(rows.filter(x=>x.event==="socket-ingress-attempt").length,1);
+ assert.equal(rows.filter(x=>x.event==="socket-middleware-rejected").length,1);
  assert.throws(()=>handlers.modifyDocument({action:"update",type:"Actor",authorized:false}),/refused/);
+ assert.equal(rows.filter(x=>x.event==="socket-mutation-handler-rejected").length,1);
  await handlers.modifyDocument({action:"get",type:"Setting",authorized:true});
  assert.equal(await handlers.modifyDocument({action:"update",type:"Setting",operation:{data:"PRIVATE"},authorized:true}),42);
  handlers.modifyDocumentBatch([{action:"create",type:"Item"},{action:"get",type:"Actor"},{action:"delete",type:"ActiveEffect"}]);
@@ -47,4 +52,29 @@ test("unknown or unobservable hooks fail closed",()=>{
  const {observer}=fixture();
  assert.throws(()=>observer.installBinding({}),/hook unavailable/);
  assert.throws(()=>observer.installBackend({}),/hook unavailable/);
+});
+
+test("native socket acknowledges a mixed batch without falsely asserting commits; preserves callback and exception",async()=>{
+ const {rows,observer}=fixture();
+ class Backend {
+   socketListeners(socket){socket.on("modifyDocumentBatch",async (requests,ack)=>{ack({results:[{result:[]},{error:{message:"PRIVATE_DENIAL"}}]});});}
+   async modifyDocument(){throw Error("PRIVATE_BACKEND_DENIAL");}
+   async _createDocuments(){}
+   async _updateDocuments(){}
+   async _deleteDocuments(){}
+ }
+ observer.installBackend(Backend.prototype);
+ const handlers={},socket={on(event,handler){handlers[event]=handler;},prependAny(handler){this.ingress=handler;},run(event,callback){callback();}};
+ const backend=new Backend();backend.socketListeners(socket);
+ let calls=0;
+ const requests=[{action:"update",type:"Actor"},{action:"delete",type:"Item"}];
+ socket.ingress("modifyDocumentBatch",requests);
+ socket.run(["modifyDocumentBatch",requests],()=>{});
+ await handlers.modifyDocumentBatch(requests,value=>{calls++;assert.equal(value.results[1].error.message,"PRIVATE_DENIAL");});
+ await assert.rejects(backend.modifyDocument({action:"update",type:"Actor"}),/PRIVATE_BACKEND_DENIAL/);
+ assert.equal(calls,1);
+ assert.equal(rows.filter(x=>x.event==="socket-mutation-ack-mixed").length,1);
+ assert.equal(rows.filter(x=>x.event==="backend-mutation-rejected").length,1);
+ assert.equal(rows.filter(x=>x.event==="db-write-committed").length,0);
+ assert.doesNotMatch(JSON.stringify(rows),/PRIVATE_DENIAL|PRIVATE_BACKEND_DENIAL/);
 });

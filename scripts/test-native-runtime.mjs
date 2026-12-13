@@ -9,6 +9,7 @@ import { withWorldTransaction, withMutationTransport } from "../src/world-transa
 import {runtimeCompatibility, assertRuntimeCompatibility, expectedMediaRejection} from "../native-client/runtime-compatibility.mjs";
 import {nativeFailure, nativeWorkerOptions, sendNativeRequest} from "../src/native-advancement.mjs";
 import {nativeQualificationLoaderEnv,validateNativeLoaderDirectory} from "../src/native-runtime-loader.mjs";
+import {closeQualificationClient} from "../native-client/qualification-shutdown.mjs";
 
 test("Foundry 14 preflight refuses absent upsert APIs without modifying globals", () => {
   const realm = { ...globalThis, Map: class {}, Set: class {}, fetch, structuredClone, AbortSignal, Headers };
@@ -86,6 +87,9 @@ test("real worker refuses execution without boot and reports fatal direct/detach
     finally {child.kill("SIGKILL");}
   };
   try {
+    const shutdown=await request({connection,shutdownOnly:true});
+    assert.match(shutdown.error,/Invalid qualification shutdown/);
+    assert.equal(shutdown.notStarted,true);
     const premature=await request({connection,request:{kind:"build",apply:true}});
     assert.match(premature.error,/not booted/);
     assert.equal(premature.notStarted,true);
@@ -354,4 +358,15 @@ test("boot-only receipt scope is bound to the exact operation, never mixed trans
     await assert.rejects(invoke("read-uncertain-001",()=>runNativeBootWithReceipt(session,false,async()=>{throw Error("lost");})),e=>e.operationReceipt?.scope==="native_boot"&&e.operationReceipt.status==="uncertain");
     assert.equal((await readdir(dir)).filter(n=>n.endsWith(".pending")).length,3);
   }finally{if(prior===undefined)delete process.env.SNAPSHOT_DIR;else process.env.SNAPSHOT_DIR=prior;await rm(dir,{recursive:true,force:true});}
+});
+
+test("qualification shutdown acknowledges only an actual disconnect and browser close",()=>{
+ const calls=[],socket={connected:true,disconnect(){calls.push("disconnect");this.connected=false;}};
+ const dom={window:{close(){calls.push("close");}}},fence={check(){calls.push("fence");}};
+ assert.deepEqual(closeQualificationClient({socket,dom,fence}),{shutdown:true,socketDisconnected:true,browserClosed:true});
+ assert.deepEqual(calls,["fence","disconnect","close"]);
+ const refused={connected:true,disconnect(){}};
+ assert.throws(()=>closeQualificationClient({socket:refused,dom,fence}),/did not disconnect/);
+ assert.throws(()=>closeQualificationClient({socket:{connected:true,disconnect(){this.connected=false;}},dom:{window:{close(){throw Error("close failed");}}},fence}),/close failed/);
+ assert.throws(()=>closeQualificationClient({socket:{connected:true,disconnect(){throw Error("must not reach");}},dom,fence:{check(){throw Error("fence refused");}}}),/fence refused/);
 });
