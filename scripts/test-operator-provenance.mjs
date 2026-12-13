@@ -699,6 +699,15 @@ test("declared native registry discovery is exact, permission-scoped, and indepe
  assert.equal(inconsistent.disagreement,1);
  assert.equal(spellDiscoveryIssues(inconsistent,{exhaustive:true,maxLevel:1}).blocking,true);
  high._source.system.level=9;
+ const contradictory=make("I","allowed","AU");rows.set(contradictory.uuid,contradictory);
+ contradictory._source.system.identifier="high";
+ const independent=make("J","independent","EFA");rows.set(independent.uuid,independent);
+ const contradicted=await check([a,contradictory,independent],["allowed","high","independent"]);
+ assert.equal(contradicted.candidates.has("allowed"),false);
+ assert.equal(contradicted.candidates.has("high"),false);
+ assert.equal(contradicted.candidates.get("independent").uuid,independent.uuid);
+ assert.equal(spellDiscoveryIssues(contradicted,{maxLevel:1}).blocking,false);
+ assert.equal(spellDiscoveryIssues(contradicted,{exhaustive:true,maxLevel:1}).blocking,true);
  const plan={incomplete:[],required:[],errors:[]};
  const options=[...result.candidates.values()].map(d=>({identifier:d.system.identifier,uuid:d.uuid}));
  assert.deepEqual(exactSpellDecision(plan,{key:"wizard",count:1,options},["allowed"]),options);
