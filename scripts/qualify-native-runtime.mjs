@@ -42,7 +42,7 @@ async function run(){
  report.network={initSource:pre.initSource,netNamespace:pre.netNamespace,initNamespace:pre.initNamespace};
  // Exactly one fork; external presence/memory monitoring is mandatory.
  ensureActive();stage="fork";
- child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions());
+ child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions({qualification:true}));
  const worker={child,pending:new Map()};
  exit=new Promise(resolve=>{
    child.once("exit",(code,signal)=>resolve({code,signal}));

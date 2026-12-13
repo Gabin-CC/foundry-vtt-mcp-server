@@ -49,7 +49,7 @@ test("real worker imports dependencies and probes browser realm under unchanged 
     assert.equal(report.compatible,false);
     return t.skip("Node does not support the existing worker permission flag");
   }
-  const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions());
+  const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions({qualification:true}));
   const worker={child,pending:new Map()};
   const receive=message=>{const callback=worker.pending.get(message.id);worker.pending.delete(message.id);callback?.(message);};
   child.on("message",receive);
@@ -71,7 +71,7 @@ test("real worker refuses execution without boot and reports fatal direct/detach
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   const connection={coreVersion:"14.371",url:"http://127.0.0.1:"+server.address().port,session:"synthetic",userId:"synthetic"};
   const request = async (payload) => {
-    const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions());
+    const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions({qualification:true}));
     const worker={child,pending:new Map()};
     child.on("message",m=>{const callback=worker.pending.get(m.id);worker.pending.delete(m.id);callback?.(m);});
     const fail=()=>{for(const callback of worker.pending.values())callback({error:"worker exited"});worker.pending.clear();};
@@ -213,7 +213,7 @@ test("restricted worker waits for Babele native application before acknowledging
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   const connection={coreVersion:"14.371",url:"http://127.0.0.1:"+server.address().port,session:"synthetic",userId:"synthetic",role:4,worldId:"synthetic"};
   const request=async()=>{
-    const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions());
+    const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions({qualification:true}));
     const worker={child,pending:new Map()};
     child.on("message",m=>{const callback=worker.pending.get(m.id);worker.pending.delete(m.id);callback?.(m);});
     const fail=()=>{for(const callback of worker.pending.values())callback({error:"worker exited"});worker.pending.clear();};
@@ -240,7 +240,7 @@ test("restricted worker waits for Babele native application before acknowledging
 
 test("real worker refuses private capture boot outside existing qualification", {timeout:10000}, async t=>{
  if(!process.allowedNodeEnvironmentFlags.has("--permission"))return t.skip("Node does not support the existing worker permission flag");
- const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions());
+ const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions({qualification:true}));
  const worker={child,pending:new Map()};
  child.on("message",m=>{const callback=worker.pending.get(m.id);worker.pending.delete(m.id);callback?.(m);});
  const fail=()=>{for(const callback of worker.pending.values())callback({error:"worker exited"});worker.pending.clear();};
@@ -256,10 +256,11 @@ test("real worker refuses private capture boot outside existing qualification", 
 });
 
 test("qualification loader never forwards ambient or arbitrary library environment",()=>{
- assert.deepEqual(nativeQualificationLoaderEnv({LD_LIBRARY_PATH:"/tmp/evil",LD_PRELOAD:"/tmp/evil.so"}),{});
+ assert.deepEqual(nativeQualificationLoaderEnv(false,{LD_LIBRARY_PATH:"/tmp/evil",LD_PRELOAD:"/tmp/evil.so"}),{});
  const key="FOUNDRY_NATIVE_QUALIFICATION_LIBATOMIC_DIR";
  for(const [env,platform,version] of [[{[key]:"/x",LD_LIBRARY_PATH:"/y"},"linux","26.14.0"],[{[key]:"/x",LD_LIBRARY_PATH:"/x"},"linux","24.22.3"],[{[key]:"/x",LD_LIBRARY_PATH:"/x"},"darwin","26.14.0"],[{[key]:"/tmp:/x",LD_LIBRARY_PATH:"/tmp:/x"},"linux","26.14.0"]])
-   assert.throws(()=>nativeQualificationLoaderEnv(env,platform,version));
+   assert.throws(()=>nativeQualificationLoaderEnv(true,env,platform,version));
+ assert.throws(()=>nativeQualificationLoaderEnv(false,{[key]:"/x",LD_LIBRARY_PATH:"/x"},"linux","26.14.0"),/ordinary worker/);
 });
 test("qualification loader accepts only a root-controlled single-library directory",()=>{
  const p="/var/lib/test-loader";

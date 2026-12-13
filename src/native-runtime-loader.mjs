@@ -21,9 +21,10 @@ export function validateNativeLoaderDirectory(directory,fs={lstatSync,readdirSyn
     throw Error("Native qualification library is not a protected regular file");
   return directory;
 }
-export function nativeQualificationLoaderEnv(env=process.env,platform=process.platform,node=process.versions.node){
+export function nativeQualificationLoaderEnv(qualification=false,env=process.env,platform=process.platform,node=process.versions.node){
   const directory=env.FOUNDRY_NATIVE_QUALIFICATION_LIBATOMIC_DIR;
   if(directory===undefined)return {};
+  if(qualification!==true)throw Error("Native qualification loader is forbidden for an ordinary worker");
   if(platform!=="linux"||node!=="26.14.0"||env.LD_LIBRARY_PATH!==directory)
     throw Error("Native qualification loader requires explicit matching Node 26.14.0 environment");
   return {LD_LIBRARY_PATH:validateNativeLoaderDirectory(directory)};

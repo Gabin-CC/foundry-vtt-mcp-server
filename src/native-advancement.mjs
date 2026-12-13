@@ -59,19 +59,19 @@ async function awaitRetirement() {
 }
 
 // Shared by the real fork and the operator/CI dependency smoke test. Do not relax these flags.
-export function nativeWorkerOptions() {
+export function nativeWorkerOptions({qualification=false}={}) {
   return {
     execArgv: ["--permission", `--allow-fs-read=${CLIENT_DIR}`, `--allow-fs-read=${MODULES_DIR}`, "--allow-worker", ...NET,
       "--max-old-space-size=640", "--max-semi-space-size=4", "--optimize-for-size"],
-    env: { PATH: process.env.PATH, LANG: "C.UTF-8", ...nativeQualificationLoaderEnv() },
+    env: { PATH: process.env.PATH, LANG: "C.UTF-8", ...nativeQualificationLoaderEnv(qualification) },
     stdio: ["ignore", "ignore", "ignore", "ipc"]
   };
 }
 
-function spawn(userId, sessionId, role, worldId) {
-  const child = fork(new URL("../native-client/worker.mjs", import.meta.url), nativeWorkerOptions());
+function spawn(userId, sessionId, role, worldId, qualification) {
+  const child = fork(new URL("../native-client/worker.mjs", import.meta.url), nativeWorkerOptions({qualification}));
   let exited;
-  const worker = { child, userId, sessionId, role, worldId, started: Date.now(), pending: new Map(),
+  const worker = { child, userId, sessionId, role, worldId, qualification, started: Date.now(), pending: new Map(),
     exited: new Promise(resolve => { exited = resolve; }), closed: false, ready: false };
   child.on("message", message => {
     const pending = worker.pending.get(message?.id);
@@ -259,15 +259,16 @@ async function runNativeNow(session, request) {
     if(session.world?.title!==policy.title)throw notStarted("Qualification world title mismatch");
     payload.connection.qualification=policy;
   }
+  const qualification=Boolean(payload.connection.qualification);
   try {
-    if (current && (current.userId !== session.userId || current.sessionId !== session.session || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
+    if (current && (current.qualification!==qualification || current.userId !== session.userId || current.sessionId !== session.session || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
     const deadline = performance.now() + REQUEST_MS;
     const mayWrite = nativeRequestMayWrite(request);
     try { assertRuntimeCompatibility(session.world?.coreVersion); }
     catch (error) { throw Object.assign(notStarted("[native_runtime_incompatible] " + error.message), {code:"native_runtime_incompatible"}); }
     await awaitRetirement();
     if (!current) {
-      try { current = spawn(session.userId, session.session, session.user?.role, session.world?.id); }
+      try { current = spawn(session.userId, session.session, session.user?.role, session.world?.id, qualification); }
       catch { throw notStarted("[native_startup_failed] Could not launch native worker; no operation dispatched."); }
     }
     const worker = current;

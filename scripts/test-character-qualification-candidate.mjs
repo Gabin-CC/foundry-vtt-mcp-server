@@ -100,7 +100,7 @@ test("pure worker validation runs under its unchanged Node read/process restrict
    "assert.throws(()=>readFileSync('/proc/self/status'),{code:'ERR_ACCESS_DENIED'});"+
    "assert.throws(()=>execFileSync('/usr/bin/true'),{code:'ERR_ACCESS_DENIED'});"+
    "verifyWorkerQualificationEvidence("+JSON.stringify(policy)+",{..."+JSON.stringify(receipt())+",workerPid:process.pid},process.pid,process.env);";
- const child=spawnSync(process.execPath,[...sandboxArgs,code],{env:{PATH:process.env.PATH,LANG:"C.UTF-8",...nativeQualificationLoaderEnv()},encoding:"utf8",timeout:10000});
+ const child=spawnSync(process.execPath,[...sandboxArgs,code],{env:{PATH:process.env.PATH,LANG:"C.UTF-8",...nativeQualificationLoaderEnv(true)},encoding:"utf8",timeout:10000});
  assert.equal(child.status,0,child.error?.message??child.stderr);
 });
 test("live non-root parent attests actual restricted child; wrong policy refuses",{
@@ -114,7 +114,7 @@ test("live non-root parent attests actual restricted child; wrong policy refuses
  const pre=inspectQualificationNamespace(origin),p={origin,netNamespace:pre.netNamespace,initNamespace:pre.initNamespace};
  const code="import {verifyWorkerQualificationEvidence} from "+JSON.stringify(proofUrl)+";"+
    "process.on('message',({policy,receipt})=>{try{verifyWorkerQualificationEvidence(policy,receipt,process.pid,process.env);process.send({ok:true,pid:process.pid});}catch(e){process.send({ok:false,error:e.message});}});";
- const child=spawn(process.execPath,[...sandboxArgs,code],{env:{PATH:process.env.PATH,LANG:"C.UTF-8",...nativeQualificationLoaderEnv()},stdio:["ignore","ignore","ignore","ipc"]});
+ const child=spawn(process.execPath,[...sandboxArgs,code],{env:{PATH:process.env.PATH,LANG:"C.UTF-8",...nativeQualificationLoaderEnv(true)},stdio:["ignore","ignore","ignore","ipc"]});
  try{
    const proof=attestQualificationWorker(child,p);
    assert.equal(proof.workerPid,child.pid);
