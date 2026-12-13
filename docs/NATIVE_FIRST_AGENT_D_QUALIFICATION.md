@@ -36,3 +36,6 @@ H01–H08 are private operator identifiers, not invented character records. All 
 
 ## Remaining
 Live parity, native no-advancement origin handling, initial equipment parity, subclass/feat availability, complete spell progression and native rest context, multiclass/replacement parity and all historical/260 checks still require qualification. Offline tests are synthetic and not proof of actual Foundry behavior. No production changes.
+
+## D2 increment
+Standalone advancement apply now first runs the same native manager without writes, then repeats the permission/source preflight and replays explicit plus preview-recovered decisions, with the transcript guard at completion. No retry on failure; outer transaction/receipt policy unchanged. Exact native browser alternatives are no longer collapsed by identifier, source ranking or unreviewed correction flags; exact duplicate UUIDs only are deduplicated. Source declarations and B's spell discovery filter apply to presented options, with existing operation-time checks retained. For equipment categories, reject inaccessible, mismatched and unadmitted alternatives individually rather than letting an unrelated candidate abort the entire group. Mandatory linked equipment is not relaxed. Native UI parity and runtime performance are still NOT RUN.

@@ -1,4 +1,4 @@
-import {assertRuntimeSource} from "./source-policy.mjs";
+import {assertRuntimeSource,checkRuntimeSource} from "./source-policy.mjs";
 // Read-only projection of the native StartingEquipmentTemplate (dnd5e 6.1.0).
 // dnd5e 6.1.0 provides equipment data and native document lifecycle, not a complete acquisition dialog.
 // This adapter validates selections against that model; native Item.createWithContents and document writes perform acquisition.
@@ -120,10 +120,15 @@ export async function planStartingEquipment(docs, actor, choices, {
       }
       const options = [];
       for (const uuid of new Set(categoryIds(e, config).filter(Boolean))) {
-        const item = await resolve(uuid);
-        if (readablePhysical(item,user) && item.uuid===uuid) await assertRuntimeSource(item,uuid,user,"equipment",item.type);
+        let item;
+        try { item = await resolve(uuid); } catch { continue; }
         if (!readablePhysical(item, user) || item.uuid !== uuid || !matchesCategory(e, item, config) ||
             (e.requiresProficiency && !proficient(item))) continue;
+        // A denied alternative cannot block all the other native options.
+        // Mandatory linked grants still fail closed, and selected equipment
+        // is independently revalidated during native document preparation.
+        const evidence = await checkRuntimeSource(item,uuid,user,"equipment",item.type);
+        if (evidence.blocking) continue;
         options.push({ uuid, name: item.name });
       }
       if (!options.length) error("No readable native base items for equipment category");

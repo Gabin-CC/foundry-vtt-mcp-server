@@ -120,6 +120,13 @@ test("starting equipment selects native groups, exact quantities, wealth and nat
   await assert.rejects(planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"and",w:[item.uuid]}}},options),/Unused/);
   const category=await planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"w",w:[item.uuid]}}},options);
   assert.equal(category.items[0].uuid,item.uuid);
+  const unrelated={...item,uuid:"Compendium.synthetic.items.Item.UUUUUUUUUUUUUUUU",system:{...item.system,type:{value:"martialM"}}};
+  const refused={...item,uuid:"Compendium.synthetic.items.Item.RRRRRRRRRRRRRRRR"};
+  const mixed={...options,config:{...config,weaponIds:{...config.weaponIds,unrelated:unrelated.uuid,refused:refused.uuid}},
+    resolve:async uuid=>[unrelated,refused,item,kit,source].find(i=>i.uuid===uuid)};
+  const picked=await planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"w",w:[item.uuid]}}},mixed);
+  assert.deepEqual(picked.items,category.items);
+  await assert.rejects(planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"w",w:[refused.uuid]}}},mixed),/does not match/);
   let count=0;
   const createWithContents=async ([doc],{transformAll,transformFirst})=>{
     const root=transformFirst(await transformAll(doc));const id="id"+(++count);
@@ -216,4 +223,41 @@ test("preview transcript accepts recovered-to-explicit replay but refuses change
   for(const changed of [{key:"b@1"},{level:2},{source:"dnd5e-automatic"},{value:{chosen:["skills:ath"]}}])
     assert.notEqual(advancementTranscript([{...original,...changed}]),digest);
   assert.notEqual(advancementTranscript([]),digest);
+});
+
+test("live native browser choices keep exact alternatives despite matching identifiers or replacement flags", async () => {
+  const {exactBrowserEntries}=await import("../native-client/advancement-driver.mjs");
+  const a=sub(WORLD_LIGHT,"light-domain"), b=sub(FIX_LIGHT,"light-domain",{flags:{vecna:{custom:{remplace:WORLD_LIGHT}}}});
+  assert.deepEqual(exactBrowserEntries([a,b,a]).map(x=>x.uuid),[WORLD_LIGHT,FIX_LIGHT]);
+});
+
+test("standalone advancement replays observed decisions only after preview succeeds", async () => {
+  const {replayNativeAdvancement}=await import("../native-client/run.mjs");
+  const row={key:"hp@2",type:"HitPoints",level:2,source:"recovered",value:{"2":"avg"}};
+  const calls=[];
+  const result=await replayNativeAdvancement({apply:true,choices:{},recover:"history",hp:"avg"},async (args,expected)=>{
+    calls.push({args,expected});
+    if(!args.apply)return {status:"preview",applied:[row],recovered:[row],recovered_from:{id:"history"}};
+    assert.equal(expected,advancementTranscript([row]));
+    assert.deepEqual(args.choices,{[row.key]:row.value});
+    assert.equal(args.recover,undefined);assert.equal(args.hp,undefined);
+    return {status:"committed"};
+  });
+  assert.equal(calls.length,2);
+  assert.equal(result.status,"committed");assert.deepEqual(result.recovered,[row]);
+  let attempted=0;
+  const blocked=await replayNativeAdvancement({apply:true},async args=>{attempted++;assert.equal(args.apply,false);return {status:"decision_required"};});
+  assert.equal(attempted,1);assert.equal(blocked.status,"decision_required");
+});
+
+test("standalone advancement never retries an uncertain commit or runs commit for an explicit preview",async()=>{
+  const {replayNativeAdvancement}=await import("../native-client/run.mjs");
+  let calls=0;
+  await assert.rejects(replayNativeAdvancement({apply:true},async args=>{
+    calls++;if(args.apply)throw new Error("uncertain");return {status:"preview",applied:[]};
+  }),/uncertain/);
+  assert.equal(calls,2);
+  calls=0;
+  assert.equal((await replayNativeAdvancement({apply:false},async args=>{calls++;assert.equal(args.apply,false);return {status:"preview"};})).status,"preview");
+  assert.equal(calls,1);
 });

@@ -1,7 +1,7 @@
 import { operationHistory } from "./rules-history.mjs";
 import { choiceAdmission } from "./rules-choice.mjs";
 import { report } from "./rules-compliance.mjs";
-import {checkRuntimeSource,exactOwnedRef,sourceRefusal} from "./source-policy.mjs";
+import {checkRuntimeSource,exactOwnedRef,sourceRefusal,sourceDeclaration,runtimeSpellCandidate,checkSpellDiscovery} from "./source-policy.mjs";
 import {registerCompletionProof} from "./native-completion-provenance.mjs";
 import {nativeValueDigest} from "./native-projection-values.mjs";
 // Drive dnd5e's own AdvancementManager without a user interface.
@@ -48,9 +48,15 @@ export async function validateNativeItemChoices(flow, selected, offered, {resolv
 async function readableOptions(options) {
   const result=[];
   for(const option of options) {
-    const doc=await fromUuid(option.uuid);
-    if(doc?.uuid===option.uuid && doc.testUserPermission(game.user,"OBSERVER"))
-      result.push({...option,...(doc.type==="feat" ? {repeatable:doc.system.prerequisites?.repeatable===true}: {})});
+    let doc;
+    try { doc=await fromUuid(option.uuid); } catch { continue; }
+    if (!doc || sourceDeclaration(doc,option.uuid,game.user).blocking) continue;
+    // The discovery policy from B applies even when a spell is offered by
+    // ItemChoice/ItemGrant rather than the separate spellbook.
+    if (doc.type==="spell" && (!runtimeSpellCandidate(option.uuid) ||
+      (await checkSpellDiscovery(doc,option.uuid,game.user)).blocking)) continue;
+    result.push({...option,source:doc.system?.source?.book??null,rules:doc._source?.system?.source?.rules,
+      ...(doc.type==="feat" ? {repeatable:doc.system.prerequisites?.repeatable===true}: {})});
   }
   return result;
 }
@@ -432,6 +438,12 @@ export async function preferredEntries(found, grants = grantsNatively) {
   return { kept: [...kept.values()], superseded };
 }
 
+// Native browser results identify actual alternatives by exact UUID. Names,
+ // identifiers and unreviewed replacement flags are not equivalence proofs.
+export function exactBrowserEntries(found) {
+  return [...new Map(found.filter(e=>typeof e.uuid==="string" && e.uuid).map(e=>[e.uuid,e])).values()].map(entry);
+}
+
 const entry = e => ({ uuid: e.uuid, name: e.name, source: e.system?.source?.book || null,
   rules: e.system?.source?.rules || null, pack: e.uuid?.startsWith("Compendium.") ? e.uuid.split(".").slice(1, 3).join(".") : null });
 
@@ -508,9 +520,7 @@ export async function describeStep(step) {
         d.allow_other_compendium_items = !!config.allowDrops;
         if (config.allowDrops) {
           const browse = await captureBrowse(flow);
-          const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
-          const found = await readableOptions(resolved.kept.map(entry));
-          if (resolved.superseded.length) d.superseded = resolved.superseded;
+          const found = await readableOptions(exactBrowserEntries(browse ? await browserResults(browse) : []));
           d.compendium_limit = browse?.selection?.max ?? null;
           // The browser filters spell lists by identifier, while the advancement's own check (used when an item is
           // dropped) requires the exact document on a registered spell list: keep only what dnd5e itself accepts.
@@ -547,9 +557,7 @@ export async function describeStep(step) {
         break;
       case "Subclass": {
         const browse = await captureBrowse(flow);
-        const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
-        d.options = await readableOptions(resolved.kept.map(entry));
-        if (resolved.superseded.length) d.superseded = resolved.superseded;
+        d.options = await readableOptions(exactBrowserEntries(browse ? await browserResults(browse) : []));
         // A subclass document without any ItemGrant gives nothing at subclass levels (importer-only content): say so.
         for (const option of d.options) {
           const doc = await fromUuid(option.uuid);
@@ -568,9 +576,7 @@ export async function describeStep(step) {
             can_improve: adv.canImprove(k) && !adv.configuration.locked.has(k) }]));
         if (adv.allowFeat) {
           const browse = await captureBrowse(flow);
-          const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
-          d.feats = await readableOptions(resolved.kept.map(entry));
-          if (resolved.superseded.length) d.superseded = resolved.superseded;
+          d.feats = await readableOptions(exactBrowserEntries(browse ? await browserResults(browse) : []));
           // Feats the actor already has (same source document or identifier).
           const ownedSources = new Set(adv.actor.items.map(i => i._stats?.compendiumSource).filter(Boolean));
           const ownedIds = new Set(adv.actor.items.filter(i => i.type === "feat").map(i => i.system?.identifier).filter(Boolean));
