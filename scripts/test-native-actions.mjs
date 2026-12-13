@@ -437,3 +437,62 @@ test("native rest observes matching completion and vetoed previews, never a retu
   await assert.rejects(observeNativeRest(actor, "long", false, {}, hooks), /unverified/);
   assert.equal(handlers.size, 0);
 });
+
+
+test("combined rest preparation arguments require explicit long-rest execution choice",()=>{
+ const id="AAAAAAAAAAAAAAAA";
+ assert.deepEqual(validateNativeRest({actor:"a",type:"long",apply:false,prepared_spells:{[id]:true}}).preparedSpells,{[id]:true});
+ for(const args of [
+   {type:"long",prepared_spells:{[id]:true}},
+   {type:"court",apply:true,prepared_spells:{[id]:true}},
+   {type:"long",apply:true,prepared_spells:{[id]:1}},
+   {type:"long",apply:true,prepared_spells:{}},
+   {type:"long",apply:true,prepared_spells:{wrong:true}}
+ ])assert.throws(()=>validateNativeRest({actor:"a",...args}),/prepared_spells/);
+});
+test("same-call native rest preparation uses observed completion and exact class choices",async()=>{
+ const {restWithPreparation,planRestPreparation}=await import("../native-client/rest-spell-preparation.mjs");
+ const ids=["AAAAAAAAAAAAAAAA","BBBBBBBBBBBBBBBB","CCCCCCCCCCCCCCCC","DDDDDDDDDDDDDDDD"];
+ const refs=ids.map(id=>"Compendium.synthetic.spells.Item."+id);
+ const user={id:"user",role:4},runtime={user,system:{version:"6.1.0"}};
+ const states={prepared:{value:1},unprepared:{value:0},always:{value:2}};
+ const model={key:"spell",slots:true,computeProgression(p){p.spell=3;},calculateSlots(){return {1:4,2:2};}};
+ const config={DND5E:{spellPreparationStates:states,spellcasting:{spell:model}}};
+ const registry={forType:()=>({uuids:new Set(refs)})};
+ const classId="EEEEEEEEEEEEEEEE",classUuid="Compendium.synthetic.classes.Item."+classId;
+ const build=(kind="wizard")=>{
+   const cls={id:classId,type:"class",isOwner:true,_stats:{compendiumSource:classUuid},
+      _source:{system:{identifier:kind,levels:3}},system:{identifier:kind,levels:3,spellcasting:{type:"spell",preparation:{value:2,max:2}}}};
+   const spells=ids.map((id,i)=>{const s={sourceItem:"class:"+kind,method:"spell",level:1,prepared:i<2?1:0};
+     return {id,type:"spell",isOwner:true,_stats:{compendiumSource:refs[i]},_source:{system:{...s}},system:{...s,classIdentifier:kind,canPrepare:true,countsPrepared:i<2}};});
+   const actor={type:"character",items:new Map([[classId,cls],...spells.map(s=>[s.id,s])]),spellcastingClasses:{[kind]:cls},canUserModify:u=>u===user};
+   let writes=0,rests=0,completed=true,afterRest=()=>{};
+   let seq=0;const hs=new Map();
+   const hooks={on(event,fn){hs.set(++seq,{event,fn});return seq;},off(event,id){hs.delete(id);},emit(event,...args){return [...hs.values()].filter(h=>h.event===event).map(h=>h.fn(...args));}};
+   actor.longRest=async opts=>{const result={type:"long",updateData:{}},ctx={type:"long"};if(hooks.emit("dnd5e.preRestCompleted",actor,result,ctx).includes(false))return result;rests++;if(completed)hooks.emit("dnd5e.restCompleted",actor,result,ctx);afterRest();return result;};
+   actor.clone=()=>{const cloned=spells.map(s=>({id:s.id,prepared:s.system.prepared,updateSource(d){this.prepared=d["system.prepared"];}}));
+     const c={system:{spellcasting:{preparation:{value:2,max:2}}}};
+     return {items:new Map(cloned.map(s=>[s.id,s])),spellcastingClasses:{[kind]:c},reset(){c.system.spellcasting.preparation.value=cloned.filter(s=>s.prepared===1).length;}};
+   };
+   actor.updateEmbeddedDocuments=async (type,updates)=>{writes++;for(const row of updates){const s=actor.items.get(row._id);s.system.prepared=row["system.prepared"];s.system.countsPrepared=s.system.prepared===1;s._source.system.prepared=s.system.prepared;}};
+   const deps={runtime,config,registry,hooks,resolve:async()=>null,check:async()=>({blocking:false})};
+   return {actor,spells,cls,deps,counts:()=>({writes,rests,hooks:hs.size}),noCompletion:()=>completed=false,after:fn=>afterRest=fn};
+ };
+ const swap={[ids[0]]:false,[ids[2]]:true},double={...swap,[ids[1]]:false,[ids[3]]:true};
+ let f=build();
+ assert.equal((await restWithPreparation(f.actor,"long",false,{},swap,f.deps)).preparation.status,"preview");
+ assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ assert.equal((await restWithPreparation(f.actor,"long",true,{},swap,f.deps)).preparation.status,"committed");
+ assert.deepEqual(f.counts(),{writes:1,rests:1,hooks:0});
+ f=build("paladin");await assert.rejects(planRestPreparation(f.actor,double,f.deps));
+ assert.equal((await planRestPreparation(f.actor,swap,f.deps)).rows.length,2);
+ f=build("ranger");await assert.rejects(planRestPreparation(f.actor,double,f.deps));
+ f=build("bard");await assert.rejects(planRestPreparation(f.actor,swap,f.deps));
+ f=build("warlock");await assert.rejects(planRestPreparation(f.actor,swap,f.deps));
+ f=build();await assert.rejects(planRestPreparation(f.actor,{[ids[2]]:true},f.deps));
+ f=build();f.spells[2].flags={dnd5e:{advancementOrigin:"parent.grant"}};await assert.rejects(planRestPreparation(f.actor,swap,f.deps));
+ f=build();f.deps.check=async(item)=>({blocking:item.id===ids[2]});await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();f.noCompletion();await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:1,hooks:0});
+ f=build();f.after(()=>{f.spells[2]._stats.compendiumSource="Compendium.synthetic.spells.Item.ZZZZZZZZZZZZZZZZ";});await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:1,hooks:0});
+ f=build();await assert.rejects(restWithPreparation(f.actor,"short",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+});

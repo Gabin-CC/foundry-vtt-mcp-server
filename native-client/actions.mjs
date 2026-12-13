@@ -1,4 +1,5 @@
 import { observeNativeRest } from "./rest-observation.mjs";
+import { restWithPreparation } from "./rest-spell-preparation.mjs";
 import { restEligibility } from "./rules-context.mjs";
 import { preparationContext } from "./rules-spells.mjs";
 import { refusal } from "./rules-admission.mjs";
@@ -269,7 +270,7 @@ async function rollInitiative(actor, { advantage, disadvantage }, { fail }) {
  * dnd5e counts them in the rest result. apply=false previews: dnd5e computes the rest and the preRestCompleted hook
  * stops it before any update.
  */
-async function rest({ actorId, type, hitDice = [], apply = true }, { fail }) {
+async function rest({ actorId, type, hitDice = [], apply = true, preparedSpells }, { fail }) {
   const actor = ownedActor(actorId);
   if (!["short", "long"].includes(type)) fail(`Unknown rest type: ${type}`);
   const eligibility=restEligibility(actor,{type,hitDice,gm:game.user.isGM});
@@ -299,13 +300,17 @@ async function rest({ actorId, type, hitDice = [], apply = true }, { fail }) {
       return restConfig;
     } };
   }
-  const result = await observeNativeRest(actor, type, apply, config);
+  if(preparedSpells!==undefined&&(type!=="long"||denominations.length))fail("Spell replacement requires a Long Rest");
+  const {result,preparation} = preparedSpells===undefined
+    ? {result:await observeNativeRest(actor,type,apply,config)}
+    : await restWithPreparation(actor,type,apply,config,preparedSpells);
   const data = foundry.utils.flattenObject(result.updateData ?? {});
   const slots = Object.entries(data).filter(([k, v]) => /^system\.spells\.[^.]+\.value$/.test(k) && v !== undefined)
     .map(([k, v]) => ({ key: k.split(".")[2], value: v }));
   const name = id => actor.items.get(id)?.name ?? id;
   return {
     status: apply ? "rested" : "preview", compliance:eligibility, rest: type, new_day: !!result.newDay,
+    ...(preparation?{spell_preparation:preparation}:{}),
     hp: { before: before.hp, after: apply ? hp() : { ...before.hp, value: data["system.attributes.hp.value"] ?? before.hp.value,
       temp: data["system.attributes.hp.temp"] ?? before.hp.temp } },
     hit_dice: { before: before.hit_dice, after: apply ? actor.system.attributes?.hd?.value ?? null : null,

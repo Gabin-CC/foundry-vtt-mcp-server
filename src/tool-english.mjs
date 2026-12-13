@@ -178,7 +178,7 @@ const SPECIAL_FIELDS = {
     level: "With item: target class level, exactly the next level.",
     apply: "Default false: preview only. True: apply after all decisions are given and save a recovery snapshot (no online restore)." },
   validate_actor: { actor: "Existing character name or exact ID to audit. Never modifies Foundry data." },
-  rest: { hit_dice: "Owned class IDs in the order to spend one Hit Point Die each during a Short Rest (no preview with hit_dice).", apply: "False previews without rolls or writes; defaults to true." },
+  rest: { hit_dice: "Owned class IDs in the order to spend one Hit Point Die each during a Short Rest (no preview with hit_dice).", prepared_spells:"Long Rest only: explicit replacements among already-owned class spell IDs (true/false), during the same native rest; explicit apply required, 2024 class limits apply.", apply: "False previews without rolls or writes; defaults to true without prepared_spells." },
   edit_actor: { actor: "Existing character name or ID.",
     equipment: "Map owned item IDs to true (equip) or false (unequip).",
     prepared_spells: "Map owned spell item IDs to true (prepare) or false (unprepare); only spells whose spellcasting method prepares. Always-prepared spells are immutable.",
