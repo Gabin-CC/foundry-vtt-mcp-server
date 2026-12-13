@@ -769,3 +769,87 @@ test("declared import and scroll adapters enforce spell-only books before native
  await assert.rejects(prepareNativeItem({sourceUuid:docs[0].uuid},env),/operator_catalogue_context_unverified/);
  assert.equal(converted,4);
 });
+
+import {prepareCompletionItemChecks} from "../native-client/completion-item-integrity.mjs";
+function completionFixture(){
+ const user={id:"synthetic",role:1};
+ const embedded=(id,level,ref)=>({
+  id,type:"class",_stats:ref?{compendiumSource:ref}:{},
+  _source:{unserializable:new Number(1)},
+  serialized:{_id:id,type:"class",system:{levels:level}},
+  toObject(){return structuredClone(this.serialized);}
+ });
+ const old=embedded("old",1,null),unchanged=embedded("old",1,null),created=embedded("new",1,uuid);
+ const actor={items:[old]},clone={items:[unchanged,created]};
+ const changes={toCreate:[created.toObject()],toUpdate:[unchanged.toObject()],toDelete:[]};
+ const doc={uuid,type:"class",testUserPermission:()=>true};
+ let reads=0;
+ const options={actor,clone,changes,ordinary:true,user,currentUser:()=>user,visiblePack:()=>true,
+  resolve:async ref=>{assert.equal(ref,uuid);return doc;},
+  check:async()=>{reads++;return {blocking:false};}};
+ return {options,actor,clone,changes,doc,created,unchanged,reads:()=>reads};
+}
+test("ordinary completion uses exact native serialized change set, and resolves changed sources asynchronously",async()=>{
+ const f=completionFixture();
+ const verify=prepareCompletionItemChecks(f.options);
+ assert.equal(f.reads(),0);
+ await verify();
+ assert.equal(f.reads(),1);
+ assert.throws(()=>prepareCompletionItemChecks({...f.options,ordinary:false}),/Unsupported native projection/);
+});
+test("ordinary completion rejects mismatched payload, duplicate IDs and omitted deletes before source reads",()=>{
+ for(const change of [
+  f=>f.changes.toCreate[0].system.levels=2,
+  f=>f.changes.toCreate.push(f.created.toObject()),
+  f=>f.changes.toUpdate=[],
+  f=>f.changes.toDelete=["old"],
+  f=>f.actor.items.push({id:"gone",toObject:()=>({_id:"gone"})})
+ ]){
+  const f=completionFixture();change(f);
+  assert.throws(()=>prepareCompletionItemChecks(f.options),/Native completion/);
+  assert.equal(f.reads(),0);
+ }
+});
+test("completion rejects clone and permission drift across awaited source checks",async()=>{
+ for(const change of [
+  f=>f.created.serialized.system.levels=2,
+  f=>f.unchanged.serialized.system.levels=2,
+  f=>f.clone.items.push({id:"extra"}),
+  f=>f.doc.testUserPermission=()=>false,
+  f=>f.options.user.role=4,
+  f=>f.created._stats.compendiumSource="other",
+  f=>f.options.currentUser=()=>({id:"other"})
+ ]){
+  const f=completionFixture();
+  let active=true;
+  const verify=prepareCompletionItemChecks({...f.options,canContinue:()=>active,check:async()=>{
+   change(f);
+   if(f.options.currentUser().id==="other")active=false;
+   return {blocking:false};
+  }});
+  await assert.rejects(verify(),/Native completion/);
+ }
+ const f=completionFixture();
+ const verify=prepareCompletionItemChecks({...f.options,resolve:async()=>({...f.doc,uuid:"other"})});
+ await assert.rejects(verify(),/exact document unavailable/);
+});
+test("first native database boundary refuses change-set drift during source reads",async()=>{
+ const f=completionFixture();
+ let writes=0;
+ const backend=Object.fromEntries(["create","update","delete","modifyDocumentBatch"].map(k=>[k,async()=>++writes]));
+ await withCompletionProvenance(backend,async()=>{
+  registerCompletionProof(prepareCompletionItemChecks({...f.options,check:async()=>{
+   f.changes.toCreate[0].system.levels=9;return {blocking:false};
+  }}));
+  await assert.rejects(backend.update(),/Native completion change set changed/);
+  assert.equal(writes,0);
+ });
+});
+test("completion rechecks pack visibility after asynchronous source proof",async()=>{
+ const f=completionFixture();
+ let visible=true;
+ const verify=prepareCompletionItemChecks({...f.options,visiblePack:()=>visible,check:async()=>{
+  visible=false;return {blocking:false};
+ }});
+ await assert.rejects(verify(),/Native completion source permission changed/);
+});

@@ -1,9 +1,9 @@
 import { operationHistory } from "./rules-history.mjs";
 import { choiceAdmission } from "./rules-choice.mjs";
 import { report } from "./rules-compliance.mjs";
-import {checkRuntimeSource,exactOwnedRef,sourceRefusal} from "./source-policy.mjs";
+import {checkRuntimeSource,sourceRefusal,nativeSourcePolicyMetadata} from "./source-policy.mjs";
 import {registerCompletionProof} from "./native-completion-provenance.mjs";
-import {nativeValueDigest} from "./native-projection-values.mjs";
+import {prepareCompletionItemChecks} from "./completion-item-integrity.mjs";
 // Drive dnd5e's own AdvancementManager without a user interface.
 // - Steps, options, validation, application and the final write are dnd5e's.
 // - Options shown to the AI come from the same sources as dnd5e's screens: each flow's own context, the
@@ -253,35 +253,17 @@ export class AdvancementSession {
     // The hook cannot await. For previews, defer the answer until authenticated
     // raw checks finish. For commits, register the checks at the asynchronous
     // database boundary before any native persistent write.
-    const original=new Map([...this.actor.items].map(i=>[i.id,i]));
-    const records=[];
-    for(const item of manager.clone.items) {
-      const old=original.get(item.id);
-      let digest;
-      try{
-        digest=nativeValueDigest(item._source);
-        if(old&&nativeValueDigest(old._source)===digest)continue;
-      }catch{
-        this.failed=true;
-        this.resolve({status:"invalid_decision",errors:["native_completion_snapshot_unsupported"]});
-        return false;
-      }
-      const uuid=exactOwnedRef(item), parts=uuid?.split(".");
-      const doc=uuid&&game.packs.get(parts.slice(1,3).join("."))?.get?.(parts[4]);
-      if(!doc||typeof doc.toObject!=="function"){
-        this.resolve({status:"invalid_decision",errors:["native_completion_exact_document_unavailable"]});return false;
-      }
-      records.push({item,doc,uuid,domain:["class","race","background"].includes(item.type)?"sources":"grants",digest});
+    let verify;
+    try {
+      verify=prepareCompletionItemChecks({actor:this.actor,clone:manager.clone,changes,
+        ordinary:nativeSourcePolicyMetadata().mode==="native-declared",user:game.user,
+        canContinue:()=>!this.closed&&!this.failed&&(!this.commit||this.actor.canUserModify(game.user,"update"))});
+    } catch (error) {
+      this.failed=true;
+      this.resolve({status:"invalid_decision",errors:[
+        error.projectionReason?"native_completion_snapshot_unsupported":error.message]});
+      return false;
     }
-    const verify=async()=>{
-      if(this.closed||this.failed||(this.commit&&!this.actor.canUserModify(game.user,"update")))throw new Error("Native completion permission or session changed");
-      for(const row of records){
-        const {item,doc,uuid,domain,digest}=row;
-        if(nativeValueDigest(item._source)!==digest||manager.clone.items.get(item.id)!==item)throw new Error("Native completion clone changed");
-        const proof=await checkRuntimeSource(doc,uuid,game.user,domain,item.type);
-        if(proof.blocking)throw new Error("native_completion_"+proof.code);
-      }
-    };
     this.changes=summarizeChanges(this.actor,changes);
     this.finalClone=manager.clone;
     if(!this.commit){
