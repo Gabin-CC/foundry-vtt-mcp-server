@@ -158,7 +158,9 @@ test("Babele boot uses native shareSources=false and waits for its own ready hoo
   let ready=false;
   gate.ready.then(()=>{ready=true;});
   f.hooks.emit("babele.init",f.babele);
-  assert.equal(await f.babele.applyRuntimeTranslations({shareSources:true,notify:false}),"native");
+  assert.equal(await f.babele.init(async babele=>{
+    assert.equal(await babele.applyRuntimeTranslations({shareSources:true,notify:false}),"native");
+  }),true);
   assert.deepEqual(f.calls,[{self:f.babele,options:{shareSources:false,notify:false}}]);
   await Promise.resolve();
   assert.equal(ready,false);
@@ -418,4 +420,41 @@ test("Babele diagnostics observe native callback false/rejection without changin
  assert.equal(await gate.ready,BABELE_ADAPTER);gate.check();gate.close();
  assert.equal(f.calls[0].options.shareSources,false);
  assert.equal(formatBabeleDiagnostic({...gate.diagnostic(),category:"PRIVATE_VALUE"}),"");
+});
+
+
+test("Babele readiness requires exactly one completed successful native callback",async()=>{
+ for(const mode of ["no_callback","pending","concurrent","repeated"]){
+  const f=babeleFixture(), gate=waitForBabele(f.hooks,()=>f.game);
+  f.hooks.emit("babele.init",f.babele);
+  if(mode==="no_callback"){
+    await f.babele.applyRuntimeTranslations({shareSources:true});
+    f.hooks.emit("babele.ready");
+    await assert.rejects(gate.ready,/not independently observed/);
+  }else if(mode==="repeated"){
+    assert.equal(await f.babele.init(b=>b.applyRuntimeTranslations({shareSources:true})),true);
+    assert.equal(await f.babele.init(()=>{}),true);
+    await assert.rejects(gate.ready,/repeated or concurrent/);
+    assert.equal(gate.diagnostic().category,"init_multiple_callbacks");
+  }else{
+    let release,entered;
+    const pending=new Promise(resolve=>{release=resolve;});
+    const applied=new Promise(resolve=>{entered=resolve;});
+    const first=f.babele.init(async b=>{await b.applyRuntimeTranslations({shareSources:true});entered();await pending;});
+    await applied;
+    try{
+      if(mode==="concurrent"){
+        assert.equal(await f.babele.init(()=>{}),true);
+        await assert.rejects(gate.ready,/repeated or concurrent/);
+      }else{
+        f.hooks.emit("babele.ready");
+        await assert.rejects(gate.ready,/not independently observed/);
+      }
+    }finally{release();await first;}
+  }
+  f.hooks.emit("babele.ready");
+  assert.throws(()=>gate.check(),/changed/);
+  gate.close();
+  assert.equal(f.calls[0].options.shareSources,false);
+ }
 });

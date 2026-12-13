@@ -5,7 +5,7 @@ const markers=["initHook","dataLoaded","applicationEntered","applicationResolved
 const outcomes=new Set(["not_observed","pending","true","false","rejected","unexpected"]);
 const categories=new Set(["none","unsupported_facade","identity_or_options","application_error",
   "init_false_before_data","init_false_after_data","init_false_after_application","init_rejected",
-  "init_unexpected_result","ready_without_application","adapter_changed","boot_aborted"]);
+  "init_unexpected_result","init_multiple_callbacks","ready_without_application","adapter_changed","boot_aborted"]);
 const kinds=new Set(["none","permission_denied","type_error","reference_error","syntax_error","error","non_error"]);
 function errorKind(error){
   try{
@@ -79,6 +79,10 @@ export function waitForBabele(Hooks, runtime = () => globalThis.game, onDiagnost
       // receiver, return value and rejection; false is never converted into success.
       initWrapper=async function(...args){
         if(finished||this!==facade||typeof args[0]!=="function")return Reflect.apply(originalInit,this,args);
+        if(state.initResult!=="not_observed"){
+          fail(Error("Babele native ready callback repeated or concurrent"),"init_multiple_callbacks","none");
+          return Reflect.apply(originalInit,this,args);
+        }
         state.initResult="pending";publish();
         let result;
         try{result=await Reflect.apply(originalInit,this,args);}
@@ -103,7 +107,7 @@ export function waitForBabele(Hooks, runtime = () => globalThis.game, onDiagnost
     if (finished) return;
     if (!facade || runtime()?.babele !== facade || facade.applyRuntimeTranslations !== wrapper ||
         facade.init!==initWrapper || !applied || calls !== 1 || pending !== 0 ||
-        state.initResult==="pending" || state.initResult==="false" || state.initResult==="rejected" || state.initResult==="unexpected") {
+        state.initResult!=="true") {
       fail(Error("Babele native application not independently observed"),"ready_without_application");
       return;
     }
