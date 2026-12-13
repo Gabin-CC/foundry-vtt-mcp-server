@@ -6,6 +6,7 @@ import {registerCompletionProof} from "./native-completion-provenance.mjs";
 import {prepareCompletionItemChecks} from "./completion-item-integrity.mjs";
 export {captureCompletionItems,assertCompletionItems} from "./completion-item-integrity.mjs";
 import {nativeValueDigest} from "./native-projection-values.mjs";
+import {inspectNativeTrait,previewNativeTrait,installNativeTraitReplay} from "./trait-flow.mjs";
 // Drive dnd5e's own AdvancementManager without a user interface.
 // - Steps, options, validation, application and the final write are dnd5e's.
 // - Options shown to the AI come from the same sources as dnd5e's screens: each flow's own context, the
@@ -129,8 +130,9 @@ export function stepKey(step, keys) {
 // Compare only the actual intercepted native decision transcript. Recovered
 // choices become explicit choices during build replay.
 export function advancementTranscript(applied) {
-  return nativeValueDigest(applied.map(({ key, type, level, source, value }) => ({
-    key, type, level, source: source === "recovered" ? "decision" : source, value
+  return nativeValueDigest(applied.map(({ key, type, level, source, value, native_trait }) => ({
+    key, type, level, source: source === "recovered" ? "decision" : source, value,
+    ...(native_trait?{native_trait}:{})
   })));
 }
 
@@ -148,6 +150,7 @@ export class AdvancementSession {
     this.closed = false;
     this.applied = [];
     this.notifications = [];
+    this.pendingTraits = new Set();
     let resolve; this.done = new Promise(r => { resolve = r; }); this.resolve = resolve;
   }
 
@@ -169,12 +172,24 @@ export class AdvancementSession {
     const flow = step.flow;
     const key = stepKey(step, this.keys);
     const hasDecision = this.decisions.has(key);
-    let value, recoveryHistory, source = hasDecision ? "decision" : "dnd5e-automatic";
+    let value, recoveryHistory, traitPreview, source = hasDecision ? "decision" : "dnd5e-automatic";
     if (hasDecision) {
       value = this.decisions.get(key);
       const description = { ...(await describeStep(step)), key };
       let errors;
-      if (description.type === "ItemChoice" && value?.replace !== undefined && value.replace !== null) {
+      if(description.type==="Trait"&&!description.describe_error&&value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===1&&Array.isArray(value.chosen)){
+        try{
+          traitPreview=await previewNativeTrait(flow,value,game.system.version,{allowIncomplete:true});
+          if(traitPreview.pending){
+            const pending=traitPreview.pending;
+            const next={...description,native_decision_prefix:[...value.chosen],native_choice_label:pending.label,
+              choices:[{kind:"native_next",count:null,options:pending.keys.map(k=>({key:k,label:traitLabel(k,flow.advancement.toObject().configuration.type)}))}],
+              decision:{chosen:"resubmit the whole ordered prefix with the next explicitly selected key"}};
+            this.resolve({status:"decision_required",step:next,applied:this.applied});return;
+          }
+          errors=[];
+        }catch(error){errors=[error.message];}
+      } else if (description.type === "ItemChoice" && value?.replace !== undefined && value.replace !== null) {
         try {
           if (game.system.version !== "6.1.0" || !description.replacement_allowed ||
               flow.advancement.getCounts(flow.level).replacement || flow.advancement.getCounts(flow.level).current)
@@ -256,6 +271,19 @@ export class AdvancementSession {
       if(proof.blocking){this.resolve(sourceRefusal(proof));return;}
     }
     if(this.closed||this.failed)return;
+    let nativeTrait;
+    if(type==="Trait"&&source!=="dnd5e-automatic"){
+      try{
+        nativeTrait=traitPreview??await previewNativeTrait(flow,value,game.system.version);
+        if(this.closed||this.failed)return;
+        let restore;
+        restore=installNativeTraitReplay({manager,step,answer:value,expected:nativeTrait,version:game.system.version,
+          canContinue:()=>!this.closed&&!this.failed,
+          onObserved:()=>this.pendingTraits.delete(restore),
+          onFailure:error=>{this.pendingTraits.delete(restore);this.failed=true;this.resolve({status:"invalid_decision",errors:[error.message],applied:this.applied});}});
+        this.pendingTraits.add(restore);
+      }catch(error){this.resolve({status:"invalid_decision",errors:[error.message],applied:this.applied});return;}
+    }
     flow.getAutomaticApplicationValue = async () => {
       for(const uuid of refs){
         const proof=await checkRuntimeSource(await fromUuid(uuid),uuid,game.user,"grants");
@@ -264,7 +292,7 @@ export class AdvancementSession {
       return value;
     };   // this flow instance only
     this.applied.push({ key, type: flow.advancement.constructor.typeName, level: flow.level,
-      item: flow.item?.name, source, value, history:recoveryHistory??operationHistory(source), ...(findings.length?{compliance:report(findings)}:{}) });
+      item: flow.item?.name, source, value, history:recoveryHistory??operationHistory(source), ...(nativeTrait?{native_trait:nativeTrait}:{}), ...(findings.length?{compliance:report(findings)}:{}) });
     this.allowed.add(step);
     manager.render(true);
   }
@@ -272,6 +300,7 @@ export class AdvancementSession {
   onPreComplete(manager, changes) {
     if (!this.claims(manager)) return;
     if (this.closed || this.failed || (this.commit && !this.actor.canUserModify(game.user,"update"))) return false;
+    if(this.pendingTraits.size){this.failed=true;this.resolve({status:"invalid_decision",errors:["Native Trait replay not observed"]});return false;}
     const used = new Set(this.applied.filter(a => a.source === "decision").map(a => a.key));
     if (!this.allowUnused && [...this.decisions.keys()].some(key => !used.has(key))) {
       this.resolve({ status: "invalid_decision", errors: ["A decision did not match a step in this advancement"] });
@@ -333,6 +362,8 @@ export class AdvancementSession {
       clearTimeout(timer);
       ui.notifications.notify = notify;
       this.closed = true;
+      for(const restore of this.pendingTraits)restore();
+      this.pendingTraits.clear();
       this.completionProof?.release();
       if (this.manager && this.status !== "committed") stoppedManagers.add(this.manager);
       sessions.delete(this);
@@ -421,24 +452,6 @@ function originOf(item) {
     classIdentifier: origin.system?.classIdentifier ?? undefined } : undefined;
 }
 
-// Open trait slots as dnd5e's TraitAdvancement#availableChoices presents them to a player: a grant the actor already
-// has, with nothing left to give, is dropped; when the advancement allows replacements, each such grant becomes a pick
-// among the remaining traits of the same kind (e.g. any other skill).
-export async function traitSlots(adv) {
-  const { available, choices } = await adv.unfulfilledChoices();
-  const slots = available.map(a => ({ kind: a.type, choiceIdx: a.choiceIdx, set: a.choices.asSet() }));
-  const open = slots.filter(slot => slot.set.size > 0);
-  const emptied = slots.length - open.length;
-  if (emptied && adv.configuration.allowReplacements) {
-    const represented = [...adv.representedTraits()];
-    if (represented.length === 1) {
-      const any = choices.filter(new Set(represented.map(t => `${t}:*`)), { inplace: false }).asSet();
-      for (let i = 0; i < emptied && any.size; i++) open.push({ kind: "replacement", set: any });
-    }
-  }
-  return open;
-}
-
 /** Structured description of a pending choice, using dnd5e's own option sources. */
 export async function describeStep(step) {
   const { flow } = step;
@@ -457,18 +470,16 @@ export async function describeStep(step) {
   try {
     switch (type) {
       case "Trait": {
-        // Open slots exactly as dnd5e presents them (traitSlots): one entry per pick, smallest option sets first.
-        const groups = [];
-        for (const slot of await traitSlots(adv)) {
-          const options = [...slot.set];
-          const sig = `${slot.kind}|${slot.choiceIdx ?? ""}|${options.join(",")}`;
-          const g = groups.find(g => g.sig === sig);
-          if (g) g.count += 1; else groups.push({ sig, kind: slot.kind, count: 1, options });
-        }
-        d.choices = groups.map(({ kind, count, options }) => ({ kind, count,
-          options: options.map(k => ({ key: k, label: traitLabel(k, config.type) })) }));
-        d.mode = config.mode;
-        d.decision = { chosen: "array of option keys: `count` keys from each group" };
+        const view=await inspectNativeTrait(flow,game.system.version);
+        d.native_ui=true;
+        d.native_initial_chosen=view.initial;
+        d.native_prior_chosen=view.before;
+        d.native_remaining_slots=view.remaining_slots;
+        d.native_choice_label=view.label;
+        d.choices=view.options.length?[{kind:"native_next",count:view.count,
+          options:view.options.map(k=>({key:k,label:traitLabel(k,config.type)}))}]:[];
+        d.mode=config.mode;
+        d.decision={chosen:"ordered array of keys, each selected from the current native UI; count may change after a selection"};
         break;
       }
       case "ItemChoice": {
@@ -579,18 +590,8 @@ export async function validateDecision(step, value, d) {
   if (d.describe_error) return [`options unavailable: ${d.describe_error}`];
   switch (d.type) {
     case "Trait": {
-      const keys = value.chosen;
-      if (!Array.isArray(keys)) return ["chosen must be an array of option keys"];
-      if (new Set(keys).size !== keys.length) errors.push("the same option is chosen twice");
-      // dnd5e's own fulfilment rule (Trait#unfulfilledChoices): each key fills the first open slot that offers it.
-      const slots = await traitSlots(adv);
-      const open = slots.map(slot => slot.set);
-      for (const k of keys) {
-        const i = open.findIndex(s => s.has(k));
-        if (i >= 0) open.splice(i, 1);
-        else errors.push(slots.some(slot => slot.set.has(k)) ? `too many choices (${k})` : `${k} is not an allowed option`);
-      }
-      if (!errors.length && open.length) errors.push(`${open.length} choice(s) missing`);
+      try { await previewNativeTrait(flow,value,game.system.version); }
+      catch(error){errors.push(error.message);}
       break;
     }
     case "ItemChoice": {

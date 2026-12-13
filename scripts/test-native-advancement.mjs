@@ -63,3 +63,80 @@ test("the engine parameter is gone: no legacy fallback can be selected", async (
     }
   } finally { delete process.env.FOUNDRY_NATIVE_ADVANCEMENT; }
 });
+
+
+import {inspectNativeTrait,previewNativeTrait,installNativeTraitReplay} from "../native-client/trait-flow.mjs";
+import {advancementTranscript} from "../native-client/advancement-driver.mjs";
+// Synthetic native-shaped flow: deliberately changes the offered options
+// after each pick. The adapter must not derive its own replacement pool.
+function traitFixture({prior=[],initial=["forced"],first=["a","b"],after={a:["c"],b:["d"],c:[],d:[]},drift=false}={}){
+  const calls=[];
+  class Trait {
+    static typeName="Trait"; static ERROR=Error;
+    constructor(actor){this.actor=actor;this.id="trait";this.value={chosen:new Set(prior)};}
+    async availableChoices(){
+      const picked=[...this.value.chosen].filter(k=>!prior.includes(k)&&!initial.includes(k));
+      const options=picked.length?after[picked.at(-1)]??[]:first;
+      return options.length?{label:"native label",choices:{asSet:()=>new Set(options)}}:null;
+    }
+    async unfulfilledChoices(){return {available:[{choices:{asSet:()=>new Set([])}},{choices:{asSet:()=>new Set(first)}}]};}
+    async apply(level,data,options){
+      calls.push({actor:this.actor,level,data,options});
+      if(options?.initial)for(const k of initial)this.value.chosen.add(k);
+      else this.value.chosen.add(drift&&this.actor.live?"wrong":data.key);
+    }
+  }
+  function actor(live=false){
+    const a={live,items:new Map(),clone:()=>actor(false)},adv=new Trait(a),item={id:"item",system:{advancement:new Map([[adv.id,adv]])}};
+    a.items.set(item.id,item);return a;
+  }
+  const clone=actor(true),item=clone.items.get("item"),adv=item.system.advancement.get("trait"),flow={advancement:adv,item,level:1};
+  const step={flow},manager={actor:actor(),clone,step};
+  return {flow,adv,step,manager,calls};
+}
+test("Trait description comes from native current options after native initialization, not an invented replacement pool",async()=>{
+  const f=traitFixture();const d=await inspectNativeTrait(f.flow,"6.1.0");
+  assert.deepEqual(d.options,["a","b"]);assert.deepEqual(d.initial,["forced"]);assert.equal(d.count,null);
+  assert.deepEqual([...f.adv.value.chosen],[]);assert.ok(f.calls.every(c=>c.actor!==f.adv.actor));
+  await assert.rejects(inspectNativeTrait(f.flow,"6.2.0"),/6.1.0/);
+});
+test("Trait detached replay recomputes native availability after each exact ordered selection",async()=>{
+  const f=traitFixture();const expected=await previewNativeTrait(f.flow,{chosen:["forced","a","c"]},"6.1.0");
+  assert.deepEqual(expected.final,["a","c","forced"]);assert.deepEqual(expected.observed,[{key:"a",options:["a","b"]},{key:"c",options:["c"]}]);
+  assert.deepEqual([...f.adv.value.chosen],[]);
+  for(const chosen of [["a","d"],["a"],["a","a"],["c","a"],["forced","forced"]])await assert.rejects(previewNativeTrait(f.flow,{chosen},"6.1.0"));
+  const prior=traitFixture({prior:["old"]});await assert.rejects(previewNativeTrait(prior.flow,{chosen:["old","a","c"]},"6.1.0"),/prior/);
+});
+test("Trait manager adapter is single-use, applies the native UI sequence and observes the same transcript",async()=>{
+  const f=traitFixture(),answer={chosen:["b","d"]},expected=await previewNativeTrait(f.flow,answer,"6.1.0");let observed=0,failed=0;
+  installNativeTraitReplay({manager:f.manager,step:f.step,answer,expected,version:"6.1.0",canContinue:()=>true,onObserved:()=>observed++,onFailure:()=>failed++});
+  await f.adv.apply(1,answer,{automatic:true});assert.equal(observed,1);assert.equal(failed,0);
+  assert.deepEqual([...f.adv.value.chosen],["forced","b","d"]);assert.equal(Object.hasOwn(f.adv,"apply"),false);
+  assert.deepEqual(f.calls.filter(c=>c.actor===f.adv.actor).map(({data,options})=>({data,options})),[{data:{},options:{initial:true}},{data:{key:"b"},options:undefined},{data:{key:"d"},options:undefined}]);
+  const transcript={key:"trait@1",type:"Trait",level:1,source:"decision",value:answer,native_trait:expected};
+  assert.notEqual(advancementTranscript([transcript]),advancementTranscript([{...transcript,native_trait:{...expected,final:["other"]}}]));
+});
+test("Trait replay refuses clone identity or native result drift, never authorizes completion",async()=>{
+  const f=traitFixture({drift:true}),answer={chosen:["a","c"]},expected=await previewNativeTrait(f.flow,answer,"6.1.0");let observed=0,failed=0;
+  const args={manager:f.manager,step:f.step,answer,expected,version:"6.1.0",canContinue:()=>true,onObserved:()=>observed++,onFailure:()=>failed++};
+  assert.throws(()=>installNativeTraitReplay({...args,manager:{...f.manager,clone:f.manager.actor}}),/identity/);
+  installNativeTraitReplay(args);await assert.rejects(f.adv.apply(1,answer,{automatic:true}),/exact selection/);assert.equal(observed,0);assert.equal(failed,1);assert.equal(Object.hasOwn(f.adv,"apply"),false);
+  const g=traitFixture(),plan=await previewNativeTrait(g.flow,answer,"6.1.0");
+  installNativeTraitReplay({...args,manager:g.manager,step:g.step,expected:plan,canContinue:()=>false});
+  await assert.rejects(g.adv.apply(1,answer,{automatic:true}),/context changed/);assert.deepEqual([...g.adv.value.chosen],[]);
+});
+
+
+test("partial Trait prefix exposes newly offered native options but is not a replay authorization",async()=>{
+  const f=traitFixture(),answer={chosen:["a"]};
+  const plan=await previewNativeTrait(f.flow,answer,"6.1.0",{allowIncomplete:true});
+  assert.deepEqual(plan.pending,{keys:["c"],label:"native label"});assert.deepEqual(plan.manual,["a"]);assert.deepEqual([...f.adv.value.chosen],[]);
+  assert.throws(()=>installNativeTraitReplay({manager:f.manager,step:f.step,answer,expected:plan,version:"6.1.0",canContinue:()=>true,onObserved:()=>{},onFailure:()=>{}}),/Incomplete/);
+  assert.equal(Object.hasOwn(f.adv,"apply"),false);
+});
+test("Trait replay interruption stops further native selections on the manager clone",async()=>{
+  const f=traitFixture(),answer={chosen:["a","c"]},expected=await previewNativeTrait(f.flow,answer,"6.1.0");let failed=0;
+  installNativeTraitReplay({manager:f.manager,step:f.step,answer,expected,version:"6.1.0",canContinue:()=>!f.calls.some(c=>c.actor===f.adv.actor&&c.data.key==="a"),onObserved:()=>assert.fail("completion"),onFailure:()=>failed++});
+  await assert.rejects(f.adv.apply(1,answer,{automatic:true}),/context changed/);
+  assert.equal(failed,1);assert.deepEqual([...f.adv.value.chosen],["forced","a"]);
+});

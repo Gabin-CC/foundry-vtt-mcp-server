@@ -312,6 +312,14 @@ function exactRecordedChoice(step, record) {
     }
     case "Trait": {
       if(!sameLevel||a.mode!==step.mode||!Array.isArray(v.chosen))return undefined;
+      if(step.native_ui===true){
+        const prior=step.native_prior_chosen,initial=step.native_initial_chosen;
+        if(!Array.isArray(prior)||!Array.isArray(initial)||v.chosen.some(k=>typeof k!=="string"||!k)||new Set(v.chosen).size!==v.chosen.length||
+           [...prior,...initial].some(k=>!v.chosen.includes(k)))return undefined;
+        // Preserve recorded native order. Detached replay, not historical slot
+        // matching, determines whether every choice is still offered.
+        return {chosen:v.chosen.filter(k=>!prior.includes(k))};
+      }
       const result=fillGroups(step,k=>v.chosen.includes(k),{exact:true});
       return result?.chosen.every(k=>v.chosen.includes(k))?result:undefined;
     }
