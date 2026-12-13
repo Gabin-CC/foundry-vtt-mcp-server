@@ -136,6 +136,25 @@ export function advancementTranscript(applied) {
   })));
 }
 
+// A companion preflight (e.g. a class-level learning plan) is bound to the
+// first native completion database boundary, not a second advancement engine.
+// The original actor may change after the first native write. Retain the
+// existing item verifier for subsequent boundaries and never retry a failure.
+export function withFinalCloneCompanionCheck(verifyItems,verifyCompanion,clone){
+ let first=true,failed=false,checking=false;
+ return async()=>{
+   if(failed||checking)throw Error("Native companion verification unavailable");
+   checking=true;
+   try{
+     const guard=first?await verifyCompanion(clone):null;
+     await verifyItems();
+     if(first&&(typeof guard!=="function"||!guard()))throw Error("Native companion plan changed");
+     first=false;
+   }catch(error){failed=true;throw error;}
+   finally{checking=false;}
+ };
+}
+
 export class AdvancementSession {
   // allowUnused: decisions may target other steps of a chained build (checked once for the whole build).
   // recover: optional answer for a step that dnd5e asks and the caller did not decide (recorded choices of another
@@ -320,15 +339,7 @@ export class AdvancementSession {
       // Optional internal companion validation before the FIRST persistent
       // native completion write. Later native writes retain the existing
       // completion proof; the original actor may already have changed.
-      if(this.verifyFinalClone){
-        const verifyItems=verify;let first=true;
-        verify=async()=>{
-          const guard=first?await this.verifyFinalClone(clone):null;
-          await verifyItems();
-          if(first&&(typeof guard!=="function"||!guard()))throw Error("Native companion plan changed");
-          first=false;
-        };
-      }
+      if(this.verifyFinalClone)verify=withFinalCloneCompanionCheck(verify,this.verifyFinalClone,clone);
     } catch (error) {
       this.failed=true;
       this.resolve({status:"invalid_decision",errors:[

@@ -150,12 +150,18 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
         s?.method!=="spell"||r?.method!==s.method||s?.prepared!==unprepared||r?.prepared!==unprepared||lineage(item))fail();
      return item;
    };
+   const observedRaw=new Map(post.rows.map(row=>{
+     const item=verifyCreated(row);return [item.id,nativeValueDigest(item._source)];
+   }));
+   const createdUnchanged=()=>permitted()&&post.rows.every(row=>{
+     const item=verifyCreated(row);return observedRaw.get(item.id)===nativeValueDigest(item._source);
+   });
    for(const row of post.rows){
      const item=verifyCreated(row);
      const proof=await checkOwned(item,user,resolve,"spells");
-     if(proof.blocking||!permitted())fail();
+     if(proof.blocking||!createdUnchanged())fail();
    }
-   for(const row of post.rows)verifyCreated(row);
+   if(!createdUnchanged())fail();
    const observed=inventory(actor);
    if(observed.length!==initial.length+2||!initial.every(row=>observed.some(now=>nativeValueDigest(now)===nativeValueDigest(row)))||
       !post.rows.every(row=>observed.some(now=>now.uuid===row.uuid&&now.identifier===row.identifier&&now.level===row.level))||

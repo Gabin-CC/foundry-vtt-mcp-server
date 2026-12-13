@@ -236,3 +236,36 @@ test("Wizard level learning only adds two unprepared exact spells after the same
  f=fixture();f.deps.checkSource=async doc=>{if(doc.uuid===refs[2])f.runtime.actors.delete(f.actor.id);return {blocking:false};};
  await assert.rejects(f.context().plan(f.clone));assert.equal(f.writes(),0);
 });
+
+
+test("native companion verification runs before first database write, then retains existing verification",async()=>{
+ const {withFinalCloneCompanionCheck}=await import("../native-client/advancement-driver.mjs");
+ const {withCompletionProvenance,registerCompletionProof}=await import("../native-client/native-completion-provenance.mjs");
+ let writes=0,baseChecks=0,companionChecks=0,valid=true;
+ const clone={id:"clone"};
+ const backend={create:async()=>{writes++;return [];},update:async()=>{writes++;return [];},delete:async()=>[],modifyDocumentBatch:async()=>[]};
+ const verifier=()=>withFinalCloneCompanionCheck(async()=>{baseChecks++;},async seen=>{
+   assert.equal(seen,clone);companionChecks++;return ()=>valid;
+ },clone);
+ await withCompletionProvenance(backend,async()=>{
+   const token=registerCompletionProof(verifier());
+   await backend.create();
+   assert.equal(token.verified,1);valid=false;
+   await backend.update();
+   assert.equal(token.verified,2);token.release();
+ });
+ assert.equal(writes,2);assert.equal(baseChecks,2);assert.equal(companionChecks,1);
+ await withCompletionProvenance(backend,async()=>{
+   const token=registerCompletionProof(verifier());
+   await assert.rejects(backend.create(),/companion plan changed/);
+   assert.equal(token.verified,0);assert.equal(token.failed,true);
+   await assert.rejects(backend.create(),/previously refused/);token.release();
+ });
+ assert.equal(writes,2);
+ valid=true;
+ await withCompletionProvenance(backend,async()=>{
+   const token=registerCompletionProof(withFinalCloneCompanionCheck(async()=>{valid=false;},async()=>()=>valid,clone));
+   await assert.rejects(backend.create(),/companion plan changed/);token.release();
+ });
+ assert.equal(writes,2);
+});
