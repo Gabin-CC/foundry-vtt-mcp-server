@@ -181,9 +181,20 @@ export function documents(raw,catalogue,sources,{sourceMode="certified"}={}){
        !(s.sourceItem===null||typeof s.sourceItem==="string")||
        !(s.ability===null||typeof s.ability==="string"))
       throw Error("Incomplete spell affiliation evidence");
-    if(typeof s.sourceItem==="string"&&s.sourceItem.startsWith("class:")&&
-       raw.items.filter(i=>i.type==="class"&&"class:"+i.system?.identifier===s.sourceItem).length!==1)
-      throw Error("Unresolved spell class affiliation");
+    // Require explicit persisted identity evidence for every non-empty key.
+    // 6.1.0 IdentifiedItemsMap supports typed and legacy untyped keys. This
+    // raw observation is deliberately conservative; the browser separately
+    // observes the actual native map, not a reconstruction of its result.
+    let sourceTarget=null;
+    if(s.sourceItem){
+      const parts=s.sourceItem.split(":");
+      if(parts.length>2||parts.some(p=>!p))throw Error("Unverified spell affiliation key");
+      const [type,identifier]=parts.length===2?parts:[null,parts[0]];
+      const matches=raw.items.filter(p=>p.system?.identifier===identifier&&(!type||p.type===type));
+      if(matches.length!==1||matches[0]===item||counts.get(byId.get(matches[0]._id))!==1)
+        throw Error("Unresolved or ambiguous spell affiliation");
+      sourceTarget=byId.get(matches[0]._id);
+    }
     const parent=(id,kind)=>{
       const p=raw.items.find(i=>i._id===id);
       if(!p||p===item||(kind==="grant"&&p.type==="spell")||counts.get(byId.get(id))!==1)
@@ -209,7 +220,7 @@ export function documents(raw,catalogue,sources,{sourceMode="certified"}={}){
     }
     const origin=grant(f.advancementOrigin),root=grant(f.advancementRoot);
     if((origin===null)!==(root===null))throw Error("Incomplete spell grant lineage");
-    return {level:s.level,prepared:s.prepared,method:s.method,source_item:s.sourceItem,ability:s.ability,
+    return {level:s.level,prepared:s.prepared,method:s.method,source_item:s.sourceItem,source_target:sourceTarget,ability:s.ability,
       grant_origin:origin,grant_root:root,cached_for:cache};
   }
   const items=raw.items.map(i=>{
@@ -227,7 +238,7 @@ export function documents(raw,catalogue,sources,{sourceMode="certified"}={}){
 }
 export function scenarioEvidence(docs){
   return {decisions:{advancements:sorted(docs.filter(i=>i.advancements.length).map(i=>({uuid:i.uuid,advancements:i.advancements})))},
-    spells:sorted(docs.filter(i=>i.type==="spell").map(i=>select(i,["uuid","level","prepared","method","source_item","ability","grant_origin","grant_root","cached_for"]))),
+    spells:sorted(docs.filter(i=>i.type==="spell").map(i=>select(i,["uuid","level","prepared","method","source_item","source_target","ability","grant_origin","grant_root","cached_for"]))),
     equipment:sorted(docs.filter(i=>!["class","subclass","race","background","feat","spell"].includes(i.type)).map(i=>select(i,["uuid","quantity","equipped","attuned"])))};
 }
 export function checkRow(row,{actual,reference,actualDocs,referenceDocs,audit,comparison,unchanged,historyDocs,historyObserved=false}={}){

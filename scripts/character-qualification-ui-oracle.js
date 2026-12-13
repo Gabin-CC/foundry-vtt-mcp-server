@@ -70,6 +70,23 @@ globalThis.captureMcpCharacterOracle = function(actorId){
   // Independent browser implementation of the observed raw spell links.
   // Never import the server-side projection or infer missing relationships.
   const spellItems=items.filter(i=>i.type==="spell");
+  // Use the installed 6.1.0 registry itself. Its first() selection may
+  // conceal ambiguity, so require exactly one still-owned native match.
+  function nativeSourceTarget(key,spellId){
+    if(!key)return null;
+    const parts=key.split(":");
+    if(parts.length>2||parts.some(p=>!p)||typeof actor.identifiedItems?.get!=="function")
+      throw Error("Unverified native spell affiliation registry");
+    const matches=actor.identifiedItems.get(key);
+    if(matches?.size!==1||typeof matches[Symbol.iterator]!=="function")
+      throw Error("Unresolved or ambiguous native spell affiliation");
+    const [target]=matches;
+    if(!target||target.id===spellId||!idSource.has(target.id)||
+       actor.items.filter(p=>p.id===target.id&&p===target).length!==1||
+       [...idSource.values()].filter(u=>u===idSource.get(target.id)).length!==1)
+      throw Error("Unverified native spell affiliation target");
+    return idSource.get(target.id);
+  }
   function spellRow(i){
     const s=i.system,f=i.flags?.dnd5e??{};
     if(!Number.isInteger(s.level)||s.level<0||s.level>9||!Number.isInteger(s.prepared)||
@@ -77,9 +94,7 @@ globalThis.captureMcpCharacterOracle = function(actorId){
        !Object.hasOwn(s,"sourceItem")||!Object.hasOwn(s,"ability")||
        !(s.sourceItem===null||typeof s.sourceItem==="string")||
        !(s.ability===null||typeof s.ability==="string"))throw Error("Incomplete native spell affiliation");
-    if(typeof s.sourceItem==="string"&&s.sourceItem.startsWith("class:")&&
-       items.filter(p=>p.type==="class"&&"class:"+p.system?.identifier===s.sourceItem).length!==1)
-      throw Error("Unresolved native spell class affiliation");
+    const sourceTarget=nativeSourceTarget(s.sourceItem,i._id);
     function owner(id,grant=false){
       const p=items.find(p=>p._id===id);
       if(!p||p===i||(grant&&p.type==="spell")||[...idSource.values()].filter(u=>u===idSource.get(id)).length!==1)
@@ -105,7 +120,7 @@ globalThis.captureMcpCharacterOracle = function(actorId){
     const origin=grant(f.advancementOrigin),root=grant(f.advancementRoot);
     if((origin===null)!==(root===null))throw Error("Incomplete native spell grant");
     return {uuid:idSource.get(i._id),level:s.level,prepared:s.prepared,method:s.method,source_item:s.sourceItem,
-      ability:s.ability,grant_origin:origin,grant_root:root,cached_for:cache};
+      source_target:sourceTarget,ability:s.ability,grant_origin:origin,grant_root:root,cached_for:cache};
   }
   const spells=sort(spellItems.map(spellRow));
   // Observe the actual native model as well as raw storage. A cached or
@@ -120,7 +135,8 @@ globalThis.captureMcpCharacterOracle = function(actorId){
        !(s.sourceItem===null||typeof s.sourceItem==="string")||
        !(s.ability===null||typeof s.ability==="string"))throw Error("Incomplete native prepared spell affiliation");
     return {raw:spellRow(rawSpell),class_identifier:s.classIdentifier,counts_prepared:s.countsPrepared,
-      source_item:s.sourceItem,ability:s.ability,level:s.level,prepared:s.prepared,method:s.method};
+      source_item:s.sourceItem,source_target:nativeSourceTarget(s.sourceItem,rawSpell._id),
+      ability:s.ability,level:s.level,prepared:s.prepared,method:s.method};
   }));
   const equipment=sort(items.filter(i=>!["class","subclass","race","background","feat","spell"].includes(i.type)).map(i=>({uuid:idSource.get(i._id),quantity:i.system.quantity,equipped:i.system.equipped??false,attuned:i.system.attuned??false})));
   const prepared={level:s.details.level,prof:at.prof,hp_max:at.hp.max,ac:at.ac.value,initiative:at.init.total,

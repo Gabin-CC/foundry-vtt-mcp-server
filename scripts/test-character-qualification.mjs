@@ -137,9 +137,21 @@ test("raw spell parity distinguishes class attribution, casting ability and exac
  const a={_id:id("X"),type:"character",items:[wizard,cleric,parent,spell]};
  const sources=new Map(a.items.map(i=>[i._stats.compendiumSource,{...structuredClone(i),_id:i._stats.compendiumSource.split(".").at(-1)}]));
  const observe=raw=>scenarioEvidence(documents(raw,null,sources,{sourceMode:"native-declared"})).spells;
- const first=observe(a);assert.equal(first[0].source_item,"class:wizard");assert.equal(first[0].ability,"int");
+ const first=observe(a);assert.equal(first[0].source_item,"class:wizard");assert.equal(first[0].source_target,u("w"));assert.equal(first[0].ability,"int");
  const b=structuredClone(a);b.items.at(-1).system.sourceItem="class:cleric";assert.notDeepEqual(observe(b),first);
  b.items.at(-1).system.sourceItem="class:missing";assert.throws(()=>observe(b),/affiliation/);
+  for(const key of ["feat:parent","parent"]){
+    b.items.at(-1).system.sourceItem=key;assert.equal(observe(b)[0].source_target,u("p"));
+  }
+  for(const key of ["feat:missing","missing","class:parent","feat:parent:extra"]){
+    b.items.at(-1).system.sourceItem=key;
+    assert.throws(()=>observe(b),/affiliation/);
+    assert.throws(()=>observe(structuredClone(b)),/affiliation/);
+  }
+  b.items.at(-1).system.sourceItem="parent";
+  b.items.push({...structuredClone(parent),_id:id("Z")});
+  assert.throws(()=>observe(b),/affiliation/);b.items.pop();
+  b.items.at(-1).system.sourceItem="";assert.equal(observe(b)[0].source_target,null);
  b.items.at(-1).system.sourceItem="class:wizard";b.items.at(-1).system.ability="wis";assert.notDeepEqual(observe(b),first);
  delete b.items.at(-1).system.ability;assert.throws(()=>observe(b),/affiliation/);
  spell.flags={dnd5e:{advancementOrigin:wizard._id+"."+adv._id,advancementRoot:wizard._id+"."+adv._id}};
@@ -159,13 +171,34 @@ test("independent browser records native prepared spell class and count, not jus
  const spell={_id:id("S"),type:"spell",_stats:{compendiumSource:u("s")},system:{level:1,prepared:1,method:"spell",sourceItem:"class:wizard",ability:"int"}};
  const raw={_id:aid,items:[cls,spell]};
  const nativeSpell={...spell,id:spell._id,system:{...spell.system,classIdentifier:"wizard",countsPrepared:true}};
- const actor={id:aid,type:"character",name:"[MCP TEST] synthetic",toObject:()=>raw,items:[{...cls,id:cls._id},nativeSpell],
+ const nativeClass={...cls,id:cls._id};
+ const actor={id:aid,type:"character",name:"[MCP TEST] synthetic",toObject:()=>raw,items:[nativeClass,nativeSpell],
+   identifiedItems:new Map([["class:wizard",new Set([nativeClass])],["wizard",new Set([nativeClass])]]),
    itemTypes:{class:[{identifier:"wizard",system:{levels:1}}]},system:{details:{level:1},attributes:{prof:2,hp:{max:12},ac:{value:16},init:{total:1},movement:{walk:30,units:"ft"}},
      abilities:{},skills:{},traits:{weaponProf:{value:[],mastery:{value:[]}}},currency:{gp:0}}};
  const ctx={game:{world:{id:"synthetic",title:"[MCP TEST] synthetic"},version:"14.371",system:{id:"dnd5e",version:"6.1.0"},user:{isGM:true},actors:new Map([[aid,actor]])},CONFIG:{DND5E:{movementTypes:{walk:{}}}}};
  runInNewContext(code,ctx);
  const observe=()=>JSON.parse(JSON.stringify(ctx.captureMcpCharacterOracle(aid)));
  const first=observe();assert.equal(first.spells[0].source_item,"class:wizard");assert.equal(first.prepared_spells[0].class_identifier,"wizard");
+ assert.equal(first.spells[0].source_target,u("w"));assert.equal(first.prepared_spells[0].source_target,u("w"));
+ const feat={_id:id("F"),type:"feat",_stats:{compendiumSource:u("f")},system:{identifier:"feature"}};
+ const nativeFeat={...feat,id:feat._id};
+ raw.items.push(feat);actor.items.push(nativeFeat);
+ actor.identifiedItems.set("feat:feature",new Set([nativeFeat]));actor.identifiedItems.set("feature",new Set([nativeFeat]));
+ for(const key of ["feat:feature","feature"]){
+   spell.system.sourceItem=key;nativeSpell.system.sourceItem=key;
+   const result=observe();assert.equal(result.spells[0].source_target,u("f"));assert.equal(result.prepared_spells[0].source_target,u("f"));
+ }
+ for(const key of ["feat:missing","missing"]){
+   spell.system.sourceItem=key;nativeSpell.system.sourceItem=key;
+   assert.throws(observe,/affiliation/);assert.throws(observe,/affiliation/);
+ }
+ spell.system.sourceItem="feature";nativeSpell.system.sourceItem="feature";
+ actor.identifiedItems.set("feature",new Set([nativeFeat,nativeClass]));assert.throws(observe,/affiliation/);
+ actor.identifiedItems.set("feature",new Set([{...nativeFeat}]));assert.throws(observe,/affiliation/);
+ spell.system.sourceItem="";nativeSpell.system.sourceItem=null;
+ assert.equal(observe().spells[0].source_target,null);assert.equal(observe().prepared_spells[0].source_target,null);
+ raw.items.pop();actor.items.pop();spell.system.sourceItem="class:wizard";nativeSpell.system.sourceItem="class:wizard";
  nativeSpell.system.classIdentifier="cleric";nativeSpell.system.countsPrepared=false;
  const second=observe();assert.deepEqual(second.spells,first.spells);assert.notDeepEqual(second.prepared_spells,first.prepared_spells);
  delete nativeSpell.system.countsPrepared;assert.throws(observe,/prepared spell affiliation/);

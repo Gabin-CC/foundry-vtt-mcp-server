@@ -215,8 +215,8 @@ test("persistent parity binds stored race/background/original class links to exa
 test("native prepared spell parity rejects missing or mismatched per-item class attribution",async()=>{
  const {compareNativePreparedSpells}=await import("./character-qualification-stream.mjs");
  const raw={uuid:"Compendium.synthetic.items.Item."+ "S".repeat(16),level:1,prepared:1,method:"spell",
-   source_item:"class:wizard",ability:"int",grant_origin:null,grant_root:null,cached_for:null};
- const item={raw,class_identifier:"wizard",counts_prepared:true,source_item:"class:wizard",ability:"int",level:1,prepared:1,method:"spell"};
+   source_item:"class:wizard",source_target:"Compendium.synthetic.items.Item."+"W".repeat(16),ability:"int",grant_origin:null,grant_root:null,cached_for:null};
+ const item={raw,class_identifier:"wizard",counts_prepared:true,source_item:"class:wizard",source_target:raw.source_target,ability:"int",level:1,prepared:1,method:"spell"};
  const a={spells:[raw],prepared_spells:[item]};
  assert.equal(compareNativePreparedSpells(a,structuredClone(a)).status,"PASS");
  for(const mutation of [b=>b.prepared_spells[0].class_identifier="cleric",b=>b.prepared_spells[0].counts_prepared=false,
@@ -224,6 +224,16 @@ test("native prepared spell parity rejects missing or mismatched per-item class 
    const b=structuredClone(a);mutation(b);assert.equal(compareNativePreparedSpells(a,b).status,"FAIL");
  }
  const old={spells:[raw]};assert.equal(compareNativePreparedSpells(a,old).status,"BLOCKED");
+ const changedTarget=structuredClone(a);changedTarget.prepared_spells[0].source_target="Compendium.synthetic.items.Item."+"F".repeat(16);
+ assert.equal(compareNativePreparedSpells(a,changedTarget).status,"FAIL");
+ for(const key of ["feat:missing","missing"]){
+   const invalid=structuredClone(a);
+   invalid.spells[0].source_item=key;invalid.spells[0].source_target=null;
+   invalid.prepared_spells[0].source_item=key;invalid.prepared_spells[0].source_target=null;
+   assert.equal(compareNativePreparedSpells(invalid,structuredClone(invalid)).status,"BLOCKED");
+ }
+ const noTarget=structuredClone(a);delete noTarget.prepared_spells[0].source_target;
+ assert.equal(compareNativePreparedSpells(noTarget,noTarget).status,"BLOCKED");
  const oldBoth=structuredClone(a);delete oldBoth.spells[0].source_item;
  assert.equal(compareNativePreparedSpells(oldBoth,oldBoth).status,"BLOCKED");
  const reordered=structuredClone(a);

@@ -122,12 +122,13 @@ export function completePrepared(p){
 export function compareNativePreparedSpells(actual,reference){
   const nullableString=v=>v===null||typeof v==="string";
   const validLevel=v=>Number.isInteger(v)&&v>=0&&v<=9;
-  const rawKeys=["uuid","level","prepared","method","source_item","ability","grant_origin","grant_root","cached_for"];
-  const preparedKeys=["raw","class_identifier","counts_prepared","source_item","ability","level","prepared","method"];
+  const rawKeys=["uuid","level","prepared","method","source_item","source_target","ability","grant_origin","grant_root","cached_for"];
+  const preparedKeys=["raw","class_identifier","counts_prepared","source_item","source_target","ability","level","prepared","method"];
+  const targetValid=p=>nullableString(p.source_item)&&(p.source_item?UUID.test(p.source_target??""):p.source_target===null);
   const exactKeys=(v,keys)=>obj(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
   const rawValid=p=>exactKeys(p,rawKeys)&&UUID.test(p.uuid??"")&&validLevel(p.level)&&
     Number.isInteger(p.prepared)&&typeof p.method==="string"&&
-    ["source_item","ability","grant_origin","grant_root","cached_for"].every(k=>nullableString(p[k]));
+    targetValid(p)&&["ability","grant_origin","grant_root","cached_for"].every(k=>nullableString(p[k]));
   // Canonical key order only; preserve all values and multiplicity.
   const rawRow=p=>rawKeys.map(k=>p[k]);
   const valid=c=>{
@@ -136,7 +137,7 @@ export function compareNativePreparedSpells(actual,reference){
     return Array.isArray(c.prepared_spells)&&c.prepared_spells.length===c.spells.length&&
       c.prepared_spells.every(p=>exactKeys(p,preparedKeys)&&rawValid(p.raw)&&typeof p.class_identifier==="string"&&
         typeof p.counts_prepared==="boolean"&&validLevel(p.level)&&Number.isInteger(p.prepared)&&
-        typeof p.method==="string"&&nullableString(p.source_item)&&nullableString(p.ability))&&
+        typeof p.method==="string"&&targetValid(p)&&nullableString(p.ability))&&
       equal(c.prepared_spells.map(p=>JSON.stringify(rawRow(p.raw))).sort(),c.spells.map(p=>JSON.stringify(rawRow(p))).sort());
   };
   if(!valid(actual)||!valid(reference))return {status:"BLOCKED",reasons:["missing_native_prepared_spell_affiliation"]};
