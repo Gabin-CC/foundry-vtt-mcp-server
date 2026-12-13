@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { withWorldTransaction, withMutationTransport } from "../src/world-transaction.mjs";
 import {runtimeCompatibility, assertRuntimeCompatibility, expectedMediaRejection} from "../native-client/runtime-compatibility.mjs";
 import {nativeFailure, nativeWorkerOptions, sendNativeRequest} from "../src/native-advancement.mjs";
+import {nativeQualificationLoaderEnv,validateNativeLoaderDirectory} from "../src/native-runtime-loader.mjs";
 
 test("Foundry 14 preflight refuses absent upsert APIs without modifying globals", () => {
   const realm = { ...globalThis, Map: class {}, Set: class {}, fetch, structuredClone, AbortSignal, Headers };
@@ -252,4 +253,22 @@ test("real worker refuses private capture boot outside existing qualification", 
   assert.equal(result.notStarted,true);
   assert.match(result.error,/Native initialization failed at startup/);
  }finally{child.kill("SIGKILL");}
+});
+
+test("qualification loader never forwards ambient or arbitrary library environment",()=>{
+ assert.deepEqual(nativeQualificationLoaderEnv({LD_LIBRARY_PATH:"/tmp/evil",LD_PRELOAD:"/tmp/evil.so"}),{});
+ const key="FOUNDRY_NATIVE_QUALIFICATION_LIBATOMIC_DIR";
+ for(const [env,platform,version] of [[{[key]:"/x",LD_LIBRARY_PATH:"/y"},"linux","26.14.0"],[{[key]:"/x",LD_LIBRARY_PATH:"/x"},"linux","24.22.3"],[{[key]:"/x",LD_LIBRARY_PATH:"/x"},"darwin","26.14.0"],[{[key]:"/tmp:/x",LD_LIBRARY_PATH:"/tmp:/x"},"linux","26.14.0"]])
+   assert.throws(()=>nativeQualificationLoaderEnv(env,platform,version));
+});
+test("qualification loader accepts only a root-controlled single-library directory",()=>{
+ const p="/var/lib/test-loader";
+ const dir={uid:0,mode:0o755,isDirectory:()=>true};
+ const file={uid:0,mode:0o444,isFile:()=>true,nlink:1,size:123};
+ const fs=(override={},names=["libatomic.so.1"])=>({lstatSync:path=>override[path]??(path.endsWith("libatomic.so.1")?file:dir),readdirSync:()=>names});
+ assert.equal(validateNativeLoaderDirectory(p,fs()),p);
+ for(const path of ["relative","/","/var/../test","/a:b","/a;b","/a b","/a/"]){assert.throws(()=>validateNativeLoaderDirectory(path,fs()));}
+ for(const path of ["/","/var","/var/lib",p])for(const stat of [{...dir,uid:994},{...dir,mode:0o777},{...dir,isDirectory:()=>false}])assert.throws(()=>validateNativeLoaderDirectory(p,fs({[path]:stat})));
+ for(const stat of [{...file,uid:994},{...file,mode:0o666},{...file,nlink:2},{...file,size:0},{...file,isFile:()=>false}])assert.throws(()=>validateNativeLoaderDirectory(p,fs({[p+"/libatomic.so.1"]:stat})));
+ assert.throws(()=>validateNativeLoaderDirectory(p,fs({},["libatomic.so.1","libc.so.6"])));
 });

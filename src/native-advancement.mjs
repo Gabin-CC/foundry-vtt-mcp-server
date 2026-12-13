@@ -3,6 +3,7 @@ import { fork } from "node:child_process";
 import {attestQualificationWorker} from "../scripts/character-qualification-network.mjs";
 import { assertRuntimeCompatibility } from "../native-client/runtime-compatibility.mjs";
 import { fileURLToPath } from "node:url";
+import {nativeQualificationLoaderEnv} from "./native-runtime-loader.mjs";
 import { FOUNDRY } from "./foundry.mjs";
 import {validateSourceMode} from "../native-client/source-policy.mjs";
 import {loadNativeCatalogue} from "./native-catalogue.mjs";
@@ -62,7 +63,7 @@ export function nativeWorkerOptions() {
   return {
     execArgv: ["--permission", `--allow-fs-read=${CLIENT_DIR}`, `--allow-fs-read=${MODULES_DIR}`, "--allow-worker", ...NET,
       "--max-old-space-size=640", "--max-semi-space-size=4", "--optimize-for-size"],
-    env: { PATH: process.env.PATH, LANG: "C.UTF-8" },
+    env: { PATH: process.env.PATH, LANG: "C.UTF-8", ...nativeQualificationLoaderEnv() },
     stdio: ["ignore", "ignore", "ignore", "ipc"]
   };
 }
