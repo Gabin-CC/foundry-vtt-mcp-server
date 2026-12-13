@@ -54,6 +54,13 @@ export function validate(m){
         if(!allowed.has(c.tool)||!obj(c.args)||Object.keys(c.args).some(k=>["operation_id","apply","actor","name","choices_from","folder"].includes(k)))throw Error("Invalid public tool plan");
         if(c.tool==="build_actor"&&(i!==0||j!==0||!Number.isInteger(c.args.level)||c.args.level<1||c.args.level>l.level||cls&&c.args.level!==1||
           !["class_source","species_source","background_source"].every(k=>UUID.test(c.args[k]??""))))throw Error("Build must start with exact declared origin sources");
+        if(Object.hasOwn(c.args,"learn_spells")){
+          const refs=c.args.learn_spells;
+          if(c.tool!=="progress_actor"||!cls||p.key!=="wizard"||i===0||
+             !Array.isArray(refs)||refs.length!==2||refs.some(u=>typeof u!=="string"||!UUID.test(u))||
+             new Set(refs).size!==2)
+            throw Error("Wizard learning qualification requires two explicit exact spell sources at a next-level checkpoint");
+        }
         if(c.tool==="progress_actor"){
           const owned=UUID.test(c.args.item??""),fresh=UUID.test(c.args.class_source??"");
           if(owned===fresh||owned&&(!Number.isInteger(c.args.level)||c.args.level<2||c.args.level>20)||fresh&&c.args.level!==undefined||
@@ -109,6 +116,35 @@ export function completePrepared(p){
     (p.spellcasting===null||Array.isArray(p.spellcasting)&&p.spellcasting.every(s=>typeof s.identifier==="string"&&finite(s.dc)&&finite(s.attack)&&(s.prepared===null||finite(s.prepared?.max)&&finite(s.prepared?.value))))&&
     Array.isArray(p.weapon_proficiencies?.value)&&Array.isArray(p.weapon_proficiencies?.mastery)&&obj(p.movement)&&obj(p.defenses)&&obj(p.currency);
 }
+// Prepared spell affiliation is a separate native-browser observation.
+ // Old noncaster captures without spells remain compatible. Caster captures
+ // cannot pass with an omitted per-item prepared model or substituted row.
+export function compareNativePreparedSpells(actual,reference){
+  const nullableString=v=>v===null||typeof v==="string";
+  const validLevel=v=>Number.isInteger(v)&&v>=0&&v<=9;
+  const rawKeys=["uuid","level","prepared","method","source_item","source_target","ability","grant_origin","grant_root","cached_for"];
+  const preparedKeys=["raw","class_identifier","counts_prepared","source_item","source_target","ability","level","prepared","method"];
+  const targetValid=p=>nullableString(p.source_item)&&(p.source_item?UUID.test(p.source_target??""):p.source_target===null);
+  const exactKeys=(v,keys)=>obj(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+  const rawValid=p=>exactKeys(p,rawKeys)&&UUID.test(p.uuid??"")&&validLevel(p.level)&&
+    Number.isInteger(p.prepared)&&typeof p.method==="string"&&
+    targetValid(p)&&["ability","grant_origin","grant_root","cached_for"].every(k=>nullableString(p[k]));
+  // Canonical key order only; preserve all values and multiplicity.
+  const rawRow=p=>rawKeys.map(k=>p[k]);
+  const valid=c=>{
+    if(!Array.isArray(c?.spells)||!c.spells.every(rawValid))return false;
+    if(!c.spells.length)return c.prepared_spells===undefined||Array.isArray(c.prepared_spells)&&!c.prepared_spells.length;
+    return Array.isArray(c.prepared_spells)&&c.prepared_spells.length===c.spells.length&&
+      c.prepared_spells.every(p=>exactKeys(p,preparedKeys)&&rawValid(p.raw)&&typeof p.class_identifier==="string"&&
+        typeof p.counts_prepared==="boolean"&&validLevel(p.level)&&Number.isInteger(p.prepared)&&
+        typeof p.method==="string"&&targetValid(p)&&nullableString(p.ability))&&
+      equal(c.prepared_spells.map(p=>JSON.stringify(rawRow(p.raw))).sort(),c.spells.map(p=>JSON.stringify(rawRow(p))).sort());
+  };
+  if(!valid(actual)||!valid(reference))return {status:"BLOCKED",reasons:["missing_native_prepared_spell_affiliation"]};
+  const rows=c=>(c.prepared_spells??[]).map(p=>JSON.stringify([rawRow(p.raw),...preparedKeys.slice(1).map(k=>p[k])])).sort();
+  return equal(rows(actual),rows(reference))?{status:"PASS",reasons:[]}:
+    {status:"FAIL",reasons:["native_prepared_spell_affiliation_differ"]};
+}
 export function verifyCheckpoint(row,input){
   // The target's prepared browser observation supplements, not replaces, the public MCP comparison.
   const a=input.actualOracle,b=input.referenceOracle;
@@ -122,7 +158,11 @@ export function verifyCheckpoint(row,input){
   if(a.prepared.level!==input.level||b.prepared.level!==input.level)return {key:row.key,status:"FAIL",reasons:["checkpoint_level_mismatch"]};
   const base=checkRow({...row,oracle:b},{actual:a.prepared,reference:b.prepared,actualDocs:input.actualDocs,referenceDocs:input.referenceDocs,audit:input.audit,comparison:input.comparison,unchanged:input.unchanged,historyDocs:input.historyDocs,historyObserved:input.historyObserved});
   const persisted=comparePersistentCharacterEvidence(input.actualPersistent,input.referencePersistent);
-  return {...base,status:base.status==="FAIL"||persisted.status==="FAIL"?"FAIL":base.status==="BLOCKED"||persisted.status==="BLOCKED"?"BLOCKED":"PASS",reasons:[...base.reasons,...persisted.reasons],persistent_parity:persisted.status};
+  const spellBindings=compareNativePreparedSpells(a,b);
+  const statuses=[base.status,persisted.status,spellBindings.status];
+  return {...base,status:statuses.includes("FAIL")?"FAIL":statuses.includes("BLOCKED")?"BLOCKED":"PASS",
+    reasons:[...base.reasons,...persisted.reasons,...spellBindings.reasons],persistent_parity:persisted.status,
+    prepared_spell_affiliation_parity:spellBindings.status};
 }
 export function canonical(raw,catalogue,sources,options){
   return documents(raw,catalogue,sources,options);

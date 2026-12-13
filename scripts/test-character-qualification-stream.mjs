@@ -66,6 +66,21 @@ test("offline compiler expands 13 paths, historical comparisons, reusable UI and
   const invalid=structuredClone(partial);invalid.manifest.level_limits={fighter:21};assert.throws(()=>compilePrivatePlan(invalid),/limit/);
   const missing=structuredClone(partial);missing.paths[0].levels.pop();assert.throws(()=>compilePrivatePlan(missing));
   const noMode=structuredClone(partial);delete noMode.manifest.source_mode;assert.throws(()=>compilePrivatePlan(noMode),/policy/);
+  const wizard=structuredClone(partial);
+  wizard.manifest.selected_paths=["wizard"];wizard.manifest.level_limits={wizard:3};
+  wizard.paths[0].key="wizard";wizard.paths[0].levels[1].learn_spells=[uid(20),uid(21)];
+  const compiled=compilePrivatePlan(wizard);
+  assert.deepEqual(compiled.paths[0].levels[1].mcp[0].args.learn_spells,[uid(20),uid(21)]);
+  for(const refs of [[],[uid(20)],[uid(20),uid(20)],["name",uid(21)]]){
+    const bad=structuredClone(wizard);bad.paths[0].levels[1].learn_spells=refs;
+    assert.throws(()=>compilePrivatePlan(bad),/Wizard learning/);
+  }
+  const first=structuredClone(wizard);first.paths[0].levels[0].learn_spells=[uid(20),uid(21)];
+  assert.throws(()=>compilePrivatePlan(first),/Wizard learning/);
+  const wrongClass=structuredClone(partial);wrongClass.paths[0].levels[1].learn_spells=[uid(20),uid(21)];
+  assert.throws(()=>compilePrivatePlan(wrongClass),/Wizard learning/);
+  const wrongTool=structuredClone(compiled);wrongTool.paths[0].levels[0].mcp[0].args.learn_spells=[uid(20),uid(21)];
+  assert.throws(()=>validate(wrongTool),/Wizard learning/);
   plan.paths[0].levels[0].acquire=[uid(99)];assert.throws(()=>compilePrivatePlan(plan));
 });
 
@@ -195,4 +210,37 @@ test("persistent parity binds stored race/background/original class links to exa
   const other=structuredClone(b);const id="Q".repeat(16);other.items.push({_id:id,type:"class",_stats:{compendiumSource:"Compendium.synthetic.origins.Item."+"Q".repeat(16)},effects:[],system:{}});other.system.details.originalClass=id;
   const a2=structuredClone(a);a2.items.push({...structuredClone(other.items.at(-1)),_id:"P".repeat(16)});
   assert.ok(comparePersistentCharacterEvidence(persistentCharacterEvidence(a2),persistentCharacterEvidence(other)).reasons.includes("persistent_origin_links_differ"));
+});
+
+test("native prepared spell parity rejects missing or mismatched per-item class attribution",async()=>{
+ const {compareNativePreparedSpells}=await import("./character-qualification-stream.mjs");
+ const raw={uuid:"Compendium.synthetic.items.Item."+ "S".repeat(16),level:1,prepared:1,method:"spell",
+   source_item:"class:wizard",source_target:"Compendium.synthetic.items.Item."+"W".repeat(16),ability:"int",grant_origin:null,grant_root:null,cached_for:null};
+ const item={raw,class_identifier:"wizard",counts_prepared:true,source_item:"class:wizard",source_target:raw.source_target,ability:"int",level:1,prepared:1,method:"spell"};
+ const a={spells:[raw],prepared_spells:[item]};
+ assert.equal(compareNativePreparedSpells(a,structuredClone(a)).status,"PASS");
+ for(const mutation of [b=>b.prepared_spells[0].class_identifier="cleric",b=>b.prepared_spells[0].counts_prepared=false,
+   b=>b.prepared_spells[0].ability="wis"]){
+   const b=structuredClone(a);mutation(b);assert.equal(compareNativePreparedSpells(a,b).status,"FAIL");
+ }
+ const old={spells:[raw]};assert.equal(compareNativePreparedSpells(a,old).status,"BLOCKED");
+ const changedTarget=structuredClone(a);changedTarget.prepared_spells[0].source_target="Compendium.synthetic.items.Item."+"F".repeat(16);
+ assert.equal(compareNativePreparedSpells(a,changedTarget).status,"FAIL");
+ for(const key of ["feat:missing","missing"]){
+   const invalid=structuredClone(a);
+   invalid.spells[0].source_item=key;invalid.spells[0].source_target=null;
+   invalid.prepared_spells[0].source_item=key;invalid.prepared_spells[0].source_target=null;
+   assert.equal(compareNativePreparedSpells(invalid,structuredClone(invalid)).status,"BLOCKED");
+ }
+ const noTarget=structuredClone(a);delete noTarget.prepared_spells[0].source_target;
+ assert.equal(compareNativePreparedSpells(noTarget,noTarget).status,"BLOCKED");
+ const oldBoth=structuredClone(a);delete oldBoth.spells[0].source_item;
+ assert.equal(compareNativePreparedSpells(oldBoth,oldBoth).status,"BLOCKED");
+ const reordered=structuredClone(a);
+ reordered.spells[0]=Object.fromEntries(Object.entries(reordered.spells[0]).reverse());
+ reordered.prepared_spells[0]=Object.fromEntries(Object.entries(reordered.prepared_spells[0]).reverse());
+ assert.equal(compareNativePreparedSpells(a,reordered).status,"PASS");
+ const wrong=structuredClone(a);wrong.prepared_spells[0].raw.source_item="class:cleric";wrong.spells=[raw];
+ assert.equal(compareNativePreparedSpells(a,wrong).status,"BLOCKED");
+ assert.equal(compareNativePreparedSpells({spells:[]},{spells:[]}).status,"PASS");
 });

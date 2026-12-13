@@ -36,6 +36,11 @@ export function compilePrivatePlan(plan){
     const levels=[];
     for(const [i,l] of p.levels.entries()){
       const steps=[];
+      // A qualification input must never silently discard the companion
+      // choices. Only the reviewed existing-Wizard next-level path is in scope.
+      if(Object.hasOwn(p.build,"learn_spells")||
+         Object.hasOwn(l,"learn_spells")&&(!cls||key!=="wizard"||i===0))
+        throw Error("Wizard learning requires an existing next-level checkpoint");
       if(i===0){
         const {level=1,choices,...build}=p.build;
         if(!obj(choices??l.choices)||!obj(l.choices??choices))throw Error("Explicit build choices required");
@@ -44,11 +49,13 @@ export function compilePrivatePlan(plan){
         steps.push({tool:"build_actor",args:{...copy(build),level,choices:{...copy(choices??{}),...copy(extra)}}});
       }else{
         if(!obj(l.choices))throw Error("Explicit next-level choices required");
-        steps.push({tool:"progress_actor",args:{item:p.build.class_source,level:l.level,choices:copy(l.choices),hp:l.hp??p.build.hp}});
+        steps.push({tool:"progress_actor",args:{item:p.build.class_source,level:l.level,choices:copy(l.choices),hp:l.hp??p.build.hp,
+          ...(Object.hasOwn(l,"learn_spells")?{learn_spells:copy(l.learn_spells)}:{})}});
       }
       if(!cls){
         if(!Array.isArray(l.progressions??[]))throw Error("Historical progression plan must be explicit");
         for(const v of l.progressions??[]){
+          if(Object.hasOwn(v,"learn_spells"))throw Error("Historical Wizard learning checkpoint not qualified");
           if(!obj(v.choices))throw Error("Explicit historical class choices required");
           const args={choices:copy(v.choices),hp:v.hp??p.build.hp};
           if(v.class_source)args.class_source=v.class_source;else{args.item=v.item_source;args.level=v.level;}

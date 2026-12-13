@@ -336,6 +336,8 @@ test("actual workspace #37 producer outputs interoperate, including its count/di
 test("character qualification consumes the actual loaded typed operator contract and XPHB source",async t=>{
  const f=await fixture(t),cat=await loadNativeCatalogue(f.world_id,f.filename);
  const embedded={...structuredClone(raw),_id:"BBBBBBBBBBBBBBBB",_stats:{compendiumSource:uuid}};
+ // Explicit embedded native spell state; leave the independently reviewed raw source fixture unchanged.
+ Object.assign(embedded.system,{prepared:0,method:"spell",sourceItem:"",ability:""});
  const actor={type:"character",items:[embedded]},sources=new Map([[uuid,structuredClone(raw)]]);
  assert.equal(cat.entries[0].book,"XPHB");
  assert.equal(cat.entries[0].type,"spell");
