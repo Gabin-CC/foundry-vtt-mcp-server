@@ -15,11 +15,33 @@ function index(items){
 }
 const digest=(item,ordinary)=>nativeValueDigest(ordinary?item.toObject():item._source);
 
+export function captureCompletionItems(actor,clone,{ordinary=false}={}){
+ const original=index(actor.items), final=index(clone.items), snapshots=[], records=[];
+ for(const [id,item] of final){
+  const fingerprint=digest(item,ordinary),old=original.get(id);
+  snapshots.push({id,item,fingerprint,ref:exactOwnedRef(item)});
+  if(old&&digest(old,ordinary)===fingerprint)continue;
+  const uuid=exactOwnedRef(item);
+  if(!uuid)throw Error("native_completion_exact_document_unavailable");
+  records.push({item,uuid,type:item.type,domain:["class","race","background"].includes(item.type)?"sources":"grants"});
+ }
+ return {clone,ordinary,original,final,snapshots,changed:records};
+}
+
+export function assertCompletionItems(capture,clone){
+ if(clone!==capture.clone)throw Error("Native completion clone changed");
+ const now=index(clone.items);
+ if(now.size!==capture.final.size||capture.snapshots.some(({id,item,fingerprint,ref})=>
+   now.get(id)!==item||exactOwnedRef(item)!==ref||digest(item,capture.ordinary)!==fingerprint))
+  throw Error("Native completion clone changed");
+}
+
 export function prepareCompletionItemChecks({actor,clone,changes,ordinary=false,user,
   currentUser=()=>game.user,resolve=uuid=>fromUuid(uuid),check=checkRuntimeSource,canContinue=()=>true,
   visiblePack=(doc,user)=>game.packs.get(doc.pack)?.testUserPermission?.(user,"OBSERVER")}){
  const role=user?.role, userId=user?.id;
- const original=index(actor.items), final=index(clone.items), snapshots=[], records=[];
+ const capture=captureCompletionItems(actor,clone,{ordinary});
+ const {original,final,snapshots,changed:records}=capture;
  // D&D5e 6.1.0 #complete constructs these arrays from clone.toObject().items.
  // Ordinary mode compares that actual serialized payload, not prepared DataModels.
  // Preserve every field: unsupported representations still fail closed.
@@ -42,21 +64,12 @@ export function prepareCompletionItemChecks({actor,clone,changes,ordinary=false,
      [...original.keys()].some(id=>!final.has(id)&&!deleted.has(id)))
    throw Error("Native completion change set identity mismatch");
  }
- for(const [id,item] of final){
-  const fingerprint=digest(item,ordinary),old=original.get(id);
-  if(ordinary&&payload.get(id)!==fingerprint)throw Error("Native completion serialized item mismatch");
-  snapshots.push({id,item,fingerprint,ref:exactOwnedRef(item)});
-  if(old&&digest(old,ordinary)===fingerprint)continue;
-  const uuid=exactOwnedRef(item);
-  if(!uuid)throw Error("Native completion exact document unavailable");
-  records.push({item,uuid,type:item.type,domain:["class","race","background"].includes(item.type)?"sources":"grants"});
- }
+ if(ordinary&&snapshots.some(({id,fingerprint})=>payload.get(id)!==fingerprint))
+  throw Error("Native completion serialized item mismatch");
  // A new/removed/replaced clone item is also drift, including a previously unchanged item.
  function recheck(){
   if(!canContinue()||currentUser()!==user||user?.id!==userId||user?.role!==role)throw Error("Native completion permission or session changed");
-  const now=index(clone.items);
-  if(now.size!==final.size||snapshots.some(({id,item,fingerprint,ref})=>now.get(id)!==item||exactOwnedRef(item)!==ref||digest(item,ordinary)!==fingerprint))
-   throw Error("Native completion clone changed");
+  assertCompletionItems(capture,clone);
  }
  // At the first database boundary the original hook payload must still match.
  // Subsequent native database calls may consume or mutate those argument objects;

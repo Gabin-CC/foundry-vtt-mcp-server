@@ -4,6 +4,8 @@ import { report } from "./rules-compliance.mjs";
 import {checkRuntimeSource,sourceRefusal,nativeSourcePolicyMetadata} from "./source-policy.mjs";
 import {registerCompletionProof} from "./native-completion-provenance.mjs";
 import {prepareCompletionItemChecks} from "./completion-item-integrity.mjs";
+import {nativeValueDigest} from "./native-projection-values.mjs";
+export {captureCompletionItems,assertCompletionItems} from "./completion-item-integrity.mjs";
 // Drive dnd5e's own AdvancementManager without a user interface.
 // - Steps, options, validation, application and the final write are dnd5e's.
 // - Options shown to the AI come from the same sources as dnd5e's screens: each flow's own context, the
@@ -108,13 +110,21 @@ export function stepKey(step, keys) {
   return index === 0 ? base : `${base}#${index + 1}`;
 }
 
+// Compare only the actual intercepted native decision transcript. Recovered
+// choices become explicit choices during build replay.
+export function advancementTranscript(applied) {
+  return nativeValueDigest(applied.map(({ key, type, level, source, value }) => ({
+    key, type, level, source: source === "recovered" ? "decision" : source, value
+  })));
+}
+
 export class AdvancementSession {
   // allowUnused: decisions may target other steps of a chained build (checked once for the whole build).
   // recover: optional answer for a step that dnd5e asks and the caller did not decide (recorded choices of another
   // character, native-client/recovery.mjs). Checked by the same validators as a decision; refused answers leave the
   // step to the player.
-  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false, recover = null, keys = new Map() }) {
-    Object.assign(this, { actor, commit, timeoutMs, allowUnused, recover, keys });
+  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false, recover = null, keys = new Map(), expectedTranscript = null }) {
+    Object.assign(this, { actor, commit, timeoutMs, allowUnused, recover, keys, expectedTranscript });
     this.decisions = new Map(Object.entries(decisions));
     this.manager = null;
     this.allowed = new WeakSet();
@@ -254,10 +264,13 @@ export class AdvancementSession {
     // raw checks finish. For commits, register the checks at the asynchronous
     // database boundary before any native persistent write.
     let verify;
+    const clone=manager.clone;
     try {
-      verify=prepareCompletionItemChecks({actor:this.actor,clone:manager.clone,changes,
+      if(this.expectedTranscript!==null&&advancementTranscript(this.applied)!==this.expectedTranscript)
+        throw Error("native_completion_decisions_changed_since_preview");
+      verify=prepareCompletionItemChecks({actor:this.actor,clone,changes,
         ordinary:nativeSourcePolicyMetadata().mode==="native-declared",user:game.user,
-        canContinue:()=>!this.closed&&!this.failed&&(!this.commit||this.actor.canUserModify(game.user,"update"))});
+        canContinue:()=>manager.clone===clone&&!this.closed&&!this.failed&&(!this.commit||this.actor.canUserModify(game.user,"update"))});
     } catch (error) {
       this.failed=true;
       this.resolve({status:"invalid_decision",errors:[

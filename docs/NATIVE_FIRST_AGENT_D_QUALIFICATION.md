@@ -1,0 +1,38 @@
+# Agent D — character qualification (issue #210)
+
+## D1 increment
+Base: cd55631c90d6c5dedc67c08b800dbe952681ff90 (#217). All existing B spell source changes retained. Completion captures every clone Item; only changed/new Items are readmitted, by asynchronously resolving their exact UUID at the existing DB boundary. Recheck the complete clone after source proof awaits. No alias, relaxed provenance, new write route or rule calculation. Build replays its observed advancement decision transcript before each native completion; recovered answers become explicit on replay. A drift is a refusal, not an automatic retry. This is not a full native persistence or UI equivalence proof; automatic manager steps outside the intercepted transcript, actor-level changes, DB payloads and transaction concurrency remain separate checks.
+
+## First real slot (C + B + E)
+Status: BLOCKED pending G1 authorization / G2 native source access. Operator alone provisions a disposable test world with distinct ID, private receipts, no production data writes, independently verified Node 26/Babele and zero boot writes. Do not start a parallel worker. Record candidate SHA, Foundry/dnd5e/module versions, source mode, synthetic account permissions and exact readable 2024 source UUIDs. Start with Fighter, select one species/background/class explicitly; no alias, no invented history. Use the exposed build and advancement tool schemas from the candidate's tools/list. Choose actual offered native option keys and explicit equipment/HP decisions; retain the exact arguments privately.
+1. Capture authoritative world/actor and item counts and hashes plus receipt inventory. Run build preview; answer all required decisions and repeat until preview. Verify zero persistent writes (including no new actor/embedded docs).
+2. Commit once with the same explicit decisions. If result uncertain, stop, reconcile receipt and persistent state; never retry automatically. Independently create a second synthetic actor through the actual Foundry UI with identical sources, scores and choices.
+3. Compare level 1 persisted actors (not merely the tool's preview sheet). Record UUID lineage, native advancement values, feats, attributes, HP, proficiencies, skills, mastery, equipment/wealth, effects, and meaningful native derived fields. Normalize only generated identity/timestamps and remap actual embedded references; no ignoring unexplained mechanical differences.
+4. For each of levels 2 and 3, preview next class level, verify zero writes, answer native decisions, commit once, perform the same UI operation. Level 3 explicitly choose offered subclass; compare after each level. Verify level, ownership and denied actions using synthetic non-owner. Then repeat with spellcasters, native spell options, acquisition and preparation, wizard book and pact magic; enforce the four-book policy. Test actual rest/preparation context; do not bypass restrictions.
+5. Store evidence locally/private; publish only aggregate PASS/FAIL/BLOCKED/NOT RUN and code. Release the serial worker slot to C. No production deployment.
+
+## Matrix (260 class-level checkpoints)
+Each row has twenty distinct sequential checkpoints L01..L20, independently checked against the UI. Every checkpoint is NOT RUN until real evidence exists. Use separate synthetic actors; exact subclass choice, ASI/feat, traits, gear and spell decisions selected from live UI, not generated.
+| Class | L01–L20 | Required extra cases |
+|---|---|---|
+| Artificer | 20 NOT RUN | spells, subclass, native resources |
+| Barbarian | 20 NOT RUN | subclass, feats, mastery |
+| Bard | 20 NOT RUN | spells, replacement |
+| Cleric | 20 NOT RUN | order, spells, preparation |
+| Druid | 20 NOT RUN | order, spells, preparation |
+| Fighter | 20 NOT RUN | style, mastery, subclass, ASI |
+| Monk | 20 NOT RUN | traits, subclass, resources |
+| Paladin | 20 NOT RUN | spells, style, preparation |
+| Ranger | 20 NOT RUN | spells, mastery, replacement |
+| Rogue | 20 NOT RUN | expertise, subclass, caster variant |
+| Sorcerer | 20 NOT RUN | spells, replacements, metamagic |
+| Warlock | 20 NOT RUN | pact magic, invocations, replacement |
+| Wizard | 20 NOT RUN | spellbook, acquisition, preparation |
+
+Additional multiclassing and replacement tests: valid native options and explicit next class level, declined prerequisites/invalid option, repeatable and nonrepeatable feat, item replacement with no selection (no write) and exact offered replacement, insufficient source coverage and permission loss. Test preview/commit drift and lost responses; no replay of uncertain mutations.
+
+## Eight historical comparisons
+H01–H08 are private operator identifiers, not invented character records. All eight NOT RUN. For each record separately track legal reconstruction under current 2024 sources; faithful replay of evidenced choices; and missing/ambiguous decisions (including ASI, feats, origin, equipment and spells). Preserve evidence and use explicit user decisions where history is missing; a legal reconstruction is not evidence of historical fidelity. Record per-field differences and sources in private operator storage. No campaign names, IDs, exports or exact choices in Git.
+
+## Remaining
+Live parity, native no-advancement origin handling, initial equipment parity, subclass/feat availability, complete spell progression and native rest context, multiclass/replacement parity and all historical/260 checks still require qualification. Offline tests are synthetic and not proof of actual Foundry behavior. No production changes.

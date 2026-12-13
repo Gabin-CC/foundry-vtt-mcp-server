@@ -18,3 +18,7 @@ The installed D&D5e 6.1.0 source map, module/applications/advancement/advancemen
 ## Acceptance
 
 New synthetic regression tests: ordinary serialized payload vs internal representation; malformed or incomplete change sets; exact asynchronous resolution; clone, role, lineage, document and pack visibility drift; first-write refusal on changed payload. Full automated tests and paired CI must pass before integration. Actual Foundry level 1–3 preview/commit, UI oracle and no-write observation remain NOT RUN. The independent namespace trust design is still pending live qualification; no staging service started and no production modifications.
+
+## Consolidation with D #218
+
+D published 4435a7bc8a7650d67ca31ef7eeddda65bc28bf11 while this review was underway. The combined candidate preserves both PR parents and D's exact preview/commit decision transcript check and qualification matrix, using one shared capture/assert implementation in completion-item-integrity.mjs instead of duplicate implementations. Replacing the manager's clone is also refused. Both original regression suites run against that shared implementation. The D qualification document's description of strict raw snapshots applies to certified mode; ordinary mode checks the native serialized change set, as described above. Neither mode is yet live-qualified. D's remaining class/choice/rest/history work stays open.
