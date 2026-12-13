@@ -75,3 +75,75 @@ test("preview must have observed zero native persistent database calls",async()=
   for(const v of [{},{native_completion:{database_calls:1,requires_reconciliation:false}},{native_completion:{database_calls:0,requires_reconciliation:true}}])
     assert.throws(()=>assertZeroPreviewWrites(v),/zero-write/);
 });
+
+
+import {persistentCharacterEvidence,comparePersistentCharacterEvidence} from "./character-qualification-persistent.mjs";
+const persistentFixture=(side)=>{
+  const id=c=>side.repeat(15)+c;
+  const actor=id("A"), bag=id("B"), gear=id("G"), feat=id("F");
+  const source=c=>"Compendium.synthetic.items.Item."+c.repeat(16);
+  return {_id:actor,type:"character",effects:[{_id:id("E"),origin:"Actor."+actor+".Item."+feat,disabled:false,changes:[{key:"system.attributes.ac.bonus",mode:2,value:"1"}],_stats:{createdTime:side==="a"?1:2,compendiumSource:source("Z")}}],
+    system:{attributes:{hp:{value:12,temp:0,max:12}},currency:{gp:5},spells:{spell1:{value:1,max:2}},resources:{primary:{value:1,max:2}}},
+    items:[{_id:bag,type:"container",_stats:{compendiumSource:source("B")},effects:[],system:{quantity:1,container:null}},
+      {_id:gear,type:"consumable",_stats:{compendiumSource:source("G")},effects:[],system:{quantity:2,container:bag,uses:{max:"2",spent:1}}},
+      {_id:feat,type:"feat",_stats:{compendiumSource:source("F")},system:{activities:{stable:{uses:{spent:0,max:"1"}}}},effects:[{_id:id("H"),origin:"Actor."+actor+".Item."+feat,disabled:false,transfer:true,flags:{dnd5e:{advancementOrigin:feat+"."+"X".repeat(16)}},changes:[{key:"system.attributes.hp.bonuses.level",value:"1",mode:2}]}]}]};
+};
+test("persistent parity ignores only generated identity and editor metadata with unambiguous references",()=>{
+  const a=persistentCharacterEvidence(persistentFixture("a")), b=persistentCharacterEvidence(persistentFixture("b"));
+  assert.deepEqual(a,b);assert.equal(comparePersistentCharacterEvidence(a,b).status,"PASS");
+  for(const mutate of [x=>x.effects[0].disabled=true,x=>x.items[2].effects[0].changes[0].value="2",x=>x.items[1].system.container=null,x=>x.items[1].system.uses.spent=2,x=>x.system.attributes.hp.value=11,x=>x.system.spells.spell1.value=0,x=>x.items[2].system.activities.stable.uses.spent=1]){
+    const bad=persistentFixture("b");mutate(bad);assert.equal(comparePersistentCharacterEvidence(a,persistentCharacterEvidence(bad)).status,"FAIL");
+  }
+});
+test("missing effect observations and ambiguous container identities never count as parity",()=>{
+  const a=persistentFixture("a");delete a.effects;assert.throws(()=>persistentCharacterEvidence(a),/incomplete/);
+  const b=persistentFixture("b");delete b.items[0].effects;assert.throws(()=>persistentCharacterEvidence(b),/incomplete/);
+  const c=persistentFixture("b");c.items.push({...structuredClone(c.items[0]),_id:"D".repeat(16)});assert.throws(()=>persistentCharacterEvidence(c),/ambiguous/);
+  const d=persistentFixture("b");d.items[1].system.container="Z".repeat(16);assert.throws(()=>persistentCharacterEvidence(d),/incomplete/);
+  const e=persistentFixture("b");e.items[0].system.container=e.items[0]._id;assert.throws(()=>persistentCharacterEvidence(e),/incomplete/);
+  const f=persistentFixture("b");f.items[1].system.container=f.items[2]._id;assert.throws(()=>persistentCharacterEvidence(f),/incomplete/);
+  for(const k of ["currency","resources","spells"]){const raw=persistentFixture("a");delete raw.system[k];assert.throws(()=>persistentCharacterEvidence(raw),/incomplete/);}
+  const g=persistentFixture("b");delete g.system.attributes.hp.value;assert.throws(()=>persistentCharacterEvidence(g),/incomplete/);
+  assert.equal(comparePersistentCharacterEvidence({},{}).status,"BLOCKED");
+});
+
+
+import {auditOriginExports,auditPrivateManifest} from "./audit-character-origins.mjs";
+import {mkdtemp,writeFile,readFile,stat,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {createHash} from "node:crypto";
+const exportFixture=()=>{
+  const id=c=>c.repeat(16), uuid=(pack,c)=>"Compendium."+pack+".Item."+id(c);
+  const item=(c,type,system,flags={})=>({_id:id(c),_key:"!items!"+id(c),type,system:{source:{rules:"2024"},...system},flags});
+  const adv=(c,type,configuration)=>({_id:id(c),type,level:0,configuration});
+  const pack=(name,docs)=>({schema:"foundry-item-pack-export-v1",pack:name,documentName:"Item",itemCount:docs.length,folderCount:0,extractedCount:docs.length,folderKeys:[],documents:docs});
+  const p="synthetic.items", target=uuid(p,"T"), missing=uuid(p,"M");
+  const origins=pack(p,[item("A","race",{advancement:[]},{plutonium:{hash:"unverified"}}),item("B","background",{advancement:[adv("S","Size",{})]}),
+    item("C","class",{advancement:[adv("G","ItemGrant",{items:[{uuid:target},{uuid:missing,optional:true}]}),adv("H","ItemChoice",{pool:[{uuid:missing}]})],startingEquipment:[{_id:id("E"),type:"linked",key:uuid("dnd-players-handbook.equipment","W")}]},{vecna:{custom:{remplace:uuid(p,"A")}}}),item("T","feat",{}),item("D","subclass",{advancement:[adv("U","Unknown",{})]})]);
+  const equipment=pack("dnd5e.equipment24",[item("W","weapon",{})]);
+  return [origins,equipment];
+};
+test("offline origin inventory observes raw models and exact reference gaps without claiming importer or correction evidence",()=>{
+  const r=auditOriginExports(exportFixture());assert.equal(r.aggregate.origins,4);assert.equal(r.aggregate.items,6);assert.equal(r.aggregate.packs,2);
+  assert.equal(r.aggregate.byModel.RAW_ADVANCEMENTS_EMPTY,1);assert.equal(r.aggregate.byModel.RAW_ADVANCEMENTS_LIMITED,1);assert.equal(r.aggregate.byModel.RAW_ADVANCEMENTS_PRESENT,1);assert.equal(r.aggregate.byModel.RAW_ADVANCEMENTS_REQUIRE_REVIEW,1);
+  assert.equal(r.aggregate.byDependency.EXACT_TARGET_IN_EXPORT,1);assert.equal(r.aggregate.byDependency.NOT_IN_SUPPLIED_EXPORTS,2);assert.equal(r.aggregate.byDependency.REDIRECT_CANDIDATE_NOT_VERIFIED_LIVE,1);
+  assert.equal(r.aggregate.importerMetadata,1);assert.equal(r.aggregate.correctionClaims,1);assert.ok(r.private_rows.every(x=>x.importer_dependency==="UNVERIFIED"&&x.correction_equivalence==="UNVERIFIED"&&x.live_native_model==="NOT_RUN"));
+  const bad=exportFixture();bad[0].documents[0]._key="!items!wrong";assert.throws(()=>auditOriginExports(bad),/storage/);
+  assert.throws(()=>auditOriginExports([...exportFixture(),exportFixture()[0]]),/typed_export/);
+});
+test("private origin inventory checks file hashes and never overwrites or publishes exact references in the aggregate",async()=>{
+  const dir=await mkdtemp(join(tmpdir(),"synthetic-origins-"));
+  try{
+    const packs=exportFixture();const manifest={format:"native-character-origin-audit-input-v1",packs:[]};
+    for(const [i,p] of packs.entries()){
+      const bytes=JSON.stringify(p),file="p"+i+".json";await writeFile(join(dir,file),bytes,{mode:0o600});
+      manifest.packs.push({pack:p.pack,path:file,sha256:createHash("sha256").update(bytes).digest("hex")});
+    }
+    const m=join(dir,"manifest.json"),out=join(dir,"report.json");await writeFile(m,JSON.stringify(manifest),{mode:0o600});
+    const summary=await auditPrivateManifest(m,out);assert.equal(summary.aggregate.origins,4);assert.ok(!JSON.stringify(summary).includes("Compendium."));
+    assert.equal((await stat(out)).mode&0o077,0);assert.equal(JSON.parse(await readFile(out,"utf8")).private_rows.length,4);
+    await assert.rejects(auditPrivateManifest(m,out));
+    await writeFile(join(dir,"p0.json"),"{}");await assert.rejects(auditPrivateManifest(m,join(dir,"wrong.json")),/hash_mismatch/);
+  }finally{await rm(dir,{recursive:true,force:true});}
+});

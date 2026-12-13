@@ -8,6 +8,7 @@ import {pathToFileURL} from "node:url";
 import {isDeepStrictEqual as equal} from "node:util";
 import {template,validate,fixtureName,hash,assertReceipt,verifyCheckpoint,canonical,keys,qualificationSourceMode,assertZeroPreviewWrites} from "./character-qualification-stream.mjs";
 import {CLASSES,ID,qualificationSourceUuids} from "./character-qualification-core.mjs";
+import {persistentCharacterEvidence} from "./character-qualification-persistent.mjs";
 import {assertTestWorld,parseFoundryAuth,protectSessionDocuments} from "./integration-guard.mjs";
 import {installQualificationSocket} from "../native-client/qualification-boundary.mjs";
 const args=process.argv.slice(2);
@@ -191,8 +192,9 @@ try{
       const sheet=await call("actor_sheet",{actor:target}),audit=await call("validate_actor",{actor:target}),comparison=await call("compare_actors",{source:reference,target});
       const unchanged=equal(before,await raw(target))&&equal(refBefore,await raw(reference))&&(!history||equal(history,await raw(path.history.actor_id)));
       const row={key:active,...(cls?{class:path.key,level:l.level}:{historical_id:path.history.actor_id,history:{evidence:path.history.evidence}}),target_id:target,reference_id:reference,scenario:l.scenario};
-      const result=verifyCheckpoint(row,{worldId:m.world_id,level:l.level,actualOracle:targetOracle,referenceOracle:oracle,sheet,actualDocs,referenceDocs,audit,comparison,unchanged,historyDocs,historyObserved:!!history});
-      await persist("checkpoint",{key:active,result,oracle,targetOracle,actualDocs,referenceDocs,before,referenceRaw:refBefore,sheet,audit,comparison,unchanged});
+      const actualPersistent=persistentCharacterEvidence(before), referencePersistent=persistentCharacterEvidence(refBefore);
+      const result=verifyCheckpoint(row,{worldId:m.world_id,level:l.level,actualOracle:targetOracle,referenceOracle:oracle,sheet,actualDocs,referenceDocs,audit,comparison,unchanged,historyDocs,historyObserved:!!history,actualPersistent,referencePersistent});
+      await persist("checkpoint",{key:active,result,oracle,targetOracle,actualDocs,referenceDocs,actualPersistent,referencePersistent,before,referenceRaw:refBefore,sheet,audit,comparison,unchanged});
       results.push(result);active=null;
       if(!unchanged||result.status!=="PASS")throw Error("Checkpoint not qualified; no further mutation");
     }
