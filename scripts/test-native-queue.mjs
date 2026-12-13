@@ -358,3 +358,12 @@ test("failure after acknowledgement exposes only a structured receipt and preser
   const reopened=await import("../src/world-transaction.mjs?revocation-restart");
   await assert.rejects(reopened.withWorldTransaction(()=>reopened.withMutationTransport(session,"retry",async()=>assert.fail("replayed"))),/Unresolved MCP mutation receipt/);
 }));
+
+test("reconciliation classifier preserves decisions and previews as non-error results",async()=>{
+  const {mutationNeedsReconciliation}=await import("../src/mutation-outcome.mjs");
+  for(const status of ["preview","decision_required","invalid_decision","no_change","committed","rested"])
+    assert.equal(mutationNeedsReconciliation({status,applied:[]}),false);
+  assert.equal(mutationNeedsReconciliation({applied:"not an array"}),false);
+  assert.equal(mutationNeedsReconciliation({applied:[null,{error:null}]}),false);
+  assert.equal(mutationNeedsReconciliation({actor:{partial:{id:"fixture"}}}),true);
+});
