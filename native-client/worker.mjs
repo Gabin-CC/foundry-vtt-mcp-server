@@ -1,6 +1,7 @@
 import {validateQualificationConnection,installQualificationSocket,qualificationRequestScope} from "./qualification-boundary.mjs";
 import {verifyWorkerQualificationEvidence} from "./qualification-network-proof.mjs";
 import { bootFoundryClient } from "./foundry-client.mjs";
+import {closeQualificationClient} from "./qualification-shutdown.mjs";
 import { runNativeAdvancement } from "./run.mjs";
 import { runSpellbook } from "./spellbook.mjs";
 import { runBuild } from "./build.mjs";
@@ -96,12 +97,7 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, shu
           (connection.worldId && globalThis.game.world?.id !== connection.worldId))
         throw Object.assign(new Error("Native session identity, role or world changed."), { restart: true });
       if(shutdownOnly===true){
-        qualificationFence.check();
-        const socket=globalThis.game.socket;
-        socket.disconnect();
-        if(socket.connected)throw Error("Native socket did not disconnect");
-        booted.dom.window.close();
-        response={id,result:{shutdown:true,socketDisconnected:true,browserClosed:true}};
+        response={id,result:closeQualificationClient({socket:globalThis.game.socket,dom:booted.dom,fence:qualificationFence})};
       } else if (bootOnly === true) {
         response = {id, result:{ready:true, metrics:{...booted.metrics, memory:process.memoryUsage()}}};
       } else if(captureMode){

@@ -9,6 +9,7 @@ import { withWorldTransaction, withMutationTransport } from "../src/world-transa
 import {runtimeCompatibility, assertRuntimeCompatibility, expectedMediaRejection} from "../native-client/runtime-compatibility.mjs";
 import {nativeFailure, nativeWorkerOptions, sendNativeRequest} from "../src/native-advancement.mjs";
 import {nativeQualificationLoaderEnv,validateNativeLoaderDirectory} from "../src/native-runtime-loader.mjs";
+import {closeQualificationClient} from "../native-client/qualification-shutdown.mjs";
 
 test("Foundry 14 preflight refuses absent upsert APIs without modifying globals", () => {
   const realm = { ...globalThis, Map: class {}, Set: class {}, fetch, structuredClone, AbortSignal, Headers };
@@ -80,6 +81,9 @@ test("real worker refuses execution without boot and reports fatal direct/detach
     finally {child.kill("SIGKILL");}
   };
   try {
+    const shutdown=await request({connection,shutdownOnly:true});
+    assert.match(shutdown.error,/Invalid qualification shutdown/);
+    assert.equal(shutdown.notStarted,true);
     const premature=await request({connection,request:{kind:"build",apply:true}});
     assert.match(premature.error,/not booted/);
     assert.equal(premature.notStarted,true);
@@ -272,4 +276,15 @@ test("qualification loader accepts only a root-controlled single-library directo
  for(const path of ["/","/var","/var/lib",p])for(const stat of [{...dir,uid:994},{...dir,mode:0o777},{...dir,isDirectory:()=>false}])assert.throws(()=>validateNativeLoaderDirectory(p,fs({[path]:stat})));
  for(const stat of [{...file,uid:994},{...file,mode:0o666},{...file,nlink:2},{...file,size:0},{...file,isFile:()=>false}])assert.throws(()=>validateNativeLoaderDirectory(p,fs({[p+"/libatomic.so.1"]:stat})));
  assert.throws(()=>validateNativeLoaderDirectory(p,fs({},["libatomic.so.1","libc.so.6"])));
+});
+
+test("qualification shutdown acknowledges only an actual disconnect and browser close",()=>{
+ const calls=[],socket={connected:true,disconnect(){calls.push("disconnect");this.connected=false;}};
+ const dom={window:{close(){calls.push("close");}}},fence={check(){calls.push("fence");}};
+ assert.deepEqual(closeQualificationClient({socket,dom,fence}),{shutdown:true,socketDisconnected:true,browserClosed:true});
+ assert.deepEqual(calls,["fence","disconnect","close"]);
+ const refused={connected:true,disconnect(){}};
+ assert.throws(()=>closeQualificationClient({socket:refused,dom,fence}),/did not disconnect/);
+ assert.throws(()=>closeQualificationClient({socket:{connected:true,disconnect(){this.connected=false;}},dom:{window:{close(){throw Error("close failed");}}},fence}),/close failed/);
+ assert.throws(()=>closeQualificationClient({socket:{connected:true,disconnect(){throw Error("must not reach");}},dom,fence:{check(){throw Error("fence refused");}}}),/fence refused/);
 });
