@@ -237,6 +237,10 @@ export function withMutationTransport(session, label, operation) {
       try {
         const result = await operation();
         state.acknowledged = true;
+        // A fulfilled transport may explicitly report an incomplete mutation.
+        if (result?.outcome === "uncertain" || result?.outcome === "partial" ||
+            result?.native_completion?.requires_reconciliation === true ||
+            result?.completion?.requires_reconciliation === true) state.uncertain = true;
         return result;
       } catch (error) {
         if (error.outcome !== "not_started") state.uncertain = true;
