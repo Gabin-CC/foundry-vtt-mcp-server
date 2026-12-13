@@ -242,6 +242,13 @@ function runNative(session, request) {
     : runNativeNow(session, request)));
 }
 
+// A mutating request already owns its transport receipt. For a cold read,
+// reserve the same durable world marker around initialization. This is boot
+// acknowledgement, not evidence that initialization performed zero writes.
+export function runNativeBootWithReceipt(session, mayWrite, initialize) {
+  return mayWrite ? initialize() : withMutationTransport(session, "native:boot", initialize);
+}
+
 async function runNativeNow(session, request) {
   const staging = process.env.FOUNDRY_NATIVE_WORLD_STAGING === "1" &&
     session.world?.id === process.env.FOUNDRY_TEST_WORLD_ID &&
@@ -269,12 +276,8 @@ async function runNativeNow(session, request) {
     try { assertRuntimeCompatibility(session.world?.coreVersion); }
     catch (error) { throw Object.assign(notStarted("[native_runtime_incompatible] " + error.message), {code:"native_runtime_incompatible"}); }
     await awaitRetirement();
-    if (!current) {
-      try { current = spawn(session.userId, session.session, session.user?.role, session.world?.id); }
-      catch { throw notStarted("[native_startup_failed] Could not launch native worker; no operation dispatched."); }
-    }
-    const worker = current;
-    clearTimeout(worker.idle);
+    let worker = current;
+    if (worker) clearTimeout(worker.idle);
     const policy = payload.connection.qualification;
     function attestBefore() {
       if (!policy) return {};
@@ -293,7 +296,14 @@ async function runNativeNow(session, request) {
         throw Error("Qualification network changed or unavailable after IPC; inspect Foundry.");
       }
     }
-    if (!worker.ready) {
+    if (!worker?.ready) {
+      // Even a read-only request may initialize modules with persistent side
+      // effects. Reserve a receipt before fork/boot, not after a lost reply.
+      await runNativeBootWithReceipt(session, mayWrite, async () => {
+      if (!worker) {
+        try { current = worker = spawn(session.userId, session.session, session.user?.role, session.world?.id); }
+        catch { throw notStarted("[native_startup_failed] Could not launch native worker; no operation dispatched."); }
+      }
       // Do not send the catalogue or an executable request during initialization.
       const { catalogue: _catalogue, approvedItems: _approvedItems, ...bootConnection } = payload.connection;
       const boot = await sendNativeRequest(worker, { connection: bootConnection, bootOnly: true, ...attestBefore() }, { timeoutMs: Math.max(1, Math.floor(deadline - performance.now())) });
@@ -305,6 +315,8 @@ async function runNativeNow(session, request) {
       catch { throw nativeFailure({error:"Qualification network changed or unavailable after boot IPC."},"boot_dispatched",mayWrite); }
       worker.ready = true;
       diagnostic("boot", boot.result.metrics);
+      return boot.result;
+      });
     }
     const begin = performance.now();
     const remaining = Math.floor(deadline - begin);
