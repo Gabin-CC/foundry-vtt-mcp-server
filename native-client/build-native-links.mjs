@@ -8,7 +8,7 @@ const refuse=message=>{throw Error(message);};
 export function exactBuildItem(actor,source){
   if(!actor||!source?.uuid||!["race","background","class"].includes(source.type)||!actor.items||!actor.itemTypes)
     refuse("Native build item identity unavailable");
-  const typed=actor.itemTypes[source.type], all=Array.from(actor.items);
+  const typed=actor.itemTypes[source.type], all=Array.from(actor.items.values());
   if(!Array.isArray(typed))refuse("Native build item collection unavailable");
   const matches=all.filter(i=>i.type===source.type);
   // A build starts from a blank, single-class actor; do not identify
