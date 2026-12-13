@@ -4,6 +4,7 @@
 // - recovery snapshots before rest writes, application proposals bound to their creator, output shaping.
 // No game rule is computed here: every number comes from dnd5e in the headless client.
 import crypto from "node:crypto";
+import { mutationNeedsReconciliation } from "./mutation-outcome.mjs";
 import { nativeOperation, assertNativeEnabled } from "./native-advancement.mjs";
 import { message } from "./i18n.mjs";
 import { ABIL, SKILLS, SKILLS_EN } from "./dnd5e.mjs";
@@ -17,8 +18,7 @@ const proposals = new Map();
 // Never serialize the authentication cookie in a proposal or its output.
 const sessionBinding = session => crypto.createHash("sha256").update(String(session.session ?? "")).digest("hex");
 const proposalRole = session => session.user?.role == null ? null : Number(session.user.role);
-const uncertainResult = result => result?.outcome === "uncertain" || result?.native_completion?.requires_reconciliation === true ||
-  result?.status === "error" || result?.applied?.some(row => row.error);
+const uncertainResult = mutationNeedsReconciliation;
 function proposalBelongsTo(stored, session) {
   return stored?.owner === session.userId && (stored.world ?? null) === (session.world?.id ?? null) &&
     stored.sessionBinding === sessionBinding(session) && stored.role === proposalRole(session);
