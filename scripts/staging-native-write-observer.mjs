@@ -3,10 +3,11 @@
 // Successful native binding resolution is an observed DB write, not proof of durable fsync.
 import {AsyncLocalStorage} from "node:async_hooks";
 import {createHash} from "node:crypto";
-import {readFileSync} from "node:fs";
+import {readFileSync,lstatSync} from "node:fs";
+import {userInfo} from "node:os";
 import * as moduleApi from "node:module";
 import {resolve,sep} from "node:path";
-import {pathToFileURL} from "node:url";
+import {pathToFileURL,fileURLToPath} from "node:url";
 
 const types=new Set(["Actor","Item","ActiveEffect","Setting","Adventure","AmbientLight","AmbientSound","Card","Cards","ChatMessage","Combat","Combatant","CombatantGroup","Drawing","FogExploration","Folder","JournalEntry","JournalEntryCategory","JournalEntryPage","Note","Playlist","PlaylistSound","Scene","Level","Macro","RollTable","Region","RegionBehavior","TableResult","Tile","Token","ActorDelta","User","Wall"]);
 const docType=type=>types.has(type)?type:"Other";
@@ -15,8 +16,8 @@ const isThenable=value=>value!==null&&value!==undefined&&typeof value.then==="fu
 
 export function createStagingWriteObserver({emit,worldRoot}){
  if(typeof emit!=="function"||typeof worldRoot!=="string"||resolve(worldRoot)!==worldRoot)throw Error("Exact observer world root required");
- const storage=new AsyncLocalStorage(),dbScope=new Map(),batchScope=new Map();
- let sequence=0,operation=0;
+ const storage=new AsyncLocalStorage(),dbScope=new WeakMap(),batchScope=new WeakMap();
+ let sequence=0,operation=0,socketSequence=0;
  const record=(event,fields={})=>emit({schema:"native-first-staging-write-observer-v1",seq:++sequence,monotonic_ns:process.hrtime.bigint().toString(),event,...fields});
  const scope=location=>typeof location==="string"&&(resolve(location)===worldRoot||resolve(location).startsWith(worldRoot+sep))?"world":"other-or-unknown";
  const meta=(request)=>({action:actionOf(request?.action),documentType:docType(request?.type),dryRun:request?.operation?.dryRun===true});
@@ -65,25 +66,25 @@ export function createStagingWriteObserver({emit,worldRoot}){
    if(context.action!=="get")record("backend-mutation-attempt",context);
    return storage.run(context,()=>Reflect.apply(original,receiver,args));
  }
- function wrapSocket(event,handler){
+ function wrapSocket(event,handler,socketOrdinal){
    return function(...args){
      const requests=event==="modifyDocumentBatch"?(Array.isArray(args[0])&&args[0].length?args[0]:[null]):[args[0]];
      for(const request of requests){
        const context=meta(request);
-       if(context.action!=="get")record("socket-mutation-attempt",{channel:event,...context});
+       if(context.action!=="get")record("socket-mutation-attempt",{channel:event,socketOrdinal,...context});
      }
      return Reflect.apply(handler,this,args);
    };
  }
  function installBackend(prototype){
    replace(prototype,"socketListeners",original=>function(socket,...args){
-     const own=Object.getOwnPropertyDescriptor(socket,"on"),on=socket.on;
+     const own=Object.getOwnPropertyDescriptor(socket,"on"),on=socket.on,socketOrdinal=++socketSequence;
      if(typeof on!=="function"||own&&!own.configurable)throw Error("Cannot observe native socket registration");
      Object.defineProperty(socket,"on",{configurable:true,writable:true,value:function(event,handler,...rest){
        if(["modifyDocument","modifyDocumentBatch"].includes(event)){
          if(typeof handler!=="function")throw Error("Unexpected native socket handler");
-         handler=wrapSocket(event,handler);
-         record("socket-hook-ready",{channel:event});
+         handler=wrapSocket(event,handler,socketOrdinal);
+         record("socket-hook-ready",{channel:event,socketOrdinal});
        }
        return Reflect.apply(on,this,[event,handler,...rest]);
      }});
@@ -107,14 +108,23 @@ export function installObservedStagingBackend(prototype){
  activeObserver.installBackend(prototype);
 }
 
+function assertRootControlledPreload(){
+ const file=fileURLToPath(import.meta.url),parts=file.split("/").filter(Boolean);
+ for(let i=0;i<=parts.length;i++){
+   const path="/"+parts.slice(0,i).join("/"),stat=lstatSync(path);
+   if(stat.uid!==0||(stat.mode&0o022)!==0||(i===parts.length?!stat.isFile():!stat.isDirectory()))
+     throw Error("Observer preload must be in a root-controlled path");
+ }
+}
 function activate(){
  const app="/opt/foundry-staging/app",data="/opt/foundry-staging/data";
  const expectedBackend=process.env.FOUNDRY_NATIVE_SERVER_BACKEND_SHA256;
- if(process.platform!=="linux"||process.getuid()===0||process.versions.node!=="24.22.3"||
+ if(process.platform!=="linux"||process.getuid()===0||userInfo().username!=="foundry-staging"||process.versions.node!=="24.22.3"||
     resolve(process.argv[1]??"")!==app+"/main.js"||
-    !process.argv.includes("--dataPath="+data)||!process.argv.includes("--port=30001")||!process.argv.includes("--noupdate")||
+    JSON.stringify(process.argv.slice(2))!==JSON.stringify(["--dataPath="+data,"--port=30001","--noupdate"])||
     !/^[a-f0-9]{64}$/.test(expectedBackend??"")||typeof moduleApi.registerHooks!=="function")
    throw Error("Observer activation requires the exact unprivileged isolated staging server and reviewed hash");
+ assertRootControlledPreload();
  const options=JSON.parse(readFileSync(data+"/Config/options.json","utf8"));
  if(options.world!=="mcp-test-native-first")throw Error("Observer refuses any other world");
  const require=moduleApi.createRequire(app+"/package.json");
