@@ -143,7 +143,7 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, shu
     try{qualificationFence?.scope(null);}catch{}
     // recycle: an action stopped by its headless guard (a window waiting for a user, a timeout) may have left dnd5e
     // waiting; the parent stops this client after answering, without retrying the operation.
-    response = { id, error: bootOnly ? (error.code === "native_runtime_incompatible" ? error.message : "Native initialization failed at " + phase + " (" + (error instanceof TypeError ? "TypeError" : error instanceof SyntaxError ? "SyntaxError" : "error") + ")") : String(error?.message ?? "Native operation failed"), restart: !started && (Boolean(error.restart) || !globalThis.game?.ready), notStarted: !started, recycle: started || Boolean(error.recycle) };
+    response = { id, error: bootOnly ? (error?.code === "native_runtime_incompatible" ? error.message : "Native initialization failed at " + phase + " (" + (error instanceof TypeError ? "TypeError" : error instanceof SyntaxError ? "SyntaxError" : "error") + ")") : String(error?.message ?? "Native operation failed"), restart: !started && (Boolean(error?.restart) || !globalThis.game?.ready), notStarted: !started, recycle: started || Boolean(error?.recycle) };
   }
   response.memory = process.memoryUsage();
   if (!process.connected) process.exit(1);

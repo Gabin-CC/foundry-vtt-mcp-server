@@ -26,17 +26,17 @@ export async function observeCompletion({backend, combatPrototype, itemPrototype
     }});
     restore.push(()=>descriptor?Object.defineProperty(target,key,descriptor):delete target[key]);
   }
-  let result, failure;
+  let result, failure, failed=false;
   try {
     for(const key of ["create","update","delete","modifyDocumentBatch"]) wrap(backend,key,"write");
     wrap(combatPrototype,"_recoverUses","recover");
     wrap(itemPrototype,"_onCreate","item");
-    try { result=await invoke(); } catch(error) { failure=error; }
+    try { result=await invoke(); } catch(error) { failure=error; failed=true; }
     // A tracked hook can launch more native writes while its promise is pending.
     // Wait on observed promises themselves; the parent's hard deadline bounds a stuck promise.
     while(pending.size) await Promise.all([...pending]);
     if(forbidden || errors.length) throw new Error("Native completion observation failed; inspect Foundry before retrying.");
-    if(failure) throw failure;
+    if(failed) throw failure;
     return {result, completion:{scope:"local_tracked_promises_only",database_calls:writes,combat_recoveries:recoveries,item_create_hooks:itemCreates,
       external_completion_verified:false, requires_reconciliation:mayWrite && (recoveries>0 || itemCreates>0)}};
   } finally { for(const undo of restore.reverse()) undo(); }

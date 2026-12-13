@@ -9,6 +9,12 @@ import { createHash, randomUUID } from "node:crypto";
 const scope = new AsyncLocalStorage();
 let tail = Promise.resolve(), pending = 0;
 const MAX_PENDING = 16, WAIT_MS = 180_000;
+// JavaScript permits throwing primitive values, including null and undefined.
+// Never let an atypical rejection retire an acknowledged mutation as successful.
+function transactionError(error) {
+  return error instanceof Error ? error : new Error("MCP transaction callback rejected");
+}
+
 export async function withWorldTransaction(operation, { signal } = {}) {
   if (signal?.aborted) throw new Error("MCP operation cancelled before start.");
   const inherited = scope.getStore();
@@ -31,7 +37,7 @@ export async function withWorldTransaction(operation, { signal } = {}) {
     const state = { active: true, snapshots: [], acknowledged: false, uncertain: false, attemptedLabels: [], dispatchedLabels: [], signal };
     let result, failure;
     try { result = await scope.run(state, operation); }
-    catch (error) { failure = error; }
+    catch (error) { failure = transactionError(error); }
     finally {
       // The callback must await every transport it starts. Keep the queue and
       // receipt alive if an accidentally detached transport is still settling.
@@ -259,8 +265,9 @@ export function withMutationTransport(session, label, operation) {
         if (mutationNeedsReconciliation(result)) state.uncertain = true;
         return result;
       } catch (error) {
-        if (error.outcome !== "not_started") state.uncertain = true;
-        throw error;
+        const failure = transactionError(error);
+        if (failure.outcome !== "not_started") state.uncertain = true;
+        throw failure;
       }
     } finally { state.transportActive = false; state.transportDrain = null; }
   })();

@@ -103,3 +103,12 @@ test("workspace raw proof matches canonical bytes, checks actual book/type/editi
  const nonspellEntry={...entry,type:"equipment",kind:"equipment",sourceBook:"OTHER",book:"OTHER",contentDigest:rawItemDigest(nonspell)};
  assert.equal(check({...doc,type:"equipment",_source:nonspell},nonspellEntry).status,"raw_consistent");
 });
+
+test("native completion propagates falsy rejection and restores hooks",async()=>{
+ for(const mayWrite of [false,true])for(const value of [undefined,null,false,0,""]){
+  const f=fixture(),original=f.backend.create; let rejected=false;
+  try { await observeCompletion({...f,mayWrite},async()=>{throw value;}); }
+  catch(error) { rejected=true; assert.equal(error,value); }
+  assert.equal(rejected,true); assert.equal(f.backend.create,original);
+ }
+});
