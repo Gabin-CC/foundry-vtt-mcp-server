@@ -11,22 +11,62 @@ globalThis.captureMcpCharacterOracle = function(actorId){
   const raw=actor.toObject(), s=actor.system, at=s.attributes;
   const sort=x=>[...x].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
   const list=x=>Array.from(x??[]);
-  const idSource=new Map(raw.items.map(i=>[i._id,i._stats?.compendiumSource]));
+  const idPattern=/^[A-Za-z0-9]{16}$/;
   const sourcePattern=/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9]{16}$/;
-  if([...idSource.values()].some(u=>!sourcePattern.test(u??"")))throw Error("Reference has missing exact source");
+  const idSource=new Map();
+  for(const item of raw.items){
+    const id=item._id, source=item._stats?.compendiumSource, alternate=item.flags?.dnd5e?.sourceId;
+    if(!idPattern.test(id??"")||idSource.has(id)||!sourcePattern.test(source??"")||alternate&&alternate!==source)
+      throw Error("Reference has missing or ambiguous exact source");
+    idSource.set(id,source);
+  }
   function ref(x){
     if(typeof x!=="string")return x;
-    const id=x.match(/^Actor\.[A-Za-z0-9]{16}\.Item\.([A-Za-z0-9]{16})$/)?.[1]??x;
-    if(!idSource.has(id))return x;
+    const absolute=x.match(/^Actor\.([A-Za-z0-9]{16})\.Item\.([A-Za-z0-9]{16})$/);
+    if(absolute&&absolute[1]!==actorId)return x;
+    const relative=x.match(/^\.Item\.([A-Za-z0-9]{16})$/);
+    const id=absolute?.[2]??relative?.[1]??x;
+    if(!idSource.has(id)){
+      if(absolute||relative)throw Error("Unresolved native reference");
+      return x;
+    }
     const u=idSource.get(id);
     if([...idSource.values()].filter(v=>v===u).length!==1)throw Error("Ambiguous native reference");
     return u;
   }
-  const normalize=x=>Array.isArray(x)?x.map(normalize):x&&typeof x==="object"?Object.fromEntries(Object.entries(x).map(([k,v])=>[ref(k),normalize(v)])):ref(x);
+  function normalize(x){
+    if(Array.isArray(x))return x.map(normalize);
+    if(!x||typeof x!=="object")return ref(x);
+    const pairs=Object.entries(x).map(([k,v])=>[ref(k),normalize(v)]);
+    if(new Set(pairs.map(([k])=>k)).size!==pairs.length)throw Error("Ambiguous normalized native reference");
+    return Object.fromEntries(pairs);
+  }
   const nonInventory=new Set(["spell","class","subclass","feat","race","background","facility"]);
   const items=raw.items;
-  const decisions={advancements:sort(items.filter(i=>i.system.advancement?.length).map(i=>({uuid:idSource.get(i._id),
-    advancements:sort(i.system.advancement.map(v=>({id:v._id,type:v.type,level:v.level??null,value:normalize(v.value)})))})))};
+  // Independent browser-side observation: do not import the MCP parser.
+  // Native 6.1 stores TypeDataField entries by ID; older raw arrays and
+  // contiguous numeric exports are readable, but mixed/mismatched keys are not.
+  function advancements(item){
+    const value=item.system?.advancement;
+    let rows;
+    if(value==null){
+      if(["race","background","class","subclass"].includes(item.type))throw Error("Native origin advancement evidence missing");
+      return [];
+    }
+    if(Array.isArray(value))rows=value;
+    else if(typeof value==="object"){
+      const pairs=Object.entries(value);
+      if(!pairs.length)rows=[];
+      else if(pairs.every(([key],i)=>key===String(i)))rows=pairs.map(([,v])=>v);
+      else if(pairs.every(([key,v])=>idPattern.test(key)&&v?._id===key))rows=pairs.map(([,v])=>v);
+      else throw Error("Malformed native advancement index");
+    }else throw Error("Malformed native advancement model");
+    if(rows.some(v=>!v||typeof v!=="object"||Array.isArray(v)||!idPattern.test(v._id??"")||typeof v.type!=="string"||!v.type||!Object.hasOwn(v,"value"))||new Set(rows.map(v=>v._id)).size!==rows.length)
+      throw Error("Native advancement evidence incomplete or ambiguous");
+    return rows;
+  }
+  const decisions={advancements:sort(items.map(i=>({uuid:idSource.get(i._id),
+    advancements:sort(advancements(i).map(v=>({id:v._id,type:v.type,level:v.level??null,value:normalize(v.value)})))})).filter(i=>i.advancements.length))};
   const spells=sort(items.filter(i=>i.type==="spell").map(i=>({uuid:idSource.get(i._id),level:i.system.level,prepared:i.system.prepared,method:i.system.method})));
   const equipment=sort(items.filter(i=>!["class","subclass","race","background","feat","spell"].includes(i.type)).map(i=>({uuid:idSource.get(i._id),quantity:i.system.quantity,equipped:i.system.equipped??false,attuned:i.system.attuned??false})));
   const prepared={level:s.details.level,prof:at.prof,hp_max:at.hp.max,ac:at.ac.value,initiative:at.init.total,

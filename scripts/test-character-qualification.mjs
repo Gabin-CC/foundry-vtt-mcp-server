@@ -4,7 +4,7 @@ import {syntheticEntry} from "./native-provenance-fixture.mjs";
 import {nativeProjection} from "../native-client/native-projection-proof.mjs";
 import {template,validateManifest,checkRow,documents,scenarioEvidence,prepared,CLASSES,ABILITIES,SKILLS} from "./character-qualification-core.mjs";
 const uuid="Compendium.synthetic.classes.Item.abcdefghijklmnop";
-const doc={uuid,type:"class",edition:"2024",identifier:"fighter",levels:1,advancements:[{id:"synthetic",type:"HitPoints",level:1,value:{1:"max"}}]};
+const doc={uuid,type:"class",edition:"2024",identifier:"fighter",levels:1,advancements:[{id:"SSSSSSSSSSSSSSSS",type:"HitPoints",level:1,value:{1:"max"}}]};
 const evidence=scenarioEvidence([doc]);
 const p={level:1,classes:[{identifier:"fighter",levels:1}]};
 const row={key:"fighter-01",class:"fighter",level:1,target_id:"1111111111111111",reference_id:"2222222222222222",
@@ -42,7 +42,7 @@ test("historical inference is not historical fidelity; missing historical source
 });
 test("typed operator evidence and fresh raw source are required; no legacy catalogue or stale digest pass",()=>{
   const a={type:"character",items:[{_id:"aaaaaaaaaaaaaaaa",type:"class",_stats:{compendiumSource:uuid},
-    system:{identifier:"fighter",levels:1,source:{rules:"2024"},advancement:[{_id:"synthetic",type:"HitPoints",level:1,value:{1:"max"}}]}}]};
+    system:{identifier:"fighter",levels:1,source:{rules:"2024"},advancement:[{_id:"SSSSSSSSSSSSSSSS",type:"HitPoints",level:1,value:{1:"max"}}]}}]};
   const raw={_id:"abcdefghijklmnop",type:"class",system:{source:{rules:"2024",book:"Synthetic other"}}};
   const entry={...syntheticEntry({uuid,type:"class",_source:raw}),exportEffectKeys:[],nativeProjection:nativeProjection(raw,raw,raw,raw)};
   const cat={version:2,revision:"a".repeat(64),profileDigest:"b".repeat(64),entries:[entry],coverage:{sources:{status:"reviewed_complete",uuids:[uuid]}}};
@@ -70,7 +70,7 @@ test("missing prepared values are not defaulted to zero; exact native values ret
 
 test("declared parity requires exact current raw source, 2024 and the four spell books, never certifies content",()=>{
   const a={type:"character",items:[{_id:"aaaaaaaaaaaaaaaa",type:"class",_stats:{compendiumSource:uuid},
-    system:{identifier:"fighter",levels:1,source:{rules:"2024"},advancement:[{_id:"synthetic",type:"HitPoints",level:1,value:{1:"max"}}]}}]};
+    system:{identifier:"fighter",levels:1,source:{rules:"2024"},advancement:[{_id:"SSSSSSSSSSSSSSSS",type:"HitPoints",level:1,value:{1:"max"}}]}}]};
   const raw={_id:"abcdefghijklmnop",type:"class",system:{identifier:"fighter",source:{rules:"2024"}}};
   const sourceMode="native-declared",sources=new Map([[uuid,raw]]);
   assert.deepEqual(documents(a,null,sources,{sourceMode}),[doc]);
@@ -86,4 +86,21 @@ test("declared parity requires exact current raw source, 2024 and the four spell
   assert.equal(documents(a,null,sources,{sourceMode}).length,2);
   rawSpell.system.source.book="WoW";
   assert.throws(()=>documents(a,null,sources,{sourceMode}),/spell declaration/);
+});
+
+
+test("qualification canonicalization observes indexed native advancements and rejects lost identities",()=>{
+  const aid="A".repeat(16),adv={_id:"S".repeat(16),type:"HitPoints",level:1,value:{1:"max"}};
+  const actor={_id:aid,type:"character",items:[{_id:"I".repeat(16),type:"class",_stats:{compendiumSource:uuid},system:{source:{rules:"2024"},identifier:"fighter",levels:1,advancement:[adv]}}]};
+  const sourceMode="native-declared",sources=new Map([[uuid,{_id:uuid.split(".").at(-1),type:"class",system:{identifier:"fighter",source:{rules:"2024"}}}]]);
+  const run=a=>documents(a,null,sources,{sourceMode});const expected=run(actor);
+  for(const value of [{[adv._id]:adv},{"0":adv}]){
+    const copy=structuredClone(actor);copy.items[0].system.advancement=value;assert.deepEqual(run(copy),expected);
+  }
+  for(const value of [{["Z".repeat(16)]:adv},{"1":adv},[adv,adv],[{...adv,value:undefined,_id:"bad"}]]){
+    const copy=structuredClone(actor);copy.items[0].system.advancement=value;assert.throws(()=>run(copy),/Advancement evidence/);
+  }
+  const same=structuredClone(actor);same.items[0].system.advancement[0].value={own:"Actor."+aid+".Item."+"I".repeat(16),other:"Actor."+"X".repeat(16)+".Item."+"I".repeat(16)};
+  assert.deepEqual(run(same)[0].advancements[0].value,{own:uuid,other:"Actor."+"X".repeat(16)+".Item."+"I".repeat(16)});
+  same.items[0].system.advancement[0].value={["I".repeat(16)]:1,[uuid]:2};assert.throws(()=>run(same),/Ambiguous normalized/);
 });

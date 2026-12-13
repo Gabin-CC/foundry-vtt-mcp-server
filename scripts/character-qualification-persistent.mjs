@@ -90,7 +90,17 @@ export function persistentCharacterEvidence(raw){
       state:normalize(pick(s,["uses","activities","quantity","equipped","attuned","attunement","identified","currency","prepared","method"]))};
   }));
   const s=raw.system;
-  return canonical({actor_effects:effects(raw.effects),items,actor_state:normalize({
+  // A prepared LocalDocumentField fallback may conceal a missing persistent
+  // pointer. Verify each stored link is to an exact owned document of its type.
+  const origin_links={};
+  for(const [field,type] of [["race","race"],["background","background"],["originalClass","class"]]){
+    const owned=raw.items.filter(i=>i.type===type), id=s.details?.[field];
+    if(type!=="class"&&owned.length>1)fail();
+    if(!owned.length){if(id!=null&&id!=="")fail();origin_links[field]=null;continue;}
+    if(!ID.test(id??"")||!owned.some(i=>i._id===id))fail();
+    origin_links[field]=itemRef(id);
+  }
+  return canonical({actor_effects:effects(raw.effects),items,origin_links,actor_state:normalize({
     hp:pick(s.attributes?.hp??{},["value","temp","tempmax","max"]),
     spells:s.spells??null,resources:s.resources??null,currency:s.currency??null,
     exhaustion:s.attributes?.exhaustion??null,death:s.attributes?.death??null
@@ -98,11 +108,13 @@ export function persistentCharacterEvidence(raw){
 }
 export function comparePersistentCharacterEvidence(actual,reference){
   if(!obj(actual)||!obj(reference)||!Array.isArray(actual.actor_effects)||!Array.isArray(reference.actor_effects)||
-     !Array.isArray(actual.items)||!Array.isArray(reference.items)||!obj(actual.actor_state)||!obj(reference.actor_state))
+     !Array.isArray(actual.items)||!Array.isArray(reference.items)||!obj(actual.actor_state)||!obj(reference.actor_state)||
+     !obj(actual.origin_links)||!obj(reference.origin_links))
     return {status:"BLOCKED",reasons:["missing_persistent_parity_evidence"]};
   const reasons=[];
   if(!equal(actual.actor_effects,reference.actor_effects))reasons.push("persistent_actor_effects_differ");
   if(!equal(actual.items,reference.items))reasons.push("persistent_item_effects_containment_or_state_differ");
   if(!equal(actual.actor_state,reference.actor_state))reasons.push("persistent_actor_resources_differ");
+  if(!equal(actual.origin_links,reference.origin_links))reasons.push("persistent_origin_links_differ");
   return {status:reasons.length?"FAIL":"PASS",reasons};
 }

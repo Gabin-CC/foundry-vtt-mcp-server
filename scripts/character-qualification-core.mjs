@@ -2,6 +2,7 @@
 import {isDeepStrictEqual as equal} from "node:util";
 import {spellBookDeclaration} from "../native-client/rules-admission.mjs";
 import {exactOwnedRef} from "../native-client/source-policy.mjs";
+import {rawAdvancementShape} from "../native-client/raw-advancement-shape.mjs";
 import {rawItemDigest,liveItemProjection} from "../native-client/workspace-proof-preflight.mjs";
 export const CLASSES=["artificer","barbarian","bard","cleric","druid","fighter","monk","paladin","ranger","rogue","sorcerer","warlock","wizard"];
 export const ABILITIES=["str","dex","con","int","wis","cha"];
@@ -146,21 +147,34 @@ export function documents(raw,catalogue,sources,{sourceMode="certified"}={}){
   const counts=new Map(), byId=new Map();
   for(const i of raw.items){
     const u=i._stats?.compendiumSource;
-    if(!UUID.test(u??"")||!ID.test(i._id??""))throw Error("Missing exact item provenance");
+    if(!UUID.test(u??"")||exactOwnedRef(i)!==u||!ID.test(i._id??"")||byId.has(i._id))throw Error("Missing or ambiguous exact item provenance");
     counts.set(u,(counts.get(u)||0)+1);byId.set(i._id,u);
     if(i.system?.source?.rules!=="2024")throw Object.assign(Error("Embedded edition not verified"),{failure:i.system?.source?.rules==="2014"});
   }
   const ref=x=>{
     if(typeof x!=="string")return x;
-    const id=x.match(/^Actor\.[A-Za-z0-9]{16}\.Item\.([A-Za-z0-9]{16})$/)?.[1]??x;
-    if(!byId.has(id))return x;
+    const absolute=x.match(/^Actor\.([A-Za-z0-9]{16})\.Item\.([A-Za-z0-9]{16})$/);
+    if(absolute&&absolute[1]!==raw._id)return x;
+    const relative=x.match(/^\.Item\.([A-Za-z0-9]{16})$/);
+    const id=absolute?.[2]??relative?.[1]??x;
+    if(!byId.has(id)){
+      if(absolute||relative)throw Error("Unresolved embedded advancement reference");
+      return x;
+    }
     const u=byId.get(id);if(counts.get(u)!==1)throw Error("Ambiguous embedded advancement reference");return u;
   };
-  const normalize=x=>Array.isArray(x)?x.map(normalize):obj(x)?Object.fromEntries(Object.entries(x).map(([k,v])=>[ref(k),normalize(v)])):ref(x);
+  function normalize(x){
+    if(Array.isArray(x))return x.map(normalize);
+    if(!obj(x))return ref(x);
+    const entries=Object.entries(x).map(([k,v])=>[ref(k),normalize(v)]);
+    if(new Set(entries.map(([k])=>k)).size!==entries.length)throw Error("Ambiguous normalized advancement reference");
+    return Object.fromEntries(entries);
+  }
   const items=raw.items.map(i=>{
-    const s=i.system??{}, a=s.advancement??[];
-    if(!Array.isArray(a)||a.some(v=>!v._id||!v.type||!Object.hasOwn(v,"value")))throw Error("Advancement evidence incomplete");
-    if(["class","race","background","subclass"].includes(i.type)&&!Array.isArray(s.advancement))throw Error("Origin advancement evidence missing");
+    const s=i.system??{}, rawAdv=rawAdvancementShape(s.advancement);
+    if(rawAdv.shape==="absent"&&["class","race","background","subclass"].includes(i.type))throw Error("Origin advancement evidence missing");
+    const a=rawAdv.shape==="absent"?[]:rawAdv.entries;
+    if(!a||a.some(v=>!obj(v)||!ID.test(v._id??"")||typeof v.type!=="string"||!v.type||!Object.hasOwn(v,"value"))||new Set(a.map(v=>v._id)).size!==a.length)throw Error("Advancement evidence incomplete or ambiguous");
     return {uuid:byId.get(i._id),type:i.type,edition:s.source.rules,
       ...(i.type==="class"?{identifier:s.identifier,levels:s.levels}:{}),
       ...(i.type==="spell"?{level:s.level,prepared:s.prepared,method:s.method}:{}),
