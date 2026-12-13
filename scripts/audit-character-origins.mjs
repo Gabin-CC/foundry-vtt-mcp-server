@@ -5,6 +5,7 @@ import {readFile,stat,open} from "node:fs/promises";
 import {createHash} from "node:crypto";
 import {resolve,dirname} from "node:path";
 import {pathToFileURL} from "node:url";
+import {rawAdvancementShape} from "../native-client/raw-advancement-shape.mjs";
 const ID=/^[A-Za-z0-9]{16}$/;
 const PACK=/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const UUID=/^Compendium\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.Item\.[A-Za-z0-9]{16}$/;
@@ -53,15 +54,15 @@ function observation(ref,index,kind,optional=false){
   return {kind,optional,uuid:ref,status:"NOT_IN_SUPPLIED_EXPORTS"};
 }
 function origin(uuid,d,index){
-  const raw=d.system.advancement;
+  const raw=rawAdvancementShape(d.system.advancement), entries=raw.entries;
   const types=counter(),dependencies=[],problems=counter();
   let model;
-  if(raw===undefined||raw===null)model="RAW_ADVANCEMENTS_ABSENT";
-  else if(!Array.isArray(raw))model="RAW_ADVANCEMENTS_MALFORMED";
-  else if(!raw.length)model="RAW_ADVANCEMENTS_EMPTY";
+  if(raw.shape==="absent")model="RAW_ADVANCEMENTS_ABSENT";
+  else if(!entries){model="RAW_ADVANCEMENTS_MALFORMED";add(problems,"malformed_advancement_index");}
+  else if(!entries.length)model="RAW_ADVANCEMENTS_EMPTY";
   else{
     const ids=new Set();
-    for(const a of raw){
+    for(const a of entries){
       if(!obj(a)||!ID.test(a._id??"")||ids.has(a._id)||!obj(a.configuration)||typeof a.type!=="string"){
         add(problems,"malformed_advancement");continue;
       }
@@ -99,7 +100,7 @@ function origin(uuid,d,index){
   }
   const hasImporterMetadata=obj(d.flags?.plutonium)&&Object.keys(d.flags.plutonium).length>0;
   const correction=d.flags?.vecna?.custom?.remplace;
-  return {uuid,type:d.type,edition:edition(d),raw_model:model,raw_advancement_count:Array.isArray(raw)?raw.length:null,
+  return {uuid,type:d.type,edition:edition(d),raw_model:model,raw_advancement_shape:raw.shape,raw_advancement_count:raw.count,
     advancement_types:types,raw_equipment_count:Array.isArray(eq)?eq.length:null,equipment_types:equipmentTypes,problems,
     importer_metadata_present:hasImporterMetadata,correction_claim_present:typeof correction==="string"&&correction.length>0,
     importer_dependency:"UNVERIFIED",mechanical_completeness:"UNVERIFIED",correction_equivalence:"UNVERIFIED",
@@ -107,12 +108,12 @@ function origin(uuid,d,index){
 }
 export function auditOriginExports(exports){
   const {index,packs}=indexExports(exports), rows=[];
-  const byType=counter(),byEdition=counter(),byModel=counter(),byDependency=counter(),byAdvancement=counter(),byProblem=counter();
+  const byType=counter(),byEdition=counter(),byModel=counter(),byDependency=counter(),byAdvancement=counter(),byProblem=counter(),byShape=counter();
   let importerMetadata=0,correctionClaims=0;
   for(const [uuid,d] of index){
     if(!ORIGINS.has(d.type))continue;
     const r=origin(uuid,d,index);rows.push(r);
-    add(byType,r.type);add(byEdition,r.edition);add(byModel,r.raw_model);
+    add(byType,r.type);add(byEdition,r.edition);add(byModel,r.raw_model);add(byShape,r.raw_advancement_shape);
     if(r.importer_metadata_present)importerMetadata++;
     if(r.correction_claim_present)correctionClaims++;
     for(const dep of r.dependencies)add(byDependency,dep.status);
@@ -121,7 +122,7 @@ export function auditOriginExports(exports){
   }
   rows.sort((a,b)=>a.uuid.localeCompare(b.uuid));
   return {format:"native-character-origin-audit-result-v1",scope:"OPERATOR_SUPPLIED_TYPED_EXPORTS_ONLY",certification:"NOT_CLAIMED",
-    aggregate:{packs:packs.size,items:index.size,origins:rows.length,byType,byEdition,byModel,byDependency,byAdvancement,byProblem,importerMetadata,correctionClaims},
+    aggregate:{packs:packs.size,items:index.size,origins:rows.length,byType,byEdition,byModel,byDependency,byAdvancement,byProblem,byShape,importerMetadata,correctionClaims},
     private_rows:rows};
 }
 export async function auditPrivateManifest(manifestPath,outputPath){

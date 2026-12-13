@@ -314,3 +314,12 @@ test("choice ownership distinguishes exact UUID, repeatability and an identifier
   const distinct=annotateChoiceOwnership({uuid:b,identifier:"synthetic"},actor);
   assert.equal(distinct.matching_identifier_owned,true);assert.equal(distinct.owned,undefined);
 });
+
+
+test("native origin readiness separates raw indexed shape and actual prepared model",async()=>{
+  const {originAdvancementReadiness}=await import("../native-client/origin-readiness.mjs");
+  const id="A".repeat(16),doc={_source:{system:{advancement:{[id]:{_id:id,type:"Trait"}}}},system:{advancement:new Map()}};
+  const r=originAdvancementReadiness(doc);assert.equal(r.raw_shape,"id_index");assert.equal(r.raw_count,1);
+  assert.equal(r.native_count,0);assert.equal(r.direct_drop,"NOT_QUALIFIED");assert.equal(r.importer_dependency,"UNVERIFIED");
+  doc._source.system.advancement[id]._id="B".repeat(16);assert.equal(originAdvancementReadiness(doc).raw_shape,"id_index_identity_mismatch");
+});

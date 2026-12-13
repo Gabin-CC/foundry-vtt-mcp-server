@@ -161,3 +161,23 @@ test("stream accepts only explicitly correlated acknowledged native boot-only re
   for(const value of [{outcome:"uncertain"},{status:"partial"},{native_completion:{requires_reconciliation:true}}])assert.throws(()=>assertReadReceipt({},value,read));
   assert.throws(()=>assertReceipt(response(receipt),{status:"committed",native_completion:{requires_reconciliation:false}},id));
 });
+
+
+test("offline origin inventory distinguishes indexed and empty export forms without fabricating IDs",()=>{
+  const input=exportFixture();
+  const [,b,c]=input[0].documents;
+  b.system.advancement=Object.fromEntries(b.system.advancement.map(a=>[a._id,a]));
+  c.system.advancement=Object.fromEntries(c.system.advancement.map((a,i)=>[String(i),a]));
+  input[0].documents[0].system.advancement={};
+  const result=auditOriginExports(input);
+  assert.equal(result.aggregate.byShape.id_index,1);assert.equal(result.aggregate.byShape.numeric_index,1);
+  assert.equal(result.aggregate.byShape.empty_object,1);assert.equal(result.aggregate.byShape.array,1);
+  assert.equal(result.aggregate.byModel.RAW_ADVANCEMENTS_PRESENT,1);assert.equal(result.aggregate.byModel.RAW_ADVANCEMENTS_LIMITED,1);
+  assert.equal(result.aggregate.byDependency.EXACT_TARGET_IN_EXPORT,1);assert.equal(result.aggregate.byDependency.NOT_IN_SUPPLIED_EXPORTS,2);
+  const key=Object.keys(b.system.advancement)[0];b.system.advancement[key]._id="Z".repeat(16);
+  const wrong=auditOriginExports(input);assert.equal(wrong.aggregate.byShape.id_index_identity_mismatch,1);
+  assert.equal(wrong.aggregate.byModel.RAW_ADVANCEMENTS_MALFORMED,1);
+  c.system.advancement={"1":c.system.advancement["0"]};
+  const sparse=auditOriginExports(input);assert.equal(sparse.aggregate.byShape.malformed_index,1);
+  assert.ok(sparse.private_rows.every(row=>row.live_native_model==="NOT_RUN"&&row.correction_equivalence==="UNVERIFIED"));
+});

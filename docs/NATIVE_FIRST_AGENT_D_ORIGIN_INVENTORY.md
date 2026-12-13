@@ -23,3 +23,7 @@ Interpretation:
 - No book allowlist on origins; this is not B's spell policy or workspace certification converter. No automatic selection of same-name/identifier alternatives, no code mutation. A can use aggregate counters and retain precise gaps privately to choose real synthetic Fighter fixture sources for G3. All real runtime tests remain NOT RUN.
 
 The script is tested with synthetic typed exports, malformed identity, duplicate packs, wrong hash, private non-overwriting output, and independent missing alternatives. It is not a replacement for the existing converter or A's actual archive audit.
+
+## Indexed advancement storage follow-up
+
+Operator aggregate from the actual 29 exports: 360 origin documents, of which 219 contain indexed objects (1,097 advancements), 106 are empty, and 35 use arrays (381 advancements). The initial audit recognized arrays only; that is a limitation of the earlier report, not a deficiency of the installed content. This patch observes arrays, empty objects, contiguous numeric index objects and ID-keyed objects, with exact key/document identity checks. Mixed/sparse indexes and key/ID mismatches are separately reported; no missing IDs are manufactured. The raw shape and count remain separate from the actual native model. Operator must rerun the hash-verified audit on the archive; no actual new counts claimed from this patch.

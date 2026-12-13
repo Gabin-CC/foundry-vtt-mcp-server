@@ -3,8 +3,9 @@
 // steps exist, otherwise onDropCreate and the ordinary document lifecycle.
 // An empty advancement collection alone proves neither missing mechanics nor
 // dependency on Plutonium. Do not equate exact source names or correction flags.
+import {rawAdvancementShape} from "./raw-advancement-shape.mjs";
 export function originAdvancementReadiness(doc) {
-  const raw = doc?._source?.system?.advancement;
+  const raw = rawAdvancementShape(doc?._source?.system?.advancement);
   const collection = doc?.system?.advancement;
   const entries = typeof collection?.values === "function" ? [...collection.values()] : null;
   const types = entries?.map(a => a.constructor?.typeName ?? "unknown") ?? [];
@@ -13,7 +14,7 @@ export function originAdvancementReadiness(doc) {
   return {
     uuid: doc?.uuid ?? null, type: doc?.type ?? null,
     native_model: state, native_count: entries?.length ?? null, native_types: [...new Set(types)].sort(),
-    raw_count: Array.isArray(raw) ? raw.length : null,
+    raw_count: raw.count, raw_shape:raw.shape,
     importer_dependency: "UNVERIFIED", mechanical_completeness: "UNVERIFIED",
     correction_equivalence: "UNVERIFIED",
     direct_drop: state === "no_native_advancements" ? "NOT_QUALIFIED" : "NOT_EVALUATED"
