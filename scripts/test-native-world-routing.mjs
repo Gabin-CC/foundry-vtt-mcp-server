@@ -199,6 +199,12 @@ test("declared inventory candidate and preview omit legacy book gate without gra
    const result=await dispatchNativeWorld(fs,fs,preview,{guard,invoke:()=>assert.fail("preview must not invoke worker")});
    assert.equal(result.status,"preview");assert.equal(result.source_certified,false);assert.equal(result.pret,false);
    assert.equal(result.articles[0].uuid,uuid);assert.equal(result.scope,"parent_metadata_only_native_admission_required");
+   const response=await handleTool(fs,{name:"give_loot",arguments:args},{profile:"legacy"});
+   assert.notEqual(response.isError,true,response.content?.[0]?.text);
+   assert.match(response.content[0].text,/parent_metadata_only_native_admission_required/);
+   const otherWorld={...fs,world:{...fs.world,id:"other-world"}};
+   const denied=await handleTool(otherWorld,{name:"give_loot",arguments:args},{profile:"legacy"});
+   assert.equal(denied.isError,true);assert.match(denied.content[0].text,/staging unavailable/);
    assert.deepEqual(await planNativePublicWorld(fs,"give_loot",{...args,apply:true}),
      {domain:"import",request:{operation:"inventory",sourceUuid:uuid,actorId:actor._id}});
    await assert.rejects(planInventoryAcquisition(fs,actor,[{uuid}]),/Source book is unverified/);
