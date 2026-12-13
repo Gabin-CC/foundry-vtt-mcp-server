@@ -31,11 +31,16 @@ export async function planRestPreparation(actor,requested,{runtime=globalThis.ga
    max:c.system?.spellcasting?.preparation?.max,value:c.system?.spellcasting?.preparation?.value
  })).sort((a,b)=>a.id.localeCompare(b.id));
  const before=nativeValueDigest(counts());
+ const ordinaryPeers=(classId,item)=>Array.from(actor.items).map(row=>Array.isArray(row)?row[1]:row).filter(other=>
+   other.type==="spell"&&!lineage(other)&&other.system?.sourceItem==="class:"+classId&&
+   (exactOwnedRef(other)===exactOwnedRef(item)||other.system?.identifier===item.system?.identifier));
+ const unique=(classId,item)=>{const peers=ordinaryPeers(classId,item);return peers.length===1&&peers[0]===item;};
  const current=()=>permission()&&nativeValueDigest(counts())===before&&
-   targets.every(({item,raw,context})=>actor.items.get(item.id)===item&&owner(item)&&
-     spellContext(item)===context&&nativeValueDigest(item._source)===raw)&&
+   targets.every(({item,raw,context,classId})=>actor.items.get(item.id)===item&&owner(item)&&
+     unique(classId,item)&&spellContext(item)===context&&nativeValueDigest(item._source)===raw)&&
    classes.every(({cls,raw,id,uuid})=>actor.items.get(cls.id)===cls&&
-     actor.spellcastingClasses?.[id]===cls&&owner(cls)&&exactOwnedRef(cls)===uuid&&nativeValueDigest(cls._source)===raw);
+     actor.spellcastingClasses?.[id]===cls&&owner(cls)&&exactOwnedRef(cls)===uuid&&nativeValueDigest(cls._source)===raw&&
+     cls._source?.system?.source?.rules==="2024"&&cls.system?.source?.rules==="2024");
  for(const [id,on] of pairs.sort(([a],[b])=>a.localeCompare(b))){
    const item=actor.items.get(id),s=item?.system,raw=item?._source?.system;
    if(!item||item.type!=="spell"||!owner(item)||!s||!raw||lineage(item)||
@@ -49,11 +54,13 @@ export async function planRestPreparation(actor,requested,{runtime=globalThis.ga
    const cls=actor.spellcastingClasses?.[classId];
    if(!cls||cls.type!=="class"||!owner(cls)||actor.items.get(cls.id)!==cls||
       cls.system?.identifier!==classId||cls._source?.system?.identifier!==classId||
-      !Number.isInteger(cls.system?.levels)||cls.system.levels<1)refuse();
+      cls._source?.system?.source?.rules!=="2024"||cls.system?.source?.rules!=="2024"||
+      !Number.isInteger(cls.system?.levels)||cls.system.levels<1||cls._source?.system?.levels!==cls.system.levels)refuse();
    // Capture this target before the first awaited class admission.
    const uuid=exactOwnedRef(item);
    if(!uuid)refuse();
-   targets.push({item,raw:nativeValueDigest(item._source),context:spellContext(item)});
+   if(!unique(classId,item))refuse();
+   targets.push({item,raw:nativeValueDigest(item._source),context:spellContext(item),classId});
    let group=groups.get(classId);
    if(!group){
      const fact=nativeSpellClassFacts(actor,classId,cls,{registry,models:config.DND5E.spellcasting});
@@ -71,10 +78,7 @@ export async function planRestPreparation(actor,requested,{runtime=globalThis.ga
    }
    if(s.method!=="spell"||checkClassSpell({uuid,level:s.level,list:group.list,maxLevel:group.maxLevel}).blocking)refuse();
    // Multiple copies or aliases of one ordinary class spell are ambiguous.
-   const peers=Array.from(actor.items).map(row=>Array.isArray(row)?row[1]:row).filter(other=>
-     other.type==="spell"&&!lineage(other)&&other.system?.sourceItem==="class:"+classId&&
-     (exactOwnedRef(other)===uuid||other.system?.identifier===s.identifier));
-   if(peers.length!==1||peers[0]!==item)refuse();
+   if(!unique(classId,item))refuse();
    const proof=await check(item,user,resolve,"spells");
    if(proof.blocking||!current())refuse();
    const after=on?prepared:unprepared;
@@ -114,10 +118,15 @@ export async function restWithPreparation(actor,type,apply,options,requested,dep
  const post=await planRestPreparation(actor,requested,dependencies);
  if(!stillCaller()||post.fingerprint!==pre.fingerprint||!post.current())
    throw Error("Native rest completed; spell preparation plan changed. Inspect Foundry before retrying");
- await actor.updateEmbeddedDocuments("Item",post.updates);
+ const updated=await actor.updateEmbeddedDocuments("Item",post.updates);
+ if(!Array.isArray(updated)||updated.length!==post.updates.length||
+    new Set(updated.map(item=>item.id)).size!==post.updates.length||
+    post.rows.some(row=>!updated.some(item=>item.id===row.id)))
+   throw Error("Native rest completed; spell preparation acknowledgement incomplete. Inspect Foundry before retrying");
  if(!stillCaller()||post.rows.some(row=>{
      const item=actor.items.get(row.id);
-     return !item||item.parent!==actor||!item.isOwner||exactOwnedRef(item)!==row.uuid||
+     return !item||item.parent!==actor||!item.isOwner||
+       (typeof item.testUserPermission==="function"&&!item.testUserPermission(user,"OWNER"))||exactOwnedRef(item)!==row.uuid||
        item.system?.identifier!==row.identifier||item.system?.sourceItem!=="class:"+row.class||
        item.system?.prepared!==row.after||item._source?.system?.prepared!==row.after;
    })||

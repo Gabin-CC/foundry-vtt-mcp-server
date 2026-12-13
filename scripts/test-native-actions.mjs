@@ -462,7 +462,7 @@ test("same-call native rest preparation uses observed completion and exact class
  const classId="EEEEEEEEEEEEEEEE",classUuid="Compendium.synthetic.classes.Item."+classId;
  const build=(kind="wizard")=>{
    const cls={id:classId,type:"class",isOwner:true,_stats:{compendiumSource:classUuid},
-      _source:{system:{identifier:kind,levels:3}},system:{identifier:kind,levels:3,spellcasting:{type:"spell",preparation:{value:2,max:2}}}};
+      _source:{system:{identifier:kind,levels:3,source:{rules:"2024"}}},system:{identifier:kind,levels:3,source:{rules:"2024"},spellcasting:{type:"spell",preparation:{value:2,max:2}}}};
    const spells=ids.map((id,i)=>{const s={sourceItem:"class:"+kind,identifier:"spell-"+i,method:"spell",level:1,prepared:i<2?1:0};
      return {id,type:"spell",isOwner:true,_stats:{compendiumSource:refs[i]},_source:{system:{...s}},system:{...s,classIdentifier:kind,canPrepare:true,countsPrepared:i<2}};});
    const actor={type:"character",items:new Map([[classId,cls],...spells.map(s=>[s.id,s])]),spellcastingClasses:{[kind]:cls},canUserModify:u=>u===user};
@@ -475,7 +475,7 @@ test("same-call native rest preparation uses observed completion and exact class
      const c={system:{spellcasting:{preparation:{value:2,max:2}}}};
      return {items:new Map(cloned.map(s=>[s.id,s])),spellcastingClasses:{[kind]:c},reset(){c.system.spellcasting.preparation.value=cloned.filter(s=>s.prepared===1).length;}};
    };
-   actor.updateEmbeddedDocuments=async (type,updates)=>{writes++;for(const row of updates){const s=actor.items.get(row._id);s.system.prepared=row["system.prepared"];s.system.countsPrepared=s.system.prepared===1;s._source.system.prepared=s.system.prepared;}};
+   actor.updateEmbeddedDocuments=async (type,updates)=>{writes++;return updates.map(row=>{const s=actor.items.get(row._id);s.system.prepared=row["system.prepared"];s.system.countsPrepared=s.system.prepared===1;s._source.system.prepared=s.system.prepared;return s;});};
    const deps={runtime,config,registry,hooks,resolve:async()=>null,check:async()=>({blocking:false})};
    return {actor,spells,cls,deps,counts:()=>({writes,rests,hooks:hs.size}),noCompletion:()=>completed=false,after:fn=>afterRest=fn};
  };
@@ -501,4 +501,10 @@ test("same-call native rest preparation uses observed completion and exact class
  await assert.rejects(planRestPreparation(f.actor,swap,f.deps));
  f=build();f.deps.check=async(item)=>{if(item===f.cls)f.spells[0].system.prepared=0;return {blocking:false};};
  await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();f.cls._source.system.source.rules="2014";
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();f.deps.check=async(item)=>{if(item.id===ids[2]){const other=f.spells[0];other.system.identifier=f.spells[2].system.identifier;}return {blocking:false};};
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();f.actor.updateEmbeddedDocuments=async()=>[];
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps),/acknowledgement incomplete/);assert.deepEqual(f.counts(),{writes:0,rests:1,hooks:0});
 });
