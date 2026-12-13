@@ -113,6 +113,10 @@ async function runAdvancementStage({ actorId, itemId, sourceUuid, level, choices
   const result = await session.run(() => manager.render(true));
   if(learning&&result.status==="preview"){
     if(!learningPlan||!learningPlan.current())return {status:"invalid_decision",errors:["native_wizard_learning_preview_unverified"]};
+    if(learningPlan.status==="decision_required"||learningPlan.status==="incomplete")
+      return {...result,status:learningPlan.status,wizard_learning:{status:learningPlan.status,level,
+        max_spell_level:learningPlan.maxLevel,count:2,options:learningPlan.options,notes:learningPlan.notes,
+        decision:"Set learn_spells to two exact offered UUIDs and retain all advancement decisions."}};
     result.wizard_learning={status:"preview",level,max_spell_level:learningPlan.maxLevel,learned:learningPlan.rows,fingerprint:learningPlan.fingerprint,prepared:false};
   }
   if(learning&&result.status==="committed"){

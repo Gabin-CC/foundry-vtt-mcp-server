@@ -5,6 +5,7 @@
 import {nativeSpellClassFacts,checkClassSpell} from "./rules-spells.mjs";
 import {checkRuntimeSource,checkRuntimeOwned,exactOwnedRef} from "./source-policy.mjs";
 import {nativeValueDigest} from "./native-projection-values.mjs";
+import {collectSpellSourceOptions,spellDiscoveryIssues} from "./spellbook.mjs";
 
 const UUID=/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9_-]+$/;
 const fail=()=>{throw Error("Native Wizard level learning context unverified");};
@@ -19,8 +20,9 @@ export function validateWizardLearningChoices(choices){
 
 export function createWizardLearningContext(actor,itemId,level,choices,{runtime=globalThis.game,config=globalThis.CONFIG,
  registry=globalThis.dnd5e?.registry?.spellLists,resolve=globalThis.fromUuid,
- checkSource=checkRuntimeSource,checkOwned=checkRuntimeOwned}={}){
- const selected=validateWizardLearningChoices(choices),user=runtime?.user,role=user?.role,actorId=actor?.id;
+ checkSource=checkRuntimeSource,checkOwned=checkRuntimeOwned,discover=collectSpellSourceOptions}={}){
+ const selected=Array.isArray(choices)&&choices.length===0?[]:validateWizardLearningChoices(choices),
+   user=runtime?.user,role=user?.role,actorId=actor?.id;
  const unprepared=config?.DND5E?.spellPreparationStates?.unprepared?.value;
  const permitted=()=>!!user&&runtime.user===user&&user.role===role&&actor?.id===actorId&&
    runtime.actors?.get?.(actorId)===actor&&actor.canUserModify?.(user,"update");
@@ -68,7 +70,7 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
       fact.sc?.type!=="spell"||!Number.isInteger(fact.maxLevel)||fact.maxLevel<1||fact.maxLevel>9||
       !fact.list?.uuids)fail();
    return {cls,fact,fingerprint:nativeValueDigest({classUuid,level,maxLevel:fact.maxLevel,
-     refs:[...new Set(fact.list.uuids)].sort()})};
+     refs:[...new Set(fact.list.uuids)].sort(),identifiers:[...new Set(fact.list.identifiers??[])].sort()})};
  };
  async function plan(target,{after=false}={}){
    if(!permitted()||after!==(target===actor))fail();
@@ -85,6 +87,23 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
    if(!unchanged())fail();
    const classProof=await checkOwned(basis,user,resolve,"sources");
    if(classProof.blocking||!unchanged())fail();
+   // Reuse the native spellbook discovery rules for BOTH options and direct
+   // exact choices. A contradictory occurrence cannot be bypassed by UUID.
+   const discovery=await discover(state.fact.list,{runtime,resolve});
+   if(!unchanged())fail();
+   const issues=spellDiscoveryIssues(discovery,{maxLevel:state.fact.maxLevel});
+   if(issues.blocking)fail();
+   const options=[...discovery.candidates.values()].filter(doc=>
+     doc.system?.level>=1&&doc.system.level<=state.fact.maxLevel&&
+     !initial.some(row=>row.uuid===doc.uuid||row.identifier===doc.system.identifier))
+     .map(doc=>({uuid:doc.uuid,identifier:doc.system.identifier,name:doc.name,level:doc.system.level}))
+     .sort((a,b)=>a.level-b.level||a.identifier.localeCompare(b.identifier));
+   if(selected.length===0){
+     if(after)fail();
+     return {status:options.length<2?"incomplete":"decision_required",options,count:2,
+       notes:issues.notes??[],maxLevel:state.fact.maxLevel,current:unchanged};
+   }
+   if(selected.some(uuid=>!options.some(option=>option.uuid===uuid)))fail();
    for(const uuid of selected){
      const doc=await resolve(uuid);
      if(!unchanged()||!doc||doc.uuid!==uuid||doc.type!=="spell"||!doc.testUserPermission?.(user,"OBSERVER")||
@@ -108,7 +127,7 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
  async function applyAfterCompletion(expected){
    // No externally supplied event or token. Called only by the advancement
    // orchestrator after its exact native session reports committed.
-   if(used||typeof expected!=="string"||!expected||previewed!==expected)fail();used=true;
+   if(used||selected.length!==2||typeof expected!=="string"||!expected||previewed!==expected)fail();used=true;
    const post=await plan(actor,{after:true});
    if(post.fingerprint!==expected||!post.current())fail();
    const data=post.sources.map(({doc,uuid})=>{

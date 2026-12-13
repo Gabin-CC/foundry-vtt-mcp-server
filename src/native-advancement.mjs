@@ -204,9 +204,10 @@ export async function nativeAdvancement(session, args, actor, itemId, {learnSpel
   }
   if (args.apply !== undefined && typeof args.apply !== "boolean") throw new Error("apply must be a boolean");
   if(learnSpells!==undefined&&(!itemId||!args.item||args.source||
-      !Array.isArray(learnSpells)||learnSpells.length!==2||new Set(learnSpells).size!==2||
+      !Array.isArray(learnSpells)||!(learnSpells.length===2||learnSpells.length===0&&args.apply!==true)||
+      new Set(learnSpells).size!==learnSpells.length||
       learnSpells.some(u=>typeof u!=="string"||!/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9_-]+$/.test(u))))
-    throw Error("learn_spells requires exactly two distinct compendium Item UUIDs and an owned class");
+    throw Error("learn_spells requires an owned class and two distinct compendium Item UUIDs (or [] for preview options)");
   return runNative(session, { kind: "advancement", actorId: actor._id, sourceUuid: uuid, itemId, choices: args.choices, apply: args.apply === true, level: args.level,
     ...(learnSpells!==undefined?{learnSpells}:{}),...recovery });
 }

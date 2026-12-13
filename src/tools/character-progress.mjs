@@ -24,9 +24,10 @@ export async function runCharacterProgress({ fs, session, params, a }) {
       const args = { actor: actor._id, ...(item ? { item } : {}), ...(class_source ? { source: { uuid: class_source } } : {}),
         ...(item ? { level } : {}), choices, apply, ...(recover ? { choices_from: recover } : {}), ...(hp ? { hp } : {}) };
       if(learn_spells!==undefined&&(!owned||class_source||owned.system?.identifier!=="wizard"||
-         !Array.isArray(learn_spells)||learn_spells.length!==2||new Set(learn_spells).size!==2||
+         !Array.isArray(learn_spells)||!(learn_spells.length===2||learn_spells.length===0&&apply!==true)||
+         new Set(learn_spells).size!==learn_spells.length||
          learn_spells.some(u=>typeof u!=="string"||!/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9_-]+$/.test(u))))
-        throw Error("learn_spells requires exactly two distinct compendium Item UUIDs and an owned Wizard class");
+        throw Error("learn_spells requires an owned Wizard class and two distinct compendium Item UUIDs (or [] for preview options)");
       const result = await withActorSnapshot(fs, actor, "progress_actor", apply === true, () => nativeAdvancement(session, args, actor, owned?._id,{learnSpells:learn_spells}));
       if (result.status === "committed" && learn_spells===undefined && result.outcome!=="uncertain" && !result.native_completion?.requires_reconciliation) result.spellbook = await nativeSpellbook(session,
         { actor: actor._id, ...(recover ? { choices_from: recover } : {}) }, actor);

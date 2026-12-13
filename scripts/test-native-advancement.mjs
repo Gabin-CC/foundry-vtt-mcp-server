@@ -197,12 +197,22 @@ test("Wizard level learning only adds two unprepared exact spells after the same
      const created=data.map((raw,i)=>actor.add("new-"+i,raw._stats.compendiumSource,raw.system));
      return ackMode==="wrong"?[created[0],actor.itemTypes.spell[0]]:created;};
    const deps={runtime,config,registry,resolve:async uuid=>docs.find(d=>d.uuid===uuid),
+     discover:async()=>({candidates:new Map(docs.filter(d=>membership.has(d.uuid)).map(d=>[d.system.identifier,d])),
+       ambiguous:new Set(),unlinked:0,disagreement:0,unresolved:0,gaps:[],certified:false}),
      checkSource:async doc=>({blocking:doc._source.system.source.book!=="XPHB"}),checkOwned:async()=>({blocking:false})};
    const gain=()=>{const cls=actor.items.get(classId);cls.system.levels=3;cls._source.system.levels=3;};
    const context=(picked=choices)=>createWizardLearningContext(actor,classId,3,picked,deps);
    return {actor,clone,deps,membership,docs,runtime,context,gain,writes:()=>writes,wrongAck:()=>ackMode="wrong"};
  };
- let f=fixture(),ctx=f.context();
+ let f=fixture(),ctx=f.context([]);
+ const options=await ctx.plan(f.clone);
+ assert.equal(options.status,"decision_required");assert.equal(options.count,2);assert.equal(options.options.length,3);
+ assert.equal(options.options.some(o=>o.uuid===refs[0]),false);assert.equal(f.writes(),0);
+ f=fixture();f.membership.delete(refs[2]);f.membership.delete(refs[3]);
+ assert.equal((await f.context([]).plan(f.clone)).status,"incomplete");
+ f=fixture();f.deps.discover=async()=>({candidates:new Map(),ambiguous:new Set(["spell-1"]),unlinked:1,disagreement:0,unresolved:0,gaps:[{kind:"ambiguous",level:2}],certified:false});
+ await assert.rejects(f.context().plan(f.clone));assert.equal(f.writes(),0);
+ f=fixture();ctx=f.context();
  const preview=await ctx.plan(f.clone);
  assert.equal(preview.maxLevel,2);assert.equal(preview.rows.length,2);assert.equal(f.writes(),0);
  await assert.rejects(ctx.applyAfterCompletion(preview.fingerprint));assert.equal(f.writes(),0);
@@ -223,7 +233,6 @@ test("Wizard level learning only adds two unprepared exact spells after the same
  await assert.rejects(ctx.applyAfterCompletion(revoke.fingerprint));assert.equal(f.writes(),0);
  f=fixture();ctx=f.context();const wrong=await ctx.plan(f.clone);f.gain();f.wrongAck();
  await assert.rejects(ctx.applyAfterCompletion(wrong.fingerprint));assert.equal(f.writes(),1);
- f=fixture();ctx=f.context();f.deps.checkSource=async()=>({blocking:false}); // context captures function at creation
  f=fixture();f.deps.checkSource=async doc=>{if(doc.uuid===refs[2])f.runtime.actors.delete(f.actor.id);return {blocking:false};};
  await assert.rejects(f.context().plan(f.clone));assert.equal(f.writes(),0);
 });
