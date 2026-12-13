@@ -222,7 +222,7 @@ test("Spellbook: answered only when the source designates exactly the requested 
   assert.equal(recoverSpellbook({ ...prepared, class: "wizard" }, rec), undefined);
 });
 
-test("ambiguity: more owned items than a one-time choice asks is the player's; general feats fill improvements first", () => {
+test("ambiguity: later levels and general-feat preference cannot establish historical order", () => {
   DOCS["C.lucky"] = { type: "feat", name: "Chanceux", system: { identifier: "lucky" } };
   DOCS["C.skilled"] = { type: "feat", name: "Doué", system: { identifier: "skilled" } };
   DOCS["C.sniper"] = { type: "feat", name: "Incantateur d'élite", system: { identifier: "spell-sniper" } };
@@ -231,8 +231,69 @@ test("ambiguity: more owned items than a one-time choice asks is the player's; g
   const versatile = { type: "ItemChoice", level: 0, count: 1, spell_abilities: [], item: { type: "feat", identifier: "versatile" },
     pool: [{ uuid: "C.lucky", name: "Chanceux" }, { uuid: "C.skilled", name: "Doué" }] };
   assert.equal(recoverDecision(versatile, rec), undefined);
-  assert.deepEqual(recoverDecision({ ...versatile, more_later: true }, rec), { selected: ["C.lucky"] });
+  assert.equal(recoverDecision({ ...versatile, more_later: true }, rec), undefined);
   const asi = { type: "AbilityScoreImprovement", level: 4, fixed: {}, allow_feat: true, item: { type: "class", identifier: "warlock" },
     feats: [{ uuid: "C.skilled", name: "Doué" }, { uuid: "C.sniper", name: "Incantateur d'élite" }] };
-  assert.deepEqual(recoverDecision(asi, rec), { type: "feat", uuid: "C.sniper" });
+  assert.equal(recoverDecision(asi, rec), undefined);
+  assert.equal(recoverDecision({ ...asi, feats: [...asi.feats].reverse() }, rec), undefined);
+});
+
+test("conflicting historical HP, trait and size choices never pick the first record", () => {
+  const rec = recordFrom(sourceActor([
+    item("c1", "class", "Fighter", { identifier: "fighter" }, [
+      adv("HitPoints", { value: { 2: 5 } }), adv("HitPoints", { value: { 2: 7 } }),
+      adv("Trait", { level: 2, configuration: { mode: "default" }, value: { chosen: ["skills:ath"] } }),
+      adv("Trait", { level: 2, configuration: { mode: "default" }, value: { chosen: ["skills:prc"] } })
+    ]),
+    item("s1", "race", "Species", {}, [
+      adv("Size", { level: 0, value: { size: "sm" } }), adv("Size", { level: 0, value: { size: "med" } })
+    ])
+  ]));
+  assert.equal(recoverDecision(classStep("fighter", { type: "HitPoints", level: 2, faces: 10 }), rec, { hp: "avg" }), undefined);
+  assert.equal(recoverDecision(classStep("fighter", { type: "Trait", level: 2, mode: "default",
+    choices: [{ count: 1, options: [{ key: "skills:ath" }, { key: "skills:prc" }] }] }), rec), undefined);
+  assert.equal(recoverDecision({ type: "Size", item: { type: "race" }, sizes: ["sm", "med"] }, rec), undefined);
+});
+
+test("historical recovery auto-applies only exact source, advancement ID and level; names remain suggestions",async()=>{
+  const {recoveryAssessment}=await import("../native-client/recovery.mjs");
+  const uuid="Compendium.synthetic.classes.Item.FFFFFFFFFFFFFFFF";
+  const native=item("cls","class","Fighter",{identifier:"fighter"},[adv("HitPoints",{id:"hp",level:null,value:{2:6}})]);
+  native._stats={compendiumSource:uuid};
+  const rec=recordFrom(sourceActor([native]));
+  const step={type:"HitPoints",advancement_id:"hp",level:2,faces:10,item:{type:"class",identifier:"fighter",source:uuid}};
+  const exact=recoveryAssessment(step,rec);
+  assert.deepEqual(exact.value,{2:6});assert.equal(exact.auto,true);assert.equal(exact.history.provenance,"RECORDED");
+  const wrong=recoveryAssessment({...step,advancement_id:"other"},rec);
+  assert.equal(wrong.auto,false);assert.equal(wrong.history.provenance,"INFERRED");
+  assert.equal(recoveryAssessment({...step,level:3},rec),undefined);
+  const policy=recoveryAssessment({...step,level:3},rec,{hp:"avg"});
+  assert.equal(policy.auto,true);assert.equal(policy.history.scope,"current_hp_policy");
+  assert.deepEqual(policy.value,{3:"avg"});
+});
+
+test("exact item choice requires matching embedded source and recorded UUID; alias does not qualify",async()=>{
+  const {recoveryAssessment}=await import("../native-client/recovery.mjs");
+  const cls="Compendium.synthetic.classes.Item.FFFFFFFFFFFFFFFF";
+  const exact="Compendium.synthetic.feats.Item.AAAAAAAAAAAAAAAA";
+  const other="Compendium.synthetic.feats.Item.BBBBBBBBBBBBBBBB";
+  const source=item("class","class","Fighter",{identifier:"fighter"},[adv("ItemChoice",{id:"style",level:null,value:{added:{1:{f:exact}}}})]);
+  source._stats={compendiumSource:cls};
+  const feat=item("f","feat","Archerie",{identifier:"archery"});feat._stats={compendiumSource:exact};
+  const rec=recordFrom(sourceActor([source,feat]));
+  const step={type:"ItemChoice",advancement_id:"style",level:1,count:1,spell_abilities:[],item:{type:"class",source:cls,identifier:"fighter"},pool:[{uuid:exact,name:"Archerie"}]};
+  assert.deepEqual(recoveryAssessment(step,rec).value,{selected:[exact]});
+  assert.equal(recoveryAssessment(step,rec).auto,true);
+  const renamed=recoveryAssessment({...step,pool:[{uuid:other,name:"Archerie"}]},rec);
+  assert.equal(renamed.auto,false);
+  assert.equal(renamed.history.historical_fidelity,"UNPROVEN");
+});
+
+test("a sheet-only recovered feat is only a suggested legal reconstruction",async()=>{
+  const {recoveryAssessment}=await import("../native-client/recovery.mjs");
+  const step=classStep("fighter",{type:"AbilityScoreImprovement",level:8,allow_feat:true,feats:[{uuid:"C.tough",name:"Robuste"}]});
+  const featRecord=recordFrom(sourceActor([item("feat","feat","Robuste",{identifier:"tough",type:{value:"feat"}})]));
+  const result=recoveryAssessment(step,featRecord);
+  assert.equal(result.auto,false);assert.equal(result.history.provenance,"INFERRED");
+  assert.deepEqual(result.value,{type:"feat",uuid:"C.tough"});
 });

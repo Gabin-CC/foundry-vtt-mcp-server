@@ -97,8 +97,8 @@ translation layer never relaxes the existing validation/security checks.
 
 The following are intentionally **not** translated by this layer:
 
-- Foundry-provided errors and names, advancement titles/hints, synthesized
-  Plutonium advancement labels, and spell/scroll or journal content. These
+- Foundry-provided errors and names, advancement titles/hints, native engine
+  results (dnd5e's own labels, English keys) and spell/scroll or journal content. These
   belong to the running world and should be forwarded faithfully, even when
   the originating Foundry module sends English text.
 - Translation audits and search responses retain stable fields such as
@@ -108,12 +108,9 @@ The following are intentionally **not** translated by this layer:
   `statut: "sans source (créé à la main)"`), historical snapshot metadata,
   diff preview markers and recovery payloads. Translating stored or compared
   values may break recovery or automation and requires a versioned migration.
-- Internal numeric-formula exceptions which are caught by the evaluator and
-  never exposed as user-facing text, plus build-time/tool-metadata validation
-  errors. Tool discovery metadata is already English and remains unchanged.
-- Raw item-use roll results and stat labels returned by the D&D rules engine
-  where the values may be treated as structured/historical output; these are
-  left unchanged pending a separate compatibility review.
+- Build-time/tool-metadata validation errors. Tool discovery metadata is already English and remains unchanged.
+- Roll results and stat labels returned by dnd5e through the native engine;
+  they are forwarded as dnd5e produced them.
 - End-to-end tests against a disposable Foundry v14 world remain necessary
   before changing stateful operations or making English the default. Unit tests
   use mocked Foundry sessions and do not deploy or modify the live world.

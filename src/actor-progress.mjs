@@ -1,5 +1,6 @@
-/** Preview-first, reversible level progression for an existing single-class 2024 actor. */
+/** Recoverable actor state for snapshots taken before character writes (native commits, give_loot). */
 
+import { isDeepStrictEqual } from "node:util";
 const copy = value => structuredClone(value);
 const FIELDS = ["name", "img", "system", "flags", "effects"];
 const unsafe = new Set(["__proto__", "constructor", "prototype"]);
@@ -19,7 +20,7 @@ export function captureActorState(actor) {
       .sort((a, b) => a._id.localeCompare(b._id)) };
 }
 
-export const sameActorState = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export const sameActorState = (a, b) => isDeepStrictEqual(a, b);
 
 function diff(current, wanted, prefix = "", patch = {}) {
   if (JSON.stringify(current) === JSON.stringify(wanted)) return patch;
@@ -35,24 +36,6 @@ function diff(current, wanted, prefix = "", patch = {}) {
     }
   } else if (wanted !== undefined) patch[prefix] = copy(wanted);
   return patch;
-}
-
-/** The preview is non-mutating, including when advancement choices are unresolved. */
-export function summarizeLevelPlan(actor, level, preview) {
-  const classes = (actor.items || []).filter(i => i.type === "class");
-  if (actor.type !== "character" || classes.length !== 1)
-    throw new Error("progress_actor currently requires a character with exactly one existing class.");
-  const cls = classes[0];
-  const current = Number(cls.system?.levels) || 0;
-  if (!Number.isInteger(level) || level <= current || level > 20)
-    throw new Error(`Target class level must be an integer from ${current + 1} to 20.`);
-  if (cls.system?.source?.rules !== "2024")
-    throw new Error("progress_actor requires an existing D&D 2024 class.");
-  return { simulation: true, pret: !!preview.pret, acteur: { id: actor._id, name: actor.name },
-    classe: { id: cls._id, name: cls.name }, niveau_actuel: current, niveau_cible: level,
-    choix_requis: preview.choix_requis || [], etapes: preview.etapes || [],
-    avertissements: preview.avertissements || [],
-    rappel: "Provide all requested choices, then call progress_actor with apply=true. No changes were made." };
 }
 
 export function actorStateRestorePlan(current, previous) {
@@ -84,16 +67,5 @@ export async function restoreActorState(fs, expectedAfter, previous, { dryRun = 
     objets_a_restaurer: plan.modified,
     proprietes_acteur: Object.keys(plan.actor_update) };
   if (dryRun) return report;
-  const parentUuid = `Actor.${previous.actor_id}`;
-  // Remove the newly granted items before restoring the original items, abilities and class level.
-  if (plan.added.length) await fs.doc("delete", "Item", { parentUuid,
-    ids: plan.added.map(i => i._id), modifiedTime: Date.now() });
-  if (plan.missing.length) await fs.doc("create", "Item", { parentUuid,
-    data: plan.missing, keepId: true, keepEmbeddedIds: true, modifiedTime: Date.now() });
-  if (plan.item_updates.length) await fs.doc("update", "Item", { parentUuid,
-    updates: plan.item_updates, diff: true, modifiedTime: Date.now() });
-  if (Object.keys(plan.actor_update).length) await fs.doc("update", "Actor", { updates: [
-    { _id: previous.actor_id, ...plan.actor_update }
-  ], diff: true, modifiedTime: Date.now() });
-  return report;
+  throw new Error("Automatic online actor restoration unavailable without atomic Foundry conflict protection.");
 }

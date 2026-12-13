@@ -68,27 +68,28 @@ async function run() {
     const audit = await call("validate_actor", { actor: actorId });
     assert.equal(audit.read_only, true);
     assert.equal(audit.actor.id, actorId);
-    assert.ok(["passed_scoped_checks", "review", "incomplete", "issues"].includes(audit.status));
+    assert.ok(["passed_native_checks", "review", "incomplete", "issues"].includes(audit.status));
     assert.equal(audit.diagnostics.length,
       audit.summary.errors + audit.summary.warnings + audit.summary.unverified);
     console.log(`✓ ${original.name}: actor sheet, validate_actor ${audit.status} ` +
       `(${audit.summary.errors} errors, ${audit.summary.warnings} warnings, ${audit.summary.unverified} unverified)`);
 
     const classes = original.items?.filter(item => item.type === "class") || [];
-    if (classes.length === 1 && classes[0].system?.source?.rules === "2024") {
-      const preview = await call("edit_actor", { actor: actorId, equipment: {}, prepared_spells: {}, apply: false });
-      assert.equal(preview.simulation, true);
-      assert.deepEqual(preview.modifications, []);
-      console.log("✓ Equipment/prepared-spell no-op preview (zero writes)");
+    const gear = original.items?.find(item => typeof item.system?.equipped === "boolean");
+    if (gear) {
+      // Preview only: dnd5e's item documents on an in-memory clone, nothing written.
+      const preview = await call("edit_actor", { actor: actorId, equipment: { [gear._id]: !gear.system.equipped } });
+      assert.equal(preview.status, "preview");
+      assert.equal(preview.changes.length, 1);
+      console.log("✓ Equipment change preview (zero writes)");
     }
     if (targetLevel) {
       const level = Number(targetLevel);
       if (!Number.isInteger(level) || level < 2 || level > 20 || classes.length !== 1 ||
           level !== Number(classes[0].system?.levels) + 1)
         throw new Error("FOUNDRY_READONLY_TARGET_LEVEL must be exactly one above the selected single-class level (up to 20)");
-      const preview = await call("progress_actor", { actor: actorId, level, apply: false });
-      assert.equal(preview.simulation, true);
-      assert.equal(preview.niveau_cible, level);
+      const preview = await call("progress_actor", { actor: actorId, item: classes[0]._id, level, apply: false });
+      assert.ok(["preview", "decision_required"].includes(preview.status), JSON.stringify(preview));
       console.log(`✓ Progression preview to level ${level} (zero writes)`);
     }
     const current = await call("get_document", { type: "Actor", id: actorId });

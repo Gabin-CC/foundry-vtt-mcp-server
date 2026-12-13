@@ -11,7 +11,8 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { levelFor, LEVEL, isStub } from "./access.mjs";
 import { message } from "./i18n.mjs";
-import { captureActorState, restoreActorState } from "./actor-progress.mjs";
+import { restoreActorState } from "./actor-progress.mjs";
+import { noteSnapshot, withWorldTransaction } from "./world-transaction.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Read at call time: a test that sets SNAPSHOT_DIR after a static import must
@@ -54,7 +55,7 @@ export function diffUpdates(docs, updates) {
   for (const u of updates) {
     const d = byId.get(u._id);
     if (!d) { preview.push({ _id: u._id, erreur: "document introuvable" }); continue; }
-    const avant = {}, apres = {}, absents = [], changes = [];
+    const avant = {}, apres = {}, absents = [], after_absent = [], changes = [];
     for (const [k, v] of Object.entries(flattenUpdate(u))) {
       const p = realPath(k);
       const before = getPath(d, p);
@@ -62,26 +63,53 @@ export function diffUpdates(docs, updates) {
       if (same(before, after)) continue;
       if (before === undefined) absents.push(p); else avant[p] = before;
       apres[p] = after === undefined ? null : after;
+      if (after === undefined) after_absent.push(p);
       changes.push({ champ: p, avant: before === undefined ? "(absent)" : excerpt(before), apres: isDeletion(k) ? "(supprimé)" : excerpt(after) });
     }
     if (!changes.length) { preview.push({ _id: u._id, nom: d.name, changements: "aucun (valeurs identiques)" }); continue; }
-    entries.push({ _id: u._id, nom: d.name, avant, absents, apres });
+    entries.push({ _id: u._id, nom: d.name, avant, absents, apres, after_absent });
     preview.push({ _id: u._id, nom: d.name, changements: changes });
   }
   return { entries, preview };
 }
 
+async function syncDirectory() {
+  const dir = await fsp.open(snapshotDir(), "r");
+  try { await dir.sync(); } finally { await dir.close(); }
+}
+async function atomicSnapshotWrite(id, value) {
+  const tmp = file(id) + "." + crypto.randomBytes(6).toString("hex") + ".tmp";
+  try {
+    const handle = await fsp.open(tmp, "wx", 0o600);
+    try { await handle.writeFile(JSON.stringify(value)); await handle.sync(); }
+    finally { await handle.close(); }
+    await fsp.rename(tmp, file(id));
+    await syncDirectory();
+  } finally { await fsp.unlink(tmp).catch(() => {}); }
+}
+
 async function ensureDir() { await fsp.mkdir(snapshotDir(), { recursive: true, mode: 0o700 }); }
 const file = id => path.join(snapshotDir(), `${id}.json`);
 
-async function prune() {
+async function prune(protectedId) {
   try {
     const dir = snapshotDir();
-    const names = (await fsp.readdir(dir)).filter(n => n.endsWith(".json")).sort();   // id = horodatage en tête
+    const all = await fsp.readdir(dir);
+    // Do not discard recovery evidence while any interrupted mutation still needs reconciliation.
+    if (all.some(n => n.startsWith(".mutation-") && n.endsWith(".pending"))) return;
+    const names = all.filter(n => n.endsWith(".json")).sort();   // id = horodatage en tête
     const old = Date.now() - KEEP_DAYS * 86400000;
     const drop = names.slice(0, Math.max(0, names.length - KEEP));
     for (const n of names) if (Number(n.slice(0, 13)) < old && !drop.includes(n)) drop.push(n);
-    for (const n of drop) await fsp.unlink(path.join(dir, n)).catch(() => {});
+    for (const n of drop) {
+      if (n === protectedId + ".json") continue;
+      // Preserve unfinished actor snapshots (including uncertain outcomes) for manual investigation.
+      try {
+        const saved = JSON.parse(await fsp.readFile(path.join(dir, n), "utf8"));
+        if (saved.ops?.some(o => o.action === "actor_state" && !o.after)) continue;
+        await fsp.unlink(path.join(dir, n));
+      } catch { /* unreadable evidence is not discarded automatically */ }
+    }
   } catch { /* dossier absent */ }
 }
 
@@ -96,8 +124,12 @@ export async function saveSnapshot(fs, tool, label, ops) {
   await ensureDir();
   const id = `${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
   const snap = { id, date: new Date().toISOString(), user: fs.userId, user_name: fs.user?.name, world_id: fs.world?.id ?? null, tool, label, ops };
-  await fsp.writeFile(file(id), JSON.stringify(snap), { flag: "wx", mode: 0o600 });
-  prune();
+  const handle = await fsp.open(file(id), "wx", 0o600);
+  try { await handle.writeFile(JSON.stringify(snap)); await handle.sync(); }
+  finally { await handle.close(); }
+  await syncDirectory();
+  noteSnapshot(id);
+  await prune(id);
   return id;
 }
 
@@ -108,7 +140,8 @@ export async function finalizeActorSnapshot(id, actorId, after) {
   if (!o || o.after) throw new Error("Invalid or already finalized character progression snapshot.");
   if (after.actor_id !== actorId) throw new Error("Character snapshot actor ID mismatch.");
   o.after = after;
-  await fsp.writeFile(file(id), JSON.stringify(s));
+  o.post_state = "observed"; // no atomic attribution to our write, no safe online restore
+  await atomicSnapshotWrite(id, s);
 }
 
 async function load(id) {
@@ -135,9 +168,9 @@ function inverseUpdates(o) {
     return u;
   });
 }
-const summary = s => ({ id: s.id, date: s.date, utilisateur: s.user_name, outil: s.tool, libelle: s.label,
+const summary = s => ({ automatic_restore: false, id: s.id, date: s.date, utilisateur: s.user_name, outil: s.tool, libelle: s.label,
   operations: s.ops.map(o => o.action === "actor_state"
-    ? message(`Character state: ${o.actor_id} (${o.after ? "restorable" : "not finalized"})`, `État du personnage : ${o.actor_id} (${o.after ? "restaurable" : "non finalisé"})`)
+    ? message(`Character state: ${o.actor_id} (${o.after ? "observed; automatic restore unavailable" : "not finalized"})`, `État du personnage : ${o.actor_id} (${o.after ? "observé ; restauration automatique indisponible" : "non finalisé"})`)
     : message(`${o.action} ${o.type}${o.parent ? ` (in ${o.parent})` : ""}${o.pack ? ` [${o.pack}]` : ""}: ${(o.entries || o.docs).length} document(s)`, `${o.action} ${o.type}${o.parent ? ` (dans ${o.parent})` : ""}${o.pack ? ` [${o.pack}]` : ""} : ${(o.entries || o.docs).length} document(s)`)),
   restaure: s.restored || undefined });
 
@@ -161,7 +194,7 @@ export async function showSnapshot(fs, isGM, id, {strict=false}={}) {
   const s = await load(id);
   if (!(await canSee(fs,s,isGM,{strict}))) throw deniedSnapshot();
   return { ...summary(s), detail: s.ops.map(o => o.action === "actor_state"
-    ? { action: "actor_state", type: "Actor", acteur: o.actor_id, restaurable: !!o.after,
+    ? { action: "actor_state", type: "Actor", acteur: o.actor_id, restaurable: false, post_state: o.after ? "observed" : "not_finalized",
       objets_avant: o.before.items.length, objets_apres: o.after?.items.length }
     : ({ action: o.action, type: o.type, parent: o.parent, pack: o.pack,
     documents: o.action === "update"
@@ -182,7 +215,10 @@ export async function currentDocs(fs, o, ids) {
 }
 
 /** Restaure un instantané (ou le simule avec dryRun). La restauration est elle-même enregistrée comme instantané. */
-export async function restoreSnapshot(fs, isGM, id, { dryRun = false, strict = false, requireGenericAuthorization = false, authorizeGeneric } = {}) {
+export async function restoreSnapshot(fs, isGM, id, options = {}) {
+  return withWorldTransaction(() => previewSnapshotRestore(fs, isGM, id, options));
+}
+async function previewSnapshotRestore(fs, isGM, id, { dryRun = false, strict = false, requireGenericAuthorization = false, authorizeGeneric } = {}) {
   const s = await load(id);
   if (!(await canSee(fs,s,isGM,{strict}))) throw deniedSnapshot();
   // Authorize every inverse operation before the first write.
@@ -196,44 +232,34 @@ export async function restoreSnapshot(fs, isGM, id, { dryRun = false, strict = f
       else throw deniedSnapshot();
     }
   }
-  const report = [], undoOps = [];
-  // ordre inverse : la dernière opération est annulée en premier
+  // A read/check followed by a write is not compare-and-swap. Neither the MCP lock nor modifiedTime
+  // excludes a human or another service writing between them. No verified atomic server primitive exists here.
+  if (!dryRun) throw new Error("Automatic online snapshot restoration unavailable: atomic Foundry conflict protection not verified. Use dry_run=true and an isolated offline recovery procedure.");
+  const report = [];
   for (const o of [...s.ops].reverse()) {
     if (o.action === "actor_state") {
-      if (!o.after) throw new Error(message("Character snapshot was not finalized; cannot restore it automatically.",
-        "Instantané de personnage non finalisé : restauration automatique impossible."));
-      const result = await restoreActorState(fs, o.after, o.before, { dryRun });
-      report.push({ action: "actor_state", type: "Actor", ...result });
-      if (!dryRun) {
-        const restored = (await currentDocs(fs, { type: "Actor" }, [o.actor_id])).find(x => x._id === o.actor_id);
-        if (!restored) throw new Error("Restored character is missing.");
-        undoOps.push({ action: "actor_state", type: "Actor", actor_id: o.actor_id,
-          before: o.after, after: captureActorState(restored) });
-      }
+      if (!o.after) throw new Error("Character snapshot not finalized; inspect offline.");
+      report.push({ action: "actor_state", type: "Actor", ...await restoreActorState(fs, o.after, o.before, { dryRun: true }) });
     } else if (o.action === "update") {
       const updates = inverseUpdates(o);
       const docs = await currentDocs(fs, o, updates.map(u => u._id));
-      const { entries, preview } = diffUpdates(docs, updates);
-      report.push({ action: "update", type: o.type, parent: o.parent, documents: preview });
-      if (!dryRun && entries.length) {
-        const ok = updates.filter(u => entries.some(e => e._id === u._id));
-        for (let i = 0; i < ok.length; i += 50)
-          await fs.doc("update", o.type, { updates: ok.slice(i, i + 50), diff: true, recursive: true, modifiedTime: Date.now(), render: true, ...opt(o) });
-        undoOps.push({ action: "update", type: o.type, pack: o.pack, parent: o.parent, entries });
+      for (const e of o.entries) {
+        const doc = docs.find(d => d._id === e._id);
+        if (!doc) throw new Error("Snapshot document missing or unavailable; restore preview refused.");
+        for (const [p, expected] of Object.entries(e.apres ?? {})) {
+          // Historical snapshots cannot distinguish deletion from null. Refuse ambiguous checks.
+          if (expected === null && !Array.isArray(e.after_absent)) throw new Error("Snapshot has ambiguous post-state; inspect offline.");
+          if (!same(getPath(doc, p), e.after_absent?.includes(p) ? undefined : expected))
+            throw new Error("Document changed since snapshot; restore preview refused.");
+        }
       }
+      report.push({ action: "update", type: o.type, parent: o.parent, documents: diffUpdates(docs, updates).preview });
     } else if (o.action === "delete") {
       const existing = await currentDocs(fs, o, o.docs.map(d => d._id));
-      const missing = o.docs.filter(d => !existing.some(x => x._id === d._id));
-      report.push({ action: "recréation", type: o.type, parent: o.parent, documents: missing.map(d => ({ _id: d._id, nom: d.name })),
-        deja_presents: existing.length ? existing.map(d => d._id) : undefined });
-      if (!dryRun && missing.length) await fs.doc("create", o.type, { data: missing, keepId: true, keepEmbeddedIds: true, modifiedTime: Date.now(), render: true, ...opt(o) });
-    }
+      if (existing.length) throw new Error("A deleted document ID is now present; restore preview refused.");
+      report.push({ action: "recréation", type: o.type, parent: o.parent, documents: o.docs.map(d => ({ _id: d._id, nom: d.name })) });
+    } else throw deniedSnapshot();
   }
-  let undo = null;
-  if (!dryRun) {
-    undo = await saveSnapshot(fs, "snapshots.restore", `annulation de la restauration ${id}`, undoOps);
-    s.restored = { date: new Date().toISOString(), par: fs.user?.name, instantane_annulation: undo };
-    await fsp.writeFile(file(id), JSON.stringify(s));
-  }
-  return { instantane: id, simulation: dryRun, operations: report, instantane_de_la_restauration: undo || undefined };
+  return { instantane: id, simulation: true, operations: report, automatic_restore: false,
+    note: "Advisory preview only. No atomic external-writer protection; no write performed." };
 }

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { message } from "../src/i18n.mjs";
 import { setSafePath } from "../src/security.mjs";
-import { withEffects } from "../src/dnd5e.mjs";
 import {
   decodeUploadBase64, downloadPublicFile, isPublicAddress,
   validateUploadContent, validateUploadDestination
@@ -29,25 +28,6 @@ test("safe document paths reject prototype pollution at any depth", () => {
       error => error.message === message(`Unsafe document path: ${path}`, `Chemin de document dangereux : ${path}`));
   }
   assert.equal(({}).auditMarker, undefined);
-});
-
-test("untrusted Foundry effects can no longer modify Object.prototype", () => {
-  const actor = { system: {}, items: [], effects: [{ changes: [{
-    key: "system.__proto__.auditMarker", value: "polluted", mode: 5
-  }] }] };
-  assert.throws(() => withEffects(actor),
-    error => error.message.includes(message("Unsafe document path", "Chemin de document dangereux")));
-  assert.equal(({}).auditMarker, undefined);
-});
-
-test("ordinary active effects still update the copied actor", () => {
-  const actor = {
-    system: { abilities: { str: { value: 10 } } }, items: [],
-    effects: [{ changes: [{ key: "system.abilities.str.value", value: 14, mode: 5 }] }]
-  };
-  const updated = withEffects(actor);
-  assert.equal(updated.system.abilities.str.value, 14);
-  assert.equal(actor.system.abilities.str.value, 10);
 });
 
 test("upload destinations reject directory traversal, active SVG and unknown formats", () => {
@@ -109,10 +89,13 @@ test("the upload_file tool checks data before calling Foundry", async () => {
   const { handleTool } = await import("../src/server.mjs");
   const uploads = [];
   const session = {
-    userId: "test-user", user: { name: "Tester", role: 1 },
+    userId: "test-user", user: { name: "Tester", role: 4 },
     async doc() { return []; },
     async upload(...args) { uploads.push(args); return "images/uploads/portrait.png"; }
   };
+  const refused = await handleTool({...session,user:{...session.user,role:1}}, {name:"upload_file",arguments:{filename:"portrait.png",base64:PNG.toString("base64")}});
+  assert.equal(refused.isError,true);
+  assert.equal(uploads.length,0);
   const valid = await handleTool(session, {
     name: "upload_file", arguments: { filename: "portrait.png", base64: PNG.toString("base64") }
   });

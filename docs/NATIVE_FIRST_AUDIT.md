@@ -2,6 +2,8 @@
 
 > **Status:** reviewed 2026-12-07. Code references are to `fd89cc3`; the statuses of §1.2, §2.5 and §6
 > are updated for the fixes merged since (#155 persistent worker, #156 target visibility, #157 worker hardening).
+> **2026-12-09 (P7): the legacy engine is retired.** The inventory below is kept as the historical P0 baseline; the
+> current state of every tool and of the §7 list is in [§8](#8-status-after-the-retirement-of-the-legacy-engine-p7).
 > **Principle under audit:** give the AI the ability to **use** Foundry, not to **reproduce** Foundry.
 > Every business mechanism (advancement, HP, AC, spell slots, rests, damage, rolls…) should be
 > executed by Foundry core, the dnd5e system or an installed module — not re-implemented in the MCP.
@@ -59,8 +61,8 @@ Migration verbs: **keep** · **wrap native** · **replace by native client call*
 | **Cross-cutting open questions (UNKNOWN, §6)** | | **8** |
 | **Agent-instruction items (§5)** | 21 (12 engine-owned, 4 gap policies, 4 MCP policies, 1 test artefact) | |
 
-`advance` is counted DUPLICATED because its default engine is the MCP re-implementation; its
-`engine: "native"` branch (off unless `FOUNDRY_NATIVE_ADVANCEMENT=1`) is NATIVE.
+`advance` was counted DUPLICATED because its default engine was the MCP re-implementation; its
+`engine: "native"` branch was NATIVE. Since P7 it has only the native path; §8 gives the current state of the tools counted here.
 
 ### 1.2 Headline findings
 
@@ -463,6 +465,37 @@ helpers, `advancement.mjs` plan/apply/spellLists/trait pools, `synth.mjs`, `cast
 guardrails and profiles, provenance policy, migration planners, maintenance tools (`gm_check_ids`,
 `gm_sync_items`, `gm_patch_items`), starting-equipment application, multiclass prerequisite gate,
 prepared-spell timing policy.
+
+---
+
+## 8. Status after the retirement of the legacy engine (P7)
+
+Updated 2026-12-09. The character and game-action tools run only on the native engine (headless Foundry client running
+dnd5e); they have no `engine` parameter and fail explicitly without `FOUNDRY_NATIVE_ADVANCEMENT=1`.
+
+| Tool | P0 class | Now |
+| --- | --- | --- |
+| `advance`, `progress_actor`, `build_actor`, `complete_actor` | DUPLICATED | NATIVE only (AdvancementManager, native spellbook) |
+| `actor_sheet` | DUPLICATED | NATIVE only (prepared data read model) |
+| `roll`, `check`, `use_item`, `apply_damage`, `rest` | DUPLICATED | NATIVE only (dnd5e actions without dialogs) |
+| `validate_actor` | GAP | NATIVE: dnd5e's preparation warnings and counts, native spellbook preview |
+| `compare_actors` | DUPLICATED | NATIVE: diff of two prepared-data read models |
+| `edit_actor` | DUPLICATED | NATIVE: dnd5e's item documents, clone preview with dnd5e's prepared counts |
+| `multiclass_actor` | DUPLICATED | Removed (`progress_actor` with `class_source`) |
+| `rebuild_actor`, `advancement_blueprint` | DUPLICATED / MCP SPECIFIC | Removed (`choices_from` on the native tools) |
+| `migration_blueprint_2024` | GAP | Removed (served the legacy rebuild; 2014 → 2024 changes are the player's decision) |
+| `diagnose_2024_sources` | DUPLICATED | Removed (spell lists are data read by dnd5e) |
+| `roll_table`, `cards`, `gm_combat`, `gm_music` | DUPLICATED | Unchanged: core Foundry duplicates, §7 item 11 |
+| `add_from_compendium` (Cast spells, `cast.mjs`), `give_loot` acquisition | DUPLICATED / WRAPPER | Unchanged: §7 item 7; `fetchUuid` no longer synthesises imported content |
+
+§7 progress: items 1–6 are done (read model, advancement, actions, rest, rolls, spell data through
+`dnd5e.registry.spellLists` and the native spellbook). The legacy modules listed in §7 "Delete after migration" are
+deleted except the ones still serving items 7–11 (`cast.mjs`, `scroll.mjs`, `tables.mjs` dice, the Babele and
+metric helpers of `dnd5e.mjs`, `targets.mjs` target resolution). The "Keep" list loses the migration planners, the
+starting-equipment application, the multiclass prerequisite gate and the prepared-spell timing policy, retired with
+the tools that used them ([NATIVE_FIRST_MIGRATION.md](NATIVE_FIRST_MIGRATION.md) §1, §4). Item 12 (agent
+instructions) is the agent repository's part: the removed tools and the `engine` argument must leave its
+instructions and profiles.
 
 ---
 

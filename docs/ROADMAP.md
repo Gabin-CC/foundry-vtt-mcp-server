@@ -1,5 +1,12 @@
 # Character automation roadmap (D&D 2024)
 
+> **2026-12-09 — superseded by Native First.** The milestones below describe the MCP's former rules engine. That
+> engine is retired (P7): characters are built, advanced, audited and edited by dnd5e itself in a headless Foundry
+> client, and `multiclass_actor`, `rebuild_actor`, `advancement_blueprint`, `migration_blueprint_2024` and
+> `diagnose_2024_sources` no longer exist. The current plan and limits are in
+> [NATIVE_FIRST_MIGRATION.md](NATIVE_FIRST_MIGRATION.md) and [NATIVE_FIRST_LIMITATIONS.md](NATIVE_FIRST_LIMITATIONS.md);
+> this page is kept as history.
+
 The earlier four-step plan was **feature-oriented**; its proposed PR numbers no longer match the actual GitHub history. Track capabilities by their behavior, not by a reused PR number.
 
 | Capability | Status | Implemented / next milestone |

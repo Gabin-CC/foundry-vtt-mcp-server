@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { rollFormula, toRollFormula, useItem } from "../src/dnd5e.mjs";
+import { rollFormula } from "../src/dnd5e.mjs";
 import { resolveImportEntry } from "../src/edition.mjs";
 import { currentLocale, message } from "../src/i18n.mjs";
 
 test("dice arithmetic respects precedence, unary signs, and division rounding", () => {
   assert.equal(rollFormula("2+3*4").total, 14);
-  assert.equal(rollFormula(toRollFormula("(2+3)*4")).total, 20);
   assert.equal(rollFormula("2*-3").total, -6);
   assert.equal(rollFormula("9/2").total, 4);
   assert.equal(rollFormula("2+8/2").total, 6);
@@ -14,36 +13,6 @@ test("dice arithmetic respects precedence, unary signs, and division rounding", 
   const english = currentLocale() === "en";
   assert.throws(() => rollFormula("3/0"), { message: english ? "Division by zero in dice formula" : "Division par zéro dans la formule de dés" });
   assert.throws(() => rollFormula("3*"), { message: english ? "Incomplete dice formula: 3*" : "Formule incomplète : 3*" });
-});
-
-test("dice division preserves actual rolls instead of reducing the number of dice", () => {
-  assert.equal(toRollFormula("2d1/2"), "2d1/2");
-  assert.equal(toRollFormula("3d1/2"), "3d1/2");
-  assert.equal(rollFormula(toRollFormula("2d1/2")).total, 1);
-  assert.equal(rollFormula(toRollFormula("3d1/2")).total, 1);
-});
-
-test("simple floor wrappers preserve dice and numeric functions handle division", () => {
-  assert.equal(toRollFormula("floor(2d1/2)"), "2d1/2");
-  assert.equal(toRollFormula("floor(3d1/2)+1"), "3d1/2+1");
-  assert.equal(rollFormula(toRollFormula("floor(3d1/2)+1")).total, 2);
-  assert.equal(toRollFormula("ceil(3/2)"), "2");
-  assert.equal(toRollFormula("max(1,ceil(3/2))"), "2");
-  // This rewrite would be unsafe: (floor(dice / 2) * 3) differs from floor(dice / 2 * 3).
-  assert.equal(toRollFormula("floor(2d1/2*3)"), "floor(2d1/2*3)");
-});
-
-test("spell DC formula variables resolve to the actual save DC, not the slot level", () => {
-  const abilities = Object.fromEntries(["str", "dex", "con", "int", "wis", "cha"]
-    .map(k => [k, { value: k === "int" ? 16 : 10 }]));
-  const actor = { type: "character", effects: [], items: [],
-    system: { abilities, attributes: { spellcasting: "int" } } };
-  const spell = { name: "Formula Probe", type: "spell", system: { level: 0,
-    activities: { aaaaaaaaaaaaaaaa: { _id: "aaaaaaaaaaaaaaaa", type: "damage", damage: {
-      parts: [{ custom: { enabled: true, formula: "@attributes.spell.dc" }, types: ["force"] }]
-    } } } } };
-  const result = useItem(actor, spell, { consume: false });
-  assert.equal(result.damage?.[0]?.total, 13); // 8 + proficiency 2 + INT modifier 3
 });
 
 const OLD_ID = "bbbbbbbbbbbbbbbb";
@@ -122,24 +91,6 @@ test("2024 import prefers a maintained correction with an exact replacement UUID
   await assert.rejects(resolveImportEntry(session, [world, corrections], args, async () => []), /Ambiguous maintained/);
   candidates = [{ ...fixed, system: { source: { rules: "2014" } } }];
   await assert.rejects(resolveImportEntry(session, [world, corrections], args, async () => []), /Invalid maintained/);
-});
-
-test("new 2024 subclass selection retains the corrected source UUID and rejects incompatible class", async () => {
-  const { resolveSubclassChoice2024 } = await import("../src/advancement.mjs");
-  const world = { id: "world.classes-and-sous-classes", type: "Item" };
-  const corrected = { id: "correctifs-dnd5e-2024.classes-et-sous-classes", type: "Item" };
-  const uuid = `Compendium.${world.id}.Item.${OLD_ID}`;
-  const target = `Compendium.${corrected.id}.Item.${NEW_ID}`;
-  const original = { _id: OLD_ID, __pack: world.id, type: "subclass", system: { identifier: "bladesinger", classIdentifier: "wizard", source: { rules: "2024", book: "FRHoF" } } };
-  const fixed = { _id: NEW_ID, __pack: corrected.id, type: "subclass", system: { identifier: "bladesinger-2024", classIdentifier: "wizard", source: { rules: "2024", book: "FRHoF" } },
-    flags: { vecna: { custom: { remplace: uuid, maintenu: "à la main", version: 1 } } } };
-  const fs = { async worldData() { return { packs: [world, corrected] }; }, async doc() { return [fixed]; } };
-  const load = async (_, value) => value === uuid ? original : fixed;
-  const selected = await resolveSubclassChoice2024(fs, uuid, { load });
-  assert.equal(selected.uuid, target);
-  assert.equal(selected.replaces, uuid);
-  fixed.system.classIdentifier = "fighter";
-  await assert.rejects(resolveSubclassChoice2024(fs, uuid, { load }), /Invalid maintained/);
 });
 
 test("compendium search exposes exact UUIDs and distinguishes unknown from 2014 editions", async () => {

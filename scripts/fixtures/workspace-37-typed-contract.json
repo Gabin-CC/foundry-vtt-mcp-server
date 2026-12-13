@@ -1,0 +1,179 @@
+{
+  "producer": {
+    "repository": "Gabin-CC/foundryvtt-dnd5e-fr-workspace",
+    "sha": "08e974fb30ca15aa09c4c02f82ffb161d1c5d5d2",
+    "typedBlob": "2291a08092d37cbda4a21842153e9678de46b055",
+    "coreBlob": "d8554c5356544ceb531464b4e888cc312d4ea2d8"
+  },
+  "files": {
+    "pack.json": "{\n  \"schema\": \"foundry-item-pack-export-v1\",\n  \"pack\": \"synthetic.items\",\n  \"documentName\": \"Item\",\n  \"extractedCount\": 3,\n  \"itemCount\": 2,\n  \"folderCount\": 1,\n  \"folderKeys\": [\n    \"!folders!AAAAAAAAAAAAAAAA\"\n  ],\n  \"documents\": [\n    {\n      \"_id\": \"AAAAAAAAAAAAAAAA\",\n      \"_key\": \"!items!AAAAAAAAAAAAAAAA\",\n      \"type\": \"spell\",\n      \"name\": \"Synthetic spell\",\n      \"system\": {\n        \"source\": {\n          \"rules\": \"2024\",\n          \"book\": \"Synthetic PHB\"\n        },\n        \"activities\": {\n          \"abc\": {\n            \"type\": \"damage\",\n            \"damage\": {\n              \"parts\": [\n                {\n                  \"formula\": \"1d4\"\n                }\n              ]\n            }\n          }\n        }\n      },\n      \"effects\": [\n        {\n          \"_id\": \"EEEEEEEEEEEEEEEE\",\n          \"_key\": \"!items.effects!AAAAAAAAAAAAAAAA.EEEEEEEEEEEEEEEE\",\n          \"changes\": [\n            {\n              \"key\": \"system.synthetic\",\n              \"value\": \"1\"\n            }\n          ]\n        }\n      ]\n    },\n    {\n      \"_id\": \"BBBBBBBBBBBBBBBB\",\n      \"_key\": \"!items!BBBBBBBBBBBBBBBB\",\n      \"type\": \"feat\",\n      \"name\": \"Synthetic feat\",\n      \"system\": {\n        \"source\": {\n          \"rules\": \"2024\",\n          \"book\": \"Synthetic Other\"\n        },\n        \"activities\": {\n          \"abc\": {\n            \"type\": \"damage\",\n            \"damage\": {\n              \"parts\": [\n                {\n                  \"formula\": \"1d4\"\n                }\n              ]\n            }\n          }\n        }\n      },\n      \"effects\": [\n        {\n          \"_id\": \"EEEEEEEEEEEEEEEE\",\n          \"_key\": \"!items.effects!BBBBBBBBBBBBBBBB.EEEEEEEEEEEEEEEE\",\n          \"changes\": [\n            {\n              \"key\": \"system.synthetic\",\n              \"value\": \"1\"\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}\n",
+    "empty.json": "{\n  \"schema\": \"foundry-item-pack-export-v1\",\n  \"pack\": \"synthetic.empty\",\n  \"documentName\": \"Item\",\n  \"extractedCount\": 0,\n  \"itemCount\": 0,\n  \"folderCount\": 0,\n  \"folderKeys\": [],\n  \"documents\": []\n}\n",
+    "capture.json": "{\n  \"synthetic\": \"capture\"\n}\n",
+    "install.json": "{\n  \"synthetic\": \"install\"\n}\n",
+    "install-empty.json": "{\n  \"synthetic\": \"install-empty\"\n}\n",
+    "batch.json": "{\n  \"synthetic\": \"batch\"\n}\n",
+    "review.json": "{\n  \"synthetic\": \"review\"\n}\n",
+    "book.json": "{\n  \"synthetic\": \"book\"\n}\n",
+    "edition.json": "{\n  \"synthetic\": \"edition\"\n}\n",
+    "type.json": "{\n  \"synthetic\": \"type\"\n}\n",
+    "audit.json": "{\n  \"schema\": 1,\n  \"scope\": [\n    \"synthetic.empty\",\n    \"synthetic.items\"\n  ],\n  \"inventory\": [\n    {\n      \"uuid\": \"Compendium.synthetic.items.Item.AAAAAAAAAAAAAAAA\",\n      \"type\": \"spell\",\n      \"name\": \"Synthetic spell\",\n      \"edition\": \"2024\",\n      \"book\": \"Synthetic PHB\",\n      \"plutonium\": {\n        \"source\": null,\n        \"hash\": null\n      },\n      \"replaces\": null\n    },\n    {\n      \"uuid\": \"Compendium.synthetic.items.Item.BBBBBBBBBBBBBBBB\",\n      \"type\": \"feat\",\n      \"name\": \"Synthetic feat\",\n      \"edition\": \"2024\",\n      \"book\": \"Synthetic Other\",\n      \"plutonium\": {\n        \"source\": null,\n        \"hash\": null\n      },\n      \"replaces\": null\n    }\n  ],\n  \"findings\": [],\n  \"summary\": {},\n  \"provenance\": {\n    \"schema\": 1,\n    \"documents\": [\n      {\n        \"uuid\": \"Compendium.synthetic.items.Item.AAAAAAAAAAAAAAAA\",\n        \"type\": \"spell\",\n        \"name\": \"Synthetic spell\",\n        \"edition\": \"2024\",\n        \"book\": \"Synthetic PHB\",\n        \"plutonium\": {\n          \"source\": null,\n          \"hash\": null\n        },\n        \"replaces\": null\n      },\n      {\n        \"uuid\": \"Compendium.synthetic.items.Item.BBBBBBBBBBBBBBBB\",\n        \"type\": \"feat\",\n        \"name\": \"Synthetic feat\",\n        \"edition\": \"2024\",\n        \"book\": \"Synthetic Other\",\n        \"plutonium\": {\n          \"source\": null,\n          \"hash\": null\n        },\n        \"replaces\": null\n      }\n    ],\n    \"aliases\": [],\n    \"splits\": []\n  }\n}\n",
+    "reviews.json": "{\n  \"schema\": 1,\n  \"world_id\": \"synthetic-producer-world\",\n  \"captureRef\": \"capture\",\n  \"reviewBatchRef\": \"batch\",\n  \"entries\": [\n    {\n      \"uuid\": \"Compendium.synthetic.items.Item.AAAAAAAAAAAAAAAA\",\n      \"type\": \"spell\",\n      \"edition\": \"2024\",\n      \"book\": \"XPHB\",\n      \"observedBook\": \"Synthetic PHB\",\n      \"origin\": \"official\",\n      \"reviewRef\": \"review\",\n      \"reviewer\": \"synthetic\",\n      \"bookSection\": \"synthetic\",\n      \"bookEvidenceRef\": \"book\",\n      \"editionEvidenceRef\": \"edition\",\n      \"typeEvidenceRef\": \"type\",\n      \"contentDigest\": \"813c6db949b494a04033734e0eb9e77f622a6720937626b37d5b56c2cb39eacb\"\n    }\n  ],\n  \"evidenceFiles\": [\n    {\n      \"ref\": \"batch\",\n      \"file\": \"batch.json\",\n      \"sha256\": \"eff857d2c09771abfc5507b2258a2f4338a8c2be8cd6c5e5196e9e361bcd2c76\"\n    },\n    {\n      \"ref\": \"review\",\n      \"file\": \"review.json\",\n      \"sha256\": \"4141ce3b899b37f5f19d24b60de970ac7ba264089c22f6a91b4e934a042aa356\"\n    },\n    {\n      \"ref\": \"book\",\n      \"file\": \"book.json\",\n      \"sha256\": \"9111d9a4846190f4f9bd24f3adea9075ec89fe49c1475f4e559b70a937f57070\"\n    },\n    {\n      \"ref\": \"edition\",\n      \"file\": \"edition.json\",\n      \"sha256\": \"c790156cf914d27a402445d23ed92a2ea870b380f4c4bc3beb3d320a5ecaabe3\"\n    },\n    {\n      \"ref\": \"type\",\n      \"file\": \"type.json\",\n      \"sha256\": \"b0e1b89d93155605c648a9d22083cfbc5e1f9a8b97a7ec0982f8e937c5f40bf1\"\n    }\n  ]\n}\n",
+    "installation.json": "{\n  \"schema\": 1,\n  \"world_id\": \"synthetic-producer-world\",\n  \"captureRef\": \"capture\",\n  \"capturedAt\": \"2026-01-01T00:00:00Z\",\n  \"foundryVersion\": \"14.371\",\n  \"systemVersion\": \"6.1.0\",\n  \"packs\": [\n    {\n      \"pack\": \"synthetic.items\",\n      \"file\": \"pack.json\",\n      \"sha256\": \"2d7ef573c3fd8df71b28f8ff574e750c45e97e13209923e8898aa30b50108c98\",\n      \"complete\": true,\n      \"installationRef\": \"install\",\n      \"itemCount\": 2,\n      \"folderCount\": 1,\n      \"extractedCount\": 3\n    },\n    {\n      \"pack\": \"synthetic.empty\",\n      \"file\": \"empty.json\",\n      \"sha256\": \"5bed0fc86b992824c8c2cc439acdbbba927882416cc8404b35346ca1ae0d58be\",\n      \"complete\": true,\n      \"installationRef\": \"install-empty\",\n      \"itemCount\": 0,\n      \"folderCount\": 0,\n      \"extractedCount\": 0\n    }\n  ],\n  \"evidenceFiles\": [\n    {\n      \"ref\": \"capture\",\n      \"file\": \"capture.json\",\n      \"sha256\": \"61f571f71ebcfd494db672fa426e3cc977ba3b0acf27fbeb9878d3680a4771cc\"\n    },\n    {\n      \"ref\": \"install\",\n      \"file\": \"install.json\",\n      \"sha256\": \"7b216e9fae2dbf99164e0ede69fc75f10a1146f99bc37a3053a64f07a3fedd93\"\n    },\n    {\n      \"ref\": \"install-empty\",\n      \"file\": \"install-empty.json\",\n      \"sha256\": \"1d96dde5336158cf741b81221062e65ace56926923e7f80f216a50cddf8556ff\"\n    }\n  ]\n}\n",
+    "reviewed-179.json": "{\n  \"qualification\": \"offline_only\",\n  \"proposedCatalogue\": {\n    \"schemaVersion\": 1,\n    \"world_id\": \"synthetic-producer-world\",\n    \"revision\": \"47d33cc222a98542766b747692e490415d7e1bad4f51ecc23d6e767cf7772db5\",\n    \"digestAlgorithm\": \"sha256-canonical-json-v1\",\n    \"qualification\": \"offline_only\",\n    \"complete\": false,\n    \"captureRef\": \"capture\",\n    \"entries\": [\n      {\n        \"uuid\": \"Compendium.synthetic.items.Item.AAAAAAAAAAAAAAAA\",\n        \"type\": \"spell\",\n        \"edition\": \"2024\",\n        \"book\": \"XPHB\",\n        \"origin\": \"official\",\n        \"reviewRef\": \"review\",\n        \"contentDigest\": \"813c6db949b494a04033734e0eb9e77f622a6720937626b37d5b56c2cb39eacb\",\n        \"aliases\": [],\n        \"evidence\": {\n          \"captureRef\": \"capture\",\n          \"installationRef\": \"install\",\n          \"packDigest\": \"2d7ef573c3fd8df71b28f8ff574e750c45e97e13209923e8898aa30b50108c98\",\n          \"exportSchema\": \"foundry-item-pack-export-v1\",\n          \"itemCount\": 2,\n          \"folderCount\": 1,\n          \"extractedCount\": 3,\n          \"reviewBatchRef\": \"batch\",\n          \"reviewer\": \"synthetic\",\n          \"bookEvidenceRef\": \"book\",\n          \"editionEvidenceRef\": \"edition\",\n          \"typeEvidenceRef\": \"type\",\n          \"bookSection\": \"synthetic\",\n          \"observedBook\": \"Synthetic PHB\",\n          \"plutoniumHash\": null,\n          \"installationEvidenceDigests\": {\n            \"capture\": \"61f571f71ebcfd494db672fa426e3cc977ba3b0acf27fbeb9878d3680a4771cc\",\n            \"install\": \"7b216e9fae2dbf99164e0ede69fc75f10a1146f99bc37a3053a64f07a3fedd93\"\n          },\n          \"reviewEvidenceDigests\": {\n            \"batch\": \"eff857d2c09771abfc5507b2258a2f4338a8c2be8cd6c5e5196e9e361bcd2c76\",\n            \"review\": \"4141ce3b899b37f5f19d24b60de970ac7ba264089c22f6a91b4e934a042aa356\",\n            \"book\": \"9111d9a4846190f4f9bd24f3adea9075ec89fe49c1475f4e559b70a937f57070\",\n            \"edition\": \"c790156cf914d27a402445d23ed92a2ea870b380f4c4bc3beb3d320a5ecaabe3\",\n            \"type\": \"b0e1b89d93155605c648a9d22083cfbc5e1f9a8b97a7ec0982f8e937c5f40bf1\"\n          }\n        }\n      }\n    ]\n  }\n}\n",
+    "report.json": "{\n  \"world_id\": \"synthetic-producer-world\",\n  \"revision\": \"47d33cc222a98542766b747692e490415d7e1bad4f51ecc23d6e767cf7772db5\",\n  \"digestAlgorithm\": \"sha256-canonical-json-v1\",\n  \"qualification\": \"offline_only\",\n  \"complete\": false,\n  \"captureRef\": \"capture\",\n  \"decisions\": [\n    {\n      \"uuid\": \"Compendium.synthetic.items.Item.AAAAAAAAAAAAAAAA\",\n      \"status\": \"verified_offline\",\n      \"reasons\": []\n    },\n    {\n      \"uuid\": \"Compendium.synthetic.items.Item.BBBBBBBBBBBBBBBB\",\n      \"status\": \"pending\",\n      \"reasons\": [\n        {\n          \"state\": \"pending\",\n          \"code\": \"independent_review_missing\"\n        }\n      ]\n    }\n  ],\n  \"packIssues\": [],\n  \"runtimeReleaseBlocked\": true\n}\n",
+    "count-installation.json": "{\n  \"schema\": 1,\n  \"world_id\": \"synthetic-producer-world\",\n  \"captureRef\": \"capture\",\n  \"capturedAt\": \"2026-01-01T00:00:00Z\",\n  \"foundryVersion\": \"14.371\",\n  \"systemVersion\": \"6.1.0\",\n  \"packs\": [\n    {\n      \"pack\": \"synthetic.items\",\n      \"file\": \"pack.json\",\n      \"sha256\": \"2d7ef573c3fd8df71b28f8ff574e750c45e97e13209923e8898aa30b50108c98\",\n      \"complete\": true,\n      \"installationRef\": \"install\",\n      \"itemCount\": 2,\n      \"folderCount\": 0,\n      \"extractedCount\": 3\n    },\n    {\n      \"pack\": \"synthetic.empty\",\n      \"file\": \"empty.json\",\n      \"sha256\": \"5bed0fc86b992824c8c2cc439acdbbba927882416cc8404b35346ca1ae0d58be\",\n      \"complete\": true,\n      \"installationRef\": \"install-empty\",\n      \"itemCount\": 0,\n      \"folderCount\": 0,\n      \"extractedCount\": 0\n    }\n  ],\n  \"evidenceFiles\": [\n    {\n      \"ref\": \"capture\",\n      \"file\": \"capture.json\",\n      \"sha256\": \"61f571f71ebcfd494db672fa426e3cc977ba3b0acf27fbeb9878d3680a4771cc\"\n    },\n    {\n      \"ref\": \"install\",\n      \"file\": \"install.json\",\n      \"sha256\": \"7b216e9fae2dbf99164e0ede69fc75f10a1146f99bc37a3053a64f07a3fedd93\"\n    },\n    {\n      \"ref\": \"install-empty\",\n      \"file\": \"install-empty.json\",\n      \"sha256\": \"1d96dde5336158cf741b81221062e65ace56926923e7f80f216a50cddf8556ff\"\n    }\n  ]\n}\n",
+    "count-reviewed-179.json": "{\n  \"qualification\": \"offline_only\",\n  \"proposedCatalogue\": {\n    \"schemaVersion\": 1,\n    \"world_id\": \"synthetic-producer-world\",\n    \"revision\": \"6d4354885ae98e2d7195dd64c550a6ad7f31bf44af07b87eab405d77aa8eaca0\",\n    \"digestAlgorithm\": \"sha256-canonical-json-v1\",\n    \"qualification\": \"offline_only\",\n    \"complete\": false,\n    \"captureRef\": \"capture\",\n    \"entries\": []\n  }\n}\n",
+    "count-report.json": "{\n  \"world_id\": \"synthetic-producer-world\",\n  \"revision\": \"6d4354885ae98e2d7195dd64c550a6ad7f31bf44af07b87eab405d77aa8eaca0\",\n  \"digestAlgorithm\": \"sha256-canonical-json-v1\",\n  \"qualification\": \"offline_only\",\n  \"complete\": false,\n  \"captureRef\": \"capture\",\n  \"decisions\": [\n    {\n      \"uuid\": \"Compendium.synthetic.items.Item.AAAAAAAAAAAAAAAA\",\n      \"status\": \"refused\",\n      \"reasons\": [\n        {\n          \"state\": \"refused\",\n          \"code\": \"installation_export_count_mismatch\"\n        }\n      ]\n    },\n    {\n      \"uuid\": \"Compendium.synthetic.items.Item.BBBBBBBBBBBBBBBB\",\n      \"status\": \"refused\",\n      \"reasons\": [\n        {\n          \"state\": \"refused\",\n          \"code\": \"installation_export_count_mismatch\"\n        },\n        {\n          \"state\": \"pending\",\n          \"code\": \"independent_review_missing\"\n        }\n      ]\n    }\n  ],\n  \"packIssues\": [\n    {\n      \"pack\": \"synthetic.items\",\n      \"code\": \"installation_export_count_mismatch\"\n    }\n  ],\n  \"runtimeReleaseBlocked\": true\n}\n",
+    "digest-installation.json": "{\n  \"schema\": 1,\n  \"world_id\": \"synthetic-producer-world\",\n  \"captureRef\": \"capture\",\n  \"capturedAt\": \"2026-01-01T00:00:00Z\",\n  \"foundryVersion\": \"14.371\",\n  \"systemVersion\": \"6.1.0\",\n  \"packs\": [\n    {\n      \"pack\": \"synthetic.items\",\n      \"file\": \"pack.json\",\n      \"sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\",\n      \"complete\": true,\n      \"installationRef\": \"install\",\n      \"itemCount\": 2,\n      \"folderCount\": 1,\n      \"extractedCount\": 3\n    },\n    {\n      \"pack\": \"synthetic.empty\",\n      \"file\": \"empty.json\",\n      \"sha256\": \"5bed0fc86b992824c8c2cc439acdbbba927882416cc8404b35346ca1ae0d58be\",\n      \"complete\": true,\n      \"installationRef\": \"install-empty\",\n      \"itemCount\": 0,\n      \"folderCount\": 0,\n      \"extractedCount\": 0\n    }\n  ],\n  \"evidenceFiles\": [\n    {\n      \"ref\": \"capture\",\n      \"file\": \"capture.json\",\n      \"sha256\": \"61f571f71ebcfd494db672fa426e3cc977ba3b0acf27fbeb9878d3680a4771cc\"\n    },\n    {\n      \"ref\": \"install\",\n      \"file\": \"install.json\",\n      \"sha256\": \"7b216e9fae2dbf99164e0ede69fc75f10a1146f99bc37a3053a64f07a3fedd93\"\n    },\n    {\n      \"ref\": \"install-empty\",\n      \"file\": \"install-empty.json\",\n      \"sha256\": \"1d96dde5336158cf741b81221062e65ace56926923e7f80f216a50cddf8556ff\"\n    }\n  ]\n}\n",
+    "digest-reviewed-179.json": "{\n  \"qualification\": \"offline_only\",\n  \"proposedCatalogue\": {\n    \"schemaVersion\": 1,\n    \"world_id\": \"synthetic-producer-world\",\n    \"revision\": \"a643b8a912d2171cce1e209df00624fb441acddb9d200a0e5eb7907a881b4064\",\n    \"digestAlgorithm\": \"sha256-canonical-json-v1\",\n    \"qualification\": \"offline_only\",\n    \"complete\": false,\n    \"captureRef\": \"capture\",\n    \"entries\": []\n  }\n}\n",
+    "digest-report.json": "{\n  \"world_id\": \"synthetic-producer-world\",\n  \"revision\": \"a643b8a912d2171cce1e209df00624fb441acddb9d200a0e5eb7907a881b4064\",\n  \"digestAlgorithm\": \"sha256-canonical-json-v1\",\n  \"qualification\": \"offline_only\",\n  \"complete\": false,\n  \"captureRef\": \"capture\",\n  \"decisions\": [\n    {\n      \"uuid\": \"Compendium.synthetic.items.Item.AAAAAAAAAAAAAAAA\",\n      \"status\": \"refused\",\n      \"reasons\": [\n        {\n          \"state\": \"refused\",\n          \"code\": \"installation_export_digest_mismatch\"\n        }\n      ]\n    },\n    {\n      \"uuid\": \"Compendium.synthetic.items.Item.BBBBBBBBBBBBBBBB\",\n      \"status\": \"refused\",\n      \"reasons\": [\n        {\n          \"state\": \"refused\",\n          \"code\": \"installation_export_digest_mismatch\"\n        },\n        {\n          \"state\": \"pending\",\n          \"code\": \"independent_review_missing\"\n        }\n      ]\n    }\n  ],\n  \"packIssues\": [\n    {\n      \"pack\": \"synthetic.items\",\n      \"code\": \"installation_export_digest_mismatch\"\n    }\n  ],\n  \"runtimeReleaseBlocked\": true\n}\n"
+  },
+  "good": {
+    "schema": "native-catalogue-operator-v1",
+    "world_id": "synthetic-producer-world",
+    "captureRef": "capture",
+    "revision": "47d33cc222a98542766b747692e490415d7e1bad4f51ecc23d6e767cf7772db5",
+    "files": {
+      "audit": {
+        "file": "audit.json",
+        "sha256": "20cf5ac9f50a78ad0fd9bb45bc1a2f248b8e525355ac753fdf2e23b1d89f752d"
+      },
+      "reviews": {
+        "file": "reviews.json",
+        "sha256": "6a99bbe40e915b392a629df306f33e6de89d73ec08d0e75eea91e486c1fa6586"
+      },
+      "installation": {
+        "file": "installation.json",
+        "sha256": "cf05bb2de5edcf54f0b0dcc46665ff7c1533aed504a77e9fe0e33c00184d926a"
+      },
+      "projection": {
+        "file": "reviewed-179.json",
+        "sha256": "1c668771e78f81d8d0bb4097ec93ca826850d28674da98a357d2b1cecd0bd7fe"
+      },
+      "report": {
+        "file": "report.json",
+        "sha256": "530ccbbd3434e4a451969d817d0028979ee24869f00a0363eb32d988d75a9b35"
+      }
+    },
+    "coverage": {
+      "sources": {
+        "status": "pending"
+      },
+      "grants": {
+        "status": "pending"
+      },
+      "equipment": {
+        "status": "pending"
+      },
+      "spells": {
+        "status": "pending"
+      },
+      "imports": {
+        "status": "pending"
+      }
+    }
+  },
+  "refusals": [
+    {
+      "code": "installation_export_count_mismatch",
+      "operator": {
+        "schema": "native-catalogue-operator-v1",
+        "world_id": "synthetic-producer-world",
+        "captureRef": "capture",
+        "revision": "6d4354885ae98e2d7195dd64c550a6ad7f31bf44af07b87eab405d77aa8eaca0",
+        "files": {
+          "audit": {
+            "file": "audit.json",
+            "sha256": "20cf5ac9f50a78ad0fd9bb45bc1a2f248b8e525355ac753fdf2e23b1d89f752d"
+          },
+          "reviews": {
+            "file": "reviews.json",
+            "sha256": "6a99bbe40e915b392a629df306f33e6de89d73ec08d0e75eea91e486c1fa6586"
+          },
+          "installation": {
+            "file": "count-installation.json",
+            "sha256": "75908e03b322a726f091c394345712779ebb0cbcb935562ce435a7c0c50fe0f6"
+          },
+          "projection": {
+            "file": "count-reviewed-179.json",
+            "sha256": "2ee82928ee85d63cce40b5a5341d52cd62a5b108dda9687f4374483fc895d15d"
+          },
+          "report": {
+            "file": "count-report.json",
+            "sha256": "6ab9f03b6593c2dd2e2d24572c37670852af59997e90a507744a3589dd95b81e"
+          }
+        },
+        "coverage": {
+          "sources": {
+            "status": "pending"
+          },
+          "grants": {
+            "status": "pending"
+          },
+          "equipment": {
+            "status": "pending"
+          },
+          "spells": {
+            "status": "pending"
+          },
+          "imports": {
+            "status": "pending"
+          }
+        }
+      }
+    },
+    {
+      "code": "installation_export_digest_mismatch",
+      "operator": {
+        "schema": "native-catalogue-operator-v1",
+        "world_id": "synthetic-producer-world",
+        "captureRef": "capture",
+        "revision": "a643b8a912d2171cce1e209df00624fb441acddb9d200a0e5eb7907a881b4064",
+        "files": {
+          "audit": {
+            "file": "audit.json",
+            "sha256": "20cf5ac9f50a78ad0fd9bb45bc1a2f248b8e525355ac753fdf2e23b1d89f752d"
+          },
+          "reviews": {
+            "file": "reviews.json",
+            "sha256": "6a99bbe40e915b392a629df306f33e6de89d73ec08d0e75eea91e486c1fa6586"
+          },
+          "installation": {
+            "file": "digest-installation.json",
+            "sha256": "f53d933c509fefb210e247f6d02ac256de4bc313f2bb7beedf0e17ede062b787"
+          },
+          "projection": {
+            "file": "digest-reviewed-179.json",
+            "sha256": "d897a65ac3385494f0428844469ba016d2b9ae7eee0a7ec71e2c8eb5d9337fac"
+          },
+          "report": {
+            "file": "digest-report.json",
+            "sha256": "1d7fbbd03fdc28a2737d2138efafe69e84ff94f01561849f0512220b03f605a4"
+          }
+        },
+        "coverage": {
+          "sources": {
+            "status": "pending"
+          },
+          "grants": {
+            "status": "pending"
+          },
+          "equipment": {
+            "status": "pending"
+          },
+          "spells": {
+            "status": "pending"
+          },
+          "imports": {
+            "status": "pending"
+          }
+        }
+      }
+    }
+  ],
+  "expected": {
+    "verified": "Compendium.synthetic.items.Item.AAAAAAAAAAAAAAAA",
+    "pending": "Compendium.synthetic.items.Item.BBBBBBBBBBBBBBBB",
+    "contentDigest": "813c6db949b494a04033734e0eb9e77f622a6720937626b37d5b56c2cb39eacb"
+  }
+}

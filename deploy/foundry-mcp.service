@@ -15,6 +15,8 @@ Environment=TRUSTED_PROXY=
 Environment=PUBLIC_URL=
 # Persistent rules data, outside the Git checkout. Local drop-ins may override it.
 Environment=RULES_DIR=/var/lib/foundry-mcp/rules
+# Native engine (headless Foundry client running dnd5e): required by the character and game-action tools.
+Environment=FOUNDRY_NATIVE_ADVANCEMENT=1
 ExecStart=/usr/bin/node /opt/foundry-vtt-mcp-server/src/server.mjs
 Restart=always
 RestartSec=5

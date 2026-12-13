@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import { GM_ROLE } from "./gm.mjs";
 import { message } from "./i18n.mjs";
-import { validateActor2024 } from "./actor-validate.mjs";
 import { UNITS } from "./dnd5e.mjs";
 import { setSafePath } from "./security.mjs";
 import { isStub, limitedError } from "./access.mjs";
@@ -108,16 +107,4 @@ const sharedRulesOnly = (fs, audience) => audience === "player" && (Number(fs.us
 const rulesOnlyTool = name => ["rules_list_sources", "rules_search", "rules_read_page", "next_page"].includes(name);
 const pageOwner = (fs, audience) => JSON.stringify([fs.world?.id ?? null, fs.userId, Number(fs.user?.role) || 0, audience === "player" ? "player" : "default"]);
 
-// Distinguish structural completion from evidence of rules compliance.
-async function scopedBuildValidation(fs, actor) {
-  try {
-    const audit = await validateActor2024(fs, actor);
-    return { status: audit.status, summary: audit.summary,
-      limits: audit.limits, full_legality_certified: false };
-  } catch {
-    return { status: "unavailable", full_legality_certified: false };
-  }
-}
-
-
-export { ROLES, num0, getPath, OUT, out, pick, matches, parentOpt, findActor, findItem, whisperFor, postChat, esc, applyOverrides, lootWeight, randomId, norm, setPath, sharedRulesOnly, rulesOnlyTool, pageOwner, scopedBuildValidation };
+export { ROLES, num0, getPath, OUT, out, pick, matches, parentOpt, findActor, findItem, whisperFor, postChat, esc, applyOverrides, lootWeight, randomId, norm, setPath, sharedRulesOnly, rulesOnlyTool, pageOwner };

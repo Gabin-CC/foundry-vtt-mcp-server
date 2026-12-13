@@ -2,7 +2,7 @@ import { searchCompendium } from "../compendium-search.mjs";
 import { assertCharacterWriteBoundary } from "../character-write-boundary.mjs";
 import { assertBridgeReplyBoundary } from "../chat-privacy.mjs";
 import { readDocument } from "../document-read.mjs";
-import { fetchUuid, spellLists } from "../advancement.mjs";
+import { fetchUuid } from "../compendium-fetch.mjs";
 import { ensureCastSpells } from "../cast.mjs";
 import { sanitizeItemData } from "../repair.mjs";
 import { applyPatches } from "../patches.mjs";
@@ -25,33 +25,6 @@ export async function runCompendium({ fs, session, params, a, rulesAudience, run
         packageName: p.packageName ?? null,
         entrees: p.index?.length ?? null, fr: !!(await translations(p.id)) });
       return out(res);
-    }
-    case "diagnose_2024_sources": {
-      const w = await fs.worldData();
-      const ids = new Set(["dnd5e.content24", "dnd5e.rules", "dnd5e.classes24",
-        "dnd5e.feats24", "dnd5e.spells24", "world.sors"]);
-      const compendiums = (w.packs || []).filter(p => ids.has(p.id))
-        .map(p => ({ id: p.id, type: p.type, packageName: p.packageName ?? null,
-          entrees: p.index?.length ?? null }));
-      const classes = ["bard", "cleric", "druid", "paladin", "ranger", "sorcerer", "warlock", "wizard"];
-      let journal;
-      try {
-        const docs = await fs.doc("get", "JournalEntry", {
-          pack: "dnd5e.content24", query: { _id: "phbSpells0000000" } });
-        const found = (Array.isArray(docs) ? docs : []).find(j => j._id === "phbSpells0000000");
-        const pages = Array.isArray(found?.pages) ? found.pages : Object.values(found?.pages || {});
-        journal = { documents: Array.isArray(docs) ? docs.length : null,
-          trouve: !!found, pages: pages.length,
-          listes: classes.map(id => ({ classe: id, sorts: pages.filter(pg => pg.type === "spells" &&
-            pg.system?.type === "class" && pg.system?.identifier === id)
-            .reduce((n, pg) => n + (pg.system?.spells?.length || 0), 0) })) };
-      } catch (e) { journal = { erreur: String(e.message || e).slice(0, 300) }; }
-      let interpretees;
-      try {
-        const lists = await spellLists(fs);
-        interpretees = classes.map(id => ({ classe: id, sorts: lists.get(`class:${id}`)?.size || 0 }));
-      } catch (e) { interpretees = { erreur: String(e.message || e).slice(0, 300) }; }
-      return out({ monde: fs.world?.id ?? null, compendiums, journal, listes_interpretees: interpretees });
     }
     case "search_compendium": return out(await searchCompendium(fs, a));
     case "get_compendium_entry": return out(await readDocument(fs, { pack: a.pack, id: a.id, path: a.path, translate: true }, { legacyCompendium: true }));

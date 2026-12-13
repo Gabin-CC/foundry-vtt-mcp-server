@@ -44,28 +44,6 @@ test("weapon cantrip patches are idempotent", () => {
   assert.deepEqual(original, weaponCantrip(), "the input document must not be mutated");
 });
 
-test("weapon-classified spell attacks use the equipped weapon's bonus and base damage", () => {
-  const weapon = {
-    _id: "eeeeeeeeeeeeeeee", name: "Longsword", type: "weapon",
-    system: { equipped: true, type: { value: "martialM" }, damage: {
-      base: { number: 1, denomination: 8, types: ["slashing"] }
-    } }
-  };
-  const abilities = Object.fromEntries(["str", "dex", "con", "int", "wis", "cha"]
-    .map(ability => [ability, { value: ability === "str" ? 16 : ability === "int" ? 8 : 10 }]));
-  const actor = {
-    _id: ACTOR_ID, type: "character", items: [weapon], effects: [],
-    system: { abilities, attributes: { spellcasting: "int" } }
-  };
-  const item = applyPatches(weaponCantrip()).doc;
-  const attack = Object.values(item.system.activities).find(a => a.type === "attack");
-  assert.equal(attack.attack.type.classification, "weapon");
-  const result = useItem(actor, item, { activityId: attack._id, consume: false });
-  assert.equal(result.attack.arme, "Longsword");
-  assert.equal(result.attack.total - result.attack.nat, 5); // STR +3, proficiency +2
-  assert.ok(result.damage?.some(d => d.types.includes("slashing")), "base weapon damage must be included");
-});
-
 test("sync treats activity references as dangling when embedded effects are absent", () => {
   const activity = { _id: ACTIVITY_ID, type: "attack", effects: [{ _id: EFFECT_ID }] };
   const source = { system: { activities: { [ACTIVITY_ID]: activity }, advancement: {} },

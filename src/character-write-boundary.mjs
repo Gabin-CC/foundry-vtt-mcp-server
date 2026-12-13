@@ -3,7 +3,7 @@ import { findActor } from "./tool-context.mjs";
 // A workflow boundary, not a replacement for Foundry authorization.
 // Historical clients and explicit full-GM maintenance retain their raw tools.
 export const enforceCharacterBoundary = (profile, role) =>
-  profile !== "legacy" && !(profile === "maintenance" && Number(role) === 4);
+  !((profile === "legacy" || profile === "maintenance") && Number(role) === 4);
 
 const generic = new Set(["create_documents","update_documents","delete_documents"]);
 const nonCharacter = new Set(["npc","vehicle","group"]);
