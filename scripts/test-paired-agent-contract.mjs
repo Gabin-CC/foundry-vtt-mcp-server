@@ -135,3 +135,30 @@ test("lost response after real MCP receipt seals the agent across restart; no se
     assert.equal(f.writes.length,1);
   }finally{await m.close();}
 });
+
+test("role revoked after mutation suppresses privileged data but returns the actual uncertain receipt",async t=>{
+  const root=await mkdtemp(join(tmpdir(),"paired-role-loss-"));t.after(()=>rm(root,{recursive:true,force:true}));
+  process.env.SNAPSHOT_DIR=join(root,"mcp");
+  const f=fixture(),original=f.fs.doc.bind(f.fs);
+  let liveRole=4;
+  f.fs.doc=async(action,type,opts)=>{
+    if(action==="get"&&type==="User")return [{_id:f.fs.userId,role:liveRole}];
+    const value=await original(action,type,opts);
+    if(action==="create")liveRole=1;
+    return value;
+  };
+  const m=await memory(f);
+  try{
+    const args=journalArgs("private-fixture-content"),id=operationIdentity(f.identity,"create_documents",args);
+    const result=await m.client.callTool({name:"create_documents",arguments:{...args,operation_id:id}});
+    assert.equal(result.isError,true);
+    assert.deepEqual(result._meta[key],{id,status:"uncertain"});
+    assert.doesNotMatch(JSON.stringify(result),/private-fixture-content/);
+    assert.equal(f.writes.length,1);
+    assert.equal((await records(process.env.SNAPSHOT_DIR))[0].status,"uncertain");
+    liveRole=4;
+    const retry=await m.client.callTool({name:"create_documents",arguments:{...args,operation_id:"retry-role-123"}});
+    assert.equal(retry.isError,true);
+    assert.equal(f.writes.length,1);
+  }finally{await m.close();}
+});
