@@ -278,6 +278,7 @@ async function runNativeNow(session, request) {
     await awaitRetirement();
     let worker = current;
     if (worker) clearTimeout(worker.idle);
+    let bootedThisCall = false;
     const policy = payload.connection.qualification;
     function attestBefore() {
       if (!policy) return {};
@@ -317,14 +318,23 @@ async function runNativeNow(session, request) {
       diagnostic("boot", boot.result.metrics);
       return boot.result;
       });
+      bootedThisCall = true;
     }
     const begin = performance.now();
     const remaining = Math.floor(deadline - begin);
     if (remaining <= 0) {
       stop(worker);
-      throw nativeFailure({error:"Native deadline exhausted before operation dispatch.", timeout:true}, "boot", mayWrite);
+      throw nativeFailure({error:"Native deadline exhausted before operation dispatch.", timeout:true}, bootedThisCall ? "boot_dispatched" : "boot", mayWrite);
     }
-    const message = await sendNativeRequest(worker, {...payload,...attestBefore()}, {timeoutMs: remaining});
+    let evidence;
+    try { evidence = attestBefore(); }
+    catch (error) {
+      // The requested action was not sent, but a completed cold initialization
+      // earlier in this call is not a proven zero-write operation.
+      if (bootedThisCall) throw nativeFailure({error:"Qualification refused after cold boot, before operation dispatch."},"boot_dispatched",mayWrite);
+      throw error;
+    }
+    const message = await sendNativeRequest(worker, {...payload,...evidence}, {timeoutMs: remaining});
     if (!message.error) attestAfter(mayWrite);
     diagnostic("operation", { elapsed_ms: Math.round(performance.now() - begin), status: message.error ? "error" : "response", memory: message.memory });
     if (message.recycle || message.restart || message.error || !message.result) stop(worker);
