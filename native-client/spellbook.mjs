@@ -39,7 +39,7 @@ export function indexVerifiedSpellOptions(documents) {
 // necessary. A visible unresolved duplicate never silently becomes an alias.
 export async function collectSpellSourceOptions(list,{runtime=globalThis.game,resolve=globalThis.fromUuid,resolveIndex=globalThis.fromUuidSync}={}){
   const certified=spellCatalogueRequired();
-  const admitted=[],excluded=new Set(),pending=new Set();
+  const admitted=[],excluded=new Set(),pending=new Set(),gaps=[];
   const ids=new Set(list.identifiers),packs=new Map();
   let disagreement=0,unresolved=0;
   for(const uuid of new Set(list.uuids)){
@@ -55,29 +55,54 @@ export async function collectSpellSourceOptions(list,{runtime=globalThis.game,re
     let source;
     try{source=await resolve(uuid);}catch{}
     if(!source||source.uuid!==uuid||!source.testUserPermission?.(runtime.user,"OBSERVER")){
-      if(!certified)unresolved++;
+      if(!certified){unresolved++;gaps.push({kind:"unresolved",level:null});}
       continue;
     }
     const id=ident(source);
     if(source.type!=="spell"||typeof id!=="string"||!id||!ids.has(id)||
        !Number.isInteger(source.system?.level)||source.system.level<0||source.system.level>9||
        (certified&&(id!==ident(entry)||source.system.level!==entry.system?.level))){
-      disagreement++;continue;
+      disagreement++;gaps.push({kind:"disagreement",level:null});continue;
     }
     const proof=await checkSpellDiscovery(source,uuid,runtime.user,runtime);
     if(proof.blocking){
       if(!certified&&["spell_book_not_allowed","source_legacy_edition"].includes(proof.code)&&!proof.contradictory)excluded.add(id);
-      else if(!certified)pending.add(id);
+      else if(!certified){pending.add(id);gaps.push({kind:"pending",identifier:id,level:source.system.level});}
       continue;
     }
     admitted.push(source);
   }
   const {candidates,ambiguous}=indexVerifiedSpellOptions(admitted);
-  // Exclude only a positively classified visible document; an unresolved
-  // occurrence with the same identifier still blocks selection.
-  const unlinked=[...ids].filter(id=>!candidates.has(id)&&(!excluded.has(id)||pending.has(id))).length;
+  // A known contradictory or duplicate occurrence of the same identifier
+  // cannot be hidden behind a good candidate. Other exact choices are independent.
+  for(const entry of admitted){
+    const id=ident(entry);
+    if(ambiguous.has(id)||pending.has(id))
+      gaps.push({kind:"ambiguous",identifier:id,level:entry.system.level});
+  }
+  if(!certified)for(const id of pending)candidates.delete(id);
+  const missing=[...ids].filter(id=>!candidates.has(id)&&(!excluded.has(id)||pending.has(id)));
+  for(const id of missing)if(!ambiguous.has(id)&&!pending.has(id))
+    gaps.push({kind:"unlinked",identifier:id,level:null});
+  const unlinked=missing.length;
   unresolved+=pending.size;
-  return {candidates,ambiguous,unlinked,disagreement,unresolved};
+  return {candidates,ambiguous,unlinked,disagreement,unresolved,gaps,certified};
+}
+
+// An exhaustive accessible leveled-spell import requires coverage of its
+// entire scope. Unknown levels cannot establish that an omission is outside it.
+// Selective decisions use only independently admitted exact candidates and
+// retain their original counts; an unrelated gap is a note, not authorization.
+export function spellDiscoveryIssues(discovery,{exhaustive=false,maxLevel}={}){
+  const {ambiguous,unlinked,disagreement,unresolved,gaps,certified}=discovery;
+  const messages=[];
+  if(ambiguous.size)messages.push(`${ambiguous.size} spell identifiers have multiple exact admitted sources; operator must reconcile native list membership`);
+  if(unlinked)messages.push(`${unlinked} native spell list identifiers lack verified and visible options; source coverage incomplete`);
+  if(disagreement)messages.push("Native spell list/index and resolved document disagree");
+  if(unresolved)messages.push("A visible native spell source remains unresolved; exact selection is not established for that occurrence");
+  const inScope=gaps.some(g=>g.level===null||!Number.isInteger(maxLevel)||(g.level>=1&&g.level<=maxLevel));
+  const blocking=certified?messages.length>0:exhaustive&&inScope;
+  return {blocking, messages, ...(blocking?{}:{notes:messages.map(m=>"Discovery limitation (not an admitted option): "+m)})};
 }
 
 // A missing native option never reduces a required number of choices.
@@ -108,11 +133,11 @@ async function planClass(actor, identifier, cls, choices) {
   if(!list||maxLevel===null){plan.errors.push("Native spell list or class-specific progression unavailable: "+identifier);return plan;}
   plan.max_spell_level=maxLevel;
 
-  const {candidates,ambiguous,unlinked,disagreement,unresolved}=await collectSpellSourceOptions(list);
-  if(ambiguous.size) plan.unverified.push(`${ambiguous.size} spell identifiers have multiple exact admitted sources; operator must reconcile native list membership`);
-  if(unlinked) plan.unverified.push(`${unlinked} native spell list identifiers lack verified and visible options; source coverage incomplete`);
-  if(disagreement) plan.unverified.push("Native spell list/index and resolved document disagree");
-  if(unresolved) plan.unverified.push("A visible native spell source remains unresolved; exact selection is not established");
+  const discovery=await collectSpellSourceOptions(list);
+  const {candidates}=discovery;
+  const limitations=spellDiscoveryIssues(discovery,{exhaustive:FULL_LIST.has(identifier),maxLevel});
+  if(limitations.blocking)plan.unverified.push(...limitations.messages);
+  else plan.notes.push(...limitations.notes);
   const ordinaryClassSpells = actor.itemTypes.spell.filter(s => s.system.sourceItem === `class:${identifier}` && !s.flags?.dnd5e?.advancementOrigin);
   // A grant (including always-prepared spells) must not silently satisfy an ordinary
   // class selection. Do not equate an owned item to a new source by identifier alone.

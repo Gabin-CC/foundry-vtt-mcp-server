@@ -666,7 +666,7 @@ test("declared native registry discovery is exact, permission-scoped, and indepe
  const runtime={user,world:{id:"world"},packs:new Map([["synthetic.items",pack],["hidden.items",hidden]])};
  const identity={userId:"u",role:1,worldId:"world",profileDigest:"a".repeat(64)};
  setNativeCatalogue(null,"world",identity,"native-declared");t.after(()=>setNativeCatalogue(null,"world"));
- const {collectSpellSourceOptions}=await import("../native-client/spellbook.mjs");
+ const {collectSpellSourceOptions,spellDiscoveryIssues,exactSpellDecision}=await import("../native-client/spellbook.mjs");
  const make=(key,identifier,book,pack="synthetic.items")=>{
   const id=key.repeat(16);
   return {uuid:"Compendium."+pack+".Item."+id,pack,id,type:"spell",system:{identifier,level:1},
@@ -682,9 +682,29 @@ test("declared native registry discovery is exact, permission-scoped, and indepe
  assert.equal(result.unlinked,0);assert.equal(result.unresolved,0);assert.equal(result.disagreement,0);
  result=await check([a,duplicate],["allowed"]);
  assert.equal(result.ambiguous.has("allowed"),true);assert.equal(result.candidates.has("allowed"),false);
- result=await check([a,unknown],["allowed"]);assert.equal(result.unresolved,1);
+ result=await check([a,unknown],["allowed"]);assert.equal(result.unresolved,1);assert.equal(result.candidates.has("allowed"),false);
  result=await check([a],["wrong"]);assert.equal(result.disagreement,1);
  result=await check([a],["allowed","missing"]);assert.equal(result.unlinked,1);
+ const high=make("F","high","unknown");high.system.level=9;rows.set(high.uuid,high);
+ const highDuplicate1=make("G","high-duplicate","XPHB"),highDuplicate2=make("H","high-duplicate","AU");
+ highDuplicate1.system.level=9;highDuplicate2.system.level=9;
+ rows.set(highDuplicate1.uuid,highDuplicate1);rows.set(highDuplicate2.uuid,highDuplicate2);
+ result=await check([a,high,highDuplicate1,highDuplicate2],["allowed","high","high-duplicate"]);
+ assert.equal(result.candidates.get("allowed").uuid,a.uuid);
+ assert.equal(spellDiscoveryIssues(result,{maxLevel:1}).blocking,false);
+ assert.equal(spellDiscoveryIssues(result,{exhaustive:true,maxLevel:1}).blocking,false);
+ assert.equal(spellDiscoveryIssues(result,{exhaustive:true,maxLevel:9}).blocking,true);
+ const plan={incomplete:[],required:[],errors:[]};
+ const options=[...result.candidates.values()].map(d=>({identifier:d.system.identifier,uuid:d.uuid}));
+ assert.deepEqual(exactSpellDecision(plan,{key:"wizard",count:1,options},["allowed"]),options);
+ assert.equal(exactSpellDecision(plan,{key:"wizard",count:1,options},["high"]),null);
+ assert.equal(exactSpellDecision(plan,{key:"wizard",count:2,options},["allowed"]),null);
+ assert.equal(plan.incomplete.at(-1).required,2);
+ rows.delete(high.uuid);
+ result=await check([a,high],["allowed","high"]);
+ assert.equal(spellDiscoveryIssues(result,{maxLevel:1}).blocking,false);
+ assert.equal(spellDiscoveryIssues(result,{exhaustive:true,maxLevel:1}).blocking,true);
+ assert.equal(spellDiscoveryIssues({...result,certified:true},{maxLevel:1}).blocking,true);
  rows.set(a.uuid,duplicate);result=await check([a],["allowed"]);assert.equal(result.unresolved,1);assert.equal(result.candidates.size,0);
 });
 
