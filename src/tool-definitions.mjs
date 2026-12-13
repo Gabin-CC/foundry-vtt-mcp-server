@@ -93,6 +93,7 @@ export const TOOL_DEFINITIONS = [
   { name: "rest", description: "Repos court ou long exécuté par dnd5e (Actor5e#shortRest / longRest sans fenêtre) : PV, dés de vie, emplacements, ressources, utilisations, épuisement et effets expirés selon dnd5e ; dés de vie lancés par Actor5e#rollHitDie au repos court. apply=false : aperçu sans écriture ; instantané avant écriture.",
     inputSchema: { type: "object", required: ["actor", "type"], properties: { actor: { type: "string" }, type: { type: "string", enum: ["long", "court"] },
       hit_dice: { type: "array", maxItems: 20, items: { type: "string" }, description: "Identifiants des classes possédées, dans l’ordre des dés à dépenser au repos court ; un identifiant par dé (pas d'aperçu avec hit_dice)." },
+       prepared_spells: { type:"object",minProperties:1,maxProperties:50,additionalProperties:{type:"boolean"},description:"Repos long uniquement : remplacements de sorts de classe déjà possédés (IDs vers true/false), dans le même repos natif. apply explicite obligatoire ; limites 2024 par classe." },
       apply: { type: "boolean", default: true, description: "false : aperçu sans jet ni écriture" },
       mode: { type: "string", enum: ["public", "mj", "aveugle", "prive"], default: "public" } } } },
   { name: "list_packs", description: "Liste les compendiums disponibles (id, nom, type, nombre d'entrées, traduction FR dispo).",
