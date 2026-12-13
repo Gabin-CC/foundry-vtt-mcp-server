@@ -102,3 +102,44 @@ test("missing effect observations and ambiguous container identities never count
   const d=persistentFixture("b");d.items[1].system.container="Z".repeat(16);assert.throws(()=>persistentCharacterEvidence(d),/incomplete/);
   assert.equal(comparePersistentCharacterEvidence({},{}).status,"BLOCKED");
 });
+
+
+import {auditOriginExports,auditPrivateManifest} from "./audit-character-origins.mjs";
+import {mkdtemp,writeFile,readFile,stat,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {createHash} from "node:crypto";
+const exportFixture=()=>{
+  const id=c=>c.repeat(16), uuid=(pack,c)=>"Compendium."+pack+".Item."+id(c);
+  const item=(c,type,system,flags={})=>({_id:id(c),_key:"!items!"+id(c),type,system:{source:{rules:"2024"},...system},flags});
+  const adv=(c,type,configuration)=>({_id:id(c),type,level:0,configuration});
+  const pack=(name,docs)=>({schema:"foundry-item-pack-export-v1",pack:name,documentName:"Item",itemCount:docs.length,folderCount:0,extractedCount:docs.length,folderKeys:[],documents:docs});
+  const p="synthetic.items", target=uuid(p,"T"), missing=uuid(p,"M");
+  const origins=pack(p,[item("A","race",{advancement:[]},{plutonium:{hash:"unverified"}}),item("B","background",{advancement:[adv("S","Size",{})]}),
+    item("C","class",{advancement:[adv("G","ItemGrant",{items:[{uuid:target},{uuid:missing,optional:true}]}),adv("H","ItemChoice",{pool:[{uuid:missing}]})],startingEquipment:[{_id:id("E"),type:"linked",key:uuid("dnd-players-handbook.equipment","W")}]},{vecna:{custom:{remplace:uuid(p,"A")}}}),item("T","feat",{}),item("D","subclass",{advancement:[adv("U","Unknown",{})]})]);
+  const equipment=pack("dnd5e.equipment24",[item("W","weapon",{})]);
+  return [origins,equipment];
+};
+test("offline origin inventory observes raw models and exact reference gaps without claiming importer or correction evidence",()=>{
+  const r=auditOriginExports(exportFixture());assert.equal(r.aggregate.origins,4);assert.equal(r.aggregate.items,6);assert.equal(r.aggregate.packs,2);
+  assert.equal(r.aggregate.byModel.RAW_ADVANCEMENTS_EMPTY,1);assert.equal(r.aggregate.byModel.RAW_ADVANCEMENTS_LIMITED,1);assert.equal(r.aggregate.byModel.RAW_ADVANCEMENTS_PRESENT,1);assert.equal(r.aggregate.byModel.RAW_ADVANCEMENTS_REQUIRE_REVIEW,1);
+  assert.equal(r.aggregate.byDependency.EXACT_TARGET_IN_EXPORT,1);assert.equal(r.aggregate.byDependency.NOT_IN_SUPPLIED_EXPORTS,2);assert.equal(r.aggregate.byDependency.REDIRECT_CANDIDATE_NOT_VERIFIED_LIVE,1);
+  assert.equal(r.aggregate.importerMetadata,1);assert.equal(r.aggregate.correctionClaims,1);assert.ok(r.private_rows.every(x=>x.importer_dependency==="UNVERIFIED"&&x.correction_equivalence==="UNVERIFIED"&&x.live_native_model==="NOT_RUN"));
+  const bad=exportFixture();bad[0].documents[0]._key="!items!wrong";assert.throws(()=>auditOriginExports(bad),/storage/);
+  assert.throws(()=>auditOriginExports([...exportFixture(),exportFixture()[0]]),/typed_export/);
+});
+test("private origin inventory checks file hashes and never overwrites or publishes exact references in the aggregate",async()=>{
+  const dir=await mkdtemp(join(tmpdir(),"synthetic-origins-"));
+  try{
+    const packs=exportFixture();const manifest={format:"native-character-origin-audit-input-v1",packs:[]};
+    for(const [i,p] of packs.entries()){
+      const bytes=JSON.stringify(p),file="p"+i+".json";await writeFile(join(dir,file),bytes,{mode:0o600});
+      manifest.packs.push({pack:p.pack,path:file,sha256:createHash("sha256").update(bytes).digest("hex")});
+    }
+    const m=join(dir,"manifest.json"),out=join(dir,"report.json");await writeFile(m,JSON.stringify(manifest),{mode:0o600});
+    const summary=await auditPrivateManifest(m,out);assert.equal(summary.aggregate.origins,4);assert.ok(!JSON.stringify(summary).includes("Compendium."));
+    assert.equal((await stat(out)).mode&0o077,0);assert.equal(JSON.parse(await readFile(out,"utf8")).private_rows.length,4);
+    await assert.rejects(auditPrivateManifest(m,out));
+    await writeFile(join(dir,"p0.json"),"{}");await assert.rejects(auditPrivateManifest(m,join(dir,"wrong.json")),/hash_mismatch/);
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
