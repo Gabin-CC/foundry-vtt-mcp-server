@@ -310,3 +310,20 @@ test("another OS process sharing the receipt directory cannot send a concurrent 
   }));
   assert.deepEqual(await receipts(dir),[]);
 }));
+
+test("fulfilled uncertain transport cannot retire quarantine or send a second mutation",async()=>withReceiptDir(async dir=>{
+  for(const payload of [{outcome:"uncertain"},{outcome:"partial"},{native_completion:{requires_reconciliation:true}},{completion:{requires_reconciliation:true}}]){
+    const session={world:{id:"world-"+JSON.stringify(payload)},userId:"owner"};
+    let writes=0;
+    const result=await withWorldTransaction(async()=>{
+      const response=await withMutationTransport(session,"first",async()=>{writes++;return payload;});
+      await assert.rejects(withMutationTransport(session,"second",async()=>{writes++;}),/Previous mutation outcome uncertain/);
+      return response;
+    });
+    assert.equal(result.outcome,"uncertain");
+    assert.ok(result.mutation_receipt);
+    await assert.rejects(withWorldTransaction(()=>withMutationTransport(session,"retry",async()=>{writes++;})),/Unresolved MCP mutation receipt/);
+    assert.equal(writes,1);
+  }
+  assert.equal((await receipts(dir)).length,4);
+}));
