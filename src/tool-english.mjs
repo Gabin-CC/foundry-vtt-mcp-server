@@ -173,6 +173,7 @@ const SPECIAL_FIELDS = {
     choices_from: "Distinct readable source actor; its spells of the same class answer spellbook decisions when they designate exactly the requested count.",
     apply: "Default false: preview only. True: apply with a recovery snapshot (no online restore)." },
   progress_actor: { actor: "Existing character name or ID.",
+    learn_spells: "Existing Wizard only: two exact levelled spell UUIDs to learn unprepared during this same native class level increase, not historical repair.",
     item: "Existing class item ID or name; mutually exclusive with class_source.",
     class_source: "Exact compendium Item UUID of a new class (multiclass); mutually exclusive with item.",
     level: "With item: target class level, exactly the next level.",

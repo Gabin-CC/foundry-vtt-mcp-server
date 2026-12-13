@@ -140,3 +140,23 @@ test("Trait replay interruption stops further native selections on the manager c
   await assert.rejects(f.adv.apply(1,answer,{automatic:true}),/context changed/);
   assert.equal(failed,1);assert.deepEqual([...f.adv.value.chosen],["forced","a"]);
 });
+
+
+test("Wizard level learning choice validation is exact, never a count of historical deficits",async()=>{
+ const {validateWizardLearningChoices}=await import("../native-client/wizard-level-learning.mjs");
+ const a="Compendium.synthetic.spells.Item.AAAAAAAAAAAAAAAA",b="Compendium.synthetic.spells.Item.BBBBBBBBBBBBBBBB";
+ assert.deepEqual(validateWizardLearningChoices([b,a]),[a,b]);
+ for(const value of [undefined,[],[a],[a,a],[a,b,a],[a,"Fireball"]])assert.throws(()=>validateWizardLearningChoices(value),/exactly two/);
+});
+test("Wizard learning is bound to the exact native preview transcript and companion fingerprint",async()=>{
+ const {replayNativeAdvancement}=await import("../native-client/run.mjs");
+ const args={apply:true,learnSpells:["a","b"],choices:{}};
+ const calls=[];
+ const result=await replayNativeAdvancement(args,async(request,transcript,fingerprint)=>{
+   calls.push({request,transcript,fingerprint});
+   return request.apply?{status:"committed"}:{status:"preview",applied:[],wizard_learning:{fingerprint:"exact"}};
+ });
+ assert.equal(result.status,"committed");assert.equal(calls.length,2);assert.equal(calls[1].fingerprint,"exact");
+ let count=0;assert.equal((await replayNativeAdvancement(args,async()=>{count++;return {status:"preview",applied:[]};})).status,"invalid_decision");
+ assert.equal(count,1);
+});

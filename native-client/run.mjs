@@ -6,6 +6,7 @@ import { recoveryAssessment, recoverySource } from "./recovery.mjs";
 import { classProgressPreflight } from "./rules-preflight.mjs";
 import {sourceDeclaration,sourceRefusal} from "./source-policy.mjs";
 import {originAdvancementReadiness} from "./origin-readiness.mjs";
+import {createWizardLearningContext} from "./wizard-level-learning.mjs";
 
 // A mutating request first runs the very same manager as a read-only preview.
 // The second stage repeats all source and permission preflight checks. No
@@ -19,7 +20,10 @@ export async function replayNativeAdvancement(args, runStage) {
   catch { return {status:"invalid_decision",errors:["native_preview_transcript_unsupported"]}; }
   const choices = {...args.choices};
   for (const row of preview.applied) if (row.source === "recovered") choices[row.key] = row.value;
-  const result = await runStage({...args, choices, recover:undefined, hp:undefined}, transcript);
+  const expectedLearning=args.learnSpells===undefined?null:preview.wizard_learning?.fingerprint;
+  if(args.learnSpells!==undefined&&!expectedLearning)
+    return {status:"invalid_decision",errors:["native_wizard_learning_preview_unverified"]};
+  const result = await runStage({...args, choices, recover:undefined, hp:undefined}, transcript,expectedLearning);
   return {...result, ...(preview.recovered ? {recovered:preview.recovered} : {}),
     ...(preview.recovered_from ? {recovered_from:preview.recovered_from} : {})};
 }
@@ -28,7 +32,7 @@ export async function runNativeAdvancement(args) {
   return replayNativeAdvancement(args, runAdvancementStage);
 }
 
-async function runAdvancementStage({ actorId, itemId, sourceUuid, level, choices, apply, recover, hp }, expectedTranscript = null) {
+async function runAdvancementStage({ actorId, itemId, sourceUuid, level, choices, apply, recover, hp, learnSpells }, expectedTranscript = null, expectedLearning = null) {
   const { user } = game;
   const actor = game.actors.get(actorId);
   if (!actor || !actor.canUserModify(user, "update")) throw new Error("Actor ownership required");
@@ -38,7 +42,11 @@ async function runAdvancementStage({ actorId, itemId, sourceUuid, level, choices
   await installAdvancementDriver();
   const Manager = dnd5e.applications.advancement.AdvancementManager;
   const options = { automaticApplication: true };
-  let manager;
+  let manager,learning=null,learningPlan=null;
+  if(learnSpells!==undefined){
+    if(!itemId||sourceUuid||(apply&&!expectedLearning))throw Error("Wizard learning requires the same owned class advancement");
+    learning=createWizardLearningContext(actor,itemId,level,learnSpells);
+  }
   if (itemId) {
     const item = actor.items.get(itemId);
     if (item?.type !== "class") throw new Error("Select an owned class item");
@@ -94,9 +102,25 @@ async function runAdvancementStage({ actorId, itemId, sourceUuid, level, choices
   if (recover === actorId) throw new Error("choices_from must be another character");
   const record = recoverySource(recover);
   const answer = record || hp ? step => recoveryAssessment(step, record, { hp }) : null;
-  const session = new AdvancementSession({actor, decisions: choices, commit: apply, recover: answer, expectedTranscript});
+  const verifyFinalClone=learning?async clone=>{
+    const plan=await learning.plan(clone);
+    if(apply&&plan.fingerprint!==expectedLearning)throw Error("Wizard learning plan changed since preview");
+    learningPlan=plan;
+    return plan.current;
+  }:null;
+  const session = new AdvancementSession({actor, decisions: choices, commit: apply, recover: answer, expectedTranscript,verifyFinalClone});
   // Start the manager on its native actor clone. A sheet drop without any steps could write directly.
   const result = await session.run(() => manager.render(true));
+  if(learning&&result.status==="preview"){
+    if(!learningPlan||!learningPlan.current())return {status:"invalid_decision",errors:["native_wizard_learning_preview_unverified"]};
+    result.wizard_learning={status:"preview",level,max_spell_level:learningPlan.maxLevel,learned:learningPlan.rows,fingerprint:learningPlan.fingerprint,prepared:false};
+  }
+  if(learning&&result.status==="committed"){
+    // The session has observed native completion and its provenance boundary.
+    // A later failure is uncertain through the enclosing mutation/snapshot.
+    if(!learningPlan)throw Error("Native class advancement completed; Wizard learning proof missing. Inspect Foundry before retrying");
+    result.wizard_learning=await learning.applyAfterCompletion(expectedLearning);
+  }
   const recovered = (result.applied ?? []).filter(a => a.source === "recovered");
   return recovered.length ? { ...result, recovered, ...(record ? { recovered_from: { id: record.id, name: record.name } } : {}) } : result;
 }

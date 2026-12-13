@@ -141,8 +141,8 @@ export class AdvancementSession {
   // recover: optional answer for a step that dnd5e asks and the caller did not decide (recorded choices of another
   // character, native-client/recovery.mjs). Checked by the same validators as a decision; refused answers leave the
   // step to the player.
-  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false, recover = null, keys = new Map(), expectedTranscript = null }) {
-    Object.assign(this, { actor, commit, timeoutMs, allowUnused, recover, keys, expectedTranscript });
+  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false, recover = null, keys = new Map(), expectedTranscript = null, verifyFinalClone = null }) {
+    Object.assign(this, { actor, commit, timeoutMs, allowUnused, recover, keys, expectedTranscript, verifyFinalClone });
     this.decisions = new Map(Object.entries(decisions));
     this.manager = null;
     this.allowed = new WeakSet();
@@ -317,6 +317,18 @@ export class AdvancementSession {
       verify=prepareCompletionItemChecks({actor:this.actor,clone,changes,
         ordinary:nativeSourcePolicyMetadata().mode==="native-declared",user:game.user,
         canContinue:()=>manager.clone===clone&&!this.closed&&!this.failed&&(!this.commit||this.actor.canUserModify(game.user,"update"))});
+      // Optional internal companion validation before the FIRST persistent
+      // native completion write. Later native writes retain the existing
+      // completion proof; the original actor may already have changed.
+      if(this.verifyFinalClone){
+        const verifyItems=verify;let first=true;
+        verify=async()=>{
+          const guard=first?await this.verifyFinalClone(clone):null;
+          await verifyItems();
+          if(first&&(typeof guard!=="function"||!guard()))throw Error("Native companion plan changed");
+          first=false;
+        };
+      }
     } catch (error) {
       this.failed=true;
       this.resolve({status:"invalid_decision",errors:[

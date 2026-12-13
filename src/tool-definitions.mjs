@@ -169,6 +169,7 @@ export const TOOL_DEFINITIONS = [
       class_source: { type: "string", description: "UUID exact de la nouvelle classe (multiclasse) ; exclusif avec item." },
       level: { type: "integer", minimum: 2, maximum: 20, description: "Avec item : niveau cible de la classe, exactement le niveau suivant." },
       choices: { type: "object", description: "Décisions par step.key, dans la forme renvoyée par l'aperçu." },
+      learn_spells: { type:"array",minItems:2,maxItems:2,uniqueItems:true,items:{type:"string"},description:"Magicien existant seulement : deux UUID de sorts de niveau 1+ à apprendre non préparés pendant cette montée de niveau native, sans rattrapage historique." },
       choices_from: { type: "string", description: "Acteur source distinct et lisible ; ses choix enregistrés (valeurs d'avancement dnd5e, sorts) répondent aux étapes qu'ils désignent, après les mêmes contrôles qu'une décision." },
       hp: { type: "string", enum: ["avg", "max"], description: "Points de vie des étapes que la source (choices_from) n'a pas enregistrées" },
       apply: { type: "boolean", default: false, description: "Écrire uniquement une fois toutes les décisions données" }
