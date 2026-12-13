@@ -1,3 +1,4 @@
+import { observeNativeRest } from "./rest-observation.mjs";
 import { restEligibility } from "./rules-context.mjs";
 import { preparationContext } from "./rules-spells.mjs";
 import { refusal } from "./rules-admission.mjs";
@@ -298,16 +299,7 @@ async function rest({ actorId, type, hitDice = [], apply = true }, { fail }) {
       return restConfig;
     } };
   }
-  let hook = null;
-  if (!apply) {
-    Object.assign(config, { chat: false, advanceTime: false, advanceBastionTurn: false });
-    hook = Hooks.on("dnd5e.preRestCompleted", subject => (subject === actor ? false : undefined));
-  }
-  let result;
-  try {
-    result = await actor[type === "long" ? "longRest" : "shortRest"](config);
-  } finally { if (hook !== null) Hooks.off("dnd5e.preRestCompleted", hook); }
-  if (!result) fail("dnd5e did not start the rest");
+  const result = await observeNativeRest(actor, type, apply, config);
   const data = foundry.utils.flattenObject(result.updateData ?? {});
   const slots = Object.entries(data).filter(([k, v]) => /^system\.spells\.[^.]+\.value$/.test(k) && v !== undefined)
     .map(([k, v]) => ({ key: k.split(".")[2], value: v }));
