@@ -54,6 +54,13 @@ export function validate(m){
         if(!allowed.has(c.tool)||!obj(c.args)||Object.keys(c.args).some(k=>["operation_id","apply","actor","name","choices_from","folder"].includes(k)))throw Error("Invalid public tool plan");
         if(c.tool==="build_actor"&&(i!==0||j!==0||!Number.isInteger(c.args.level)||c.args.level<1||c.args.level>l.level||cls&&c.args.level!==1||
           !["class_source","species_source","background_source"].every(k=>UUID.test(c.args[k]??""))))throw Error("Build must start with exact declared origin sources");
+        if(Object.hasOwn(c.args,"learn_spells")){
+          const refs=c.args.learn_spells;
+          if(c.tool!=="progress_actor"||!cls||p.key!=="wizard"||i===0||
+             !Array.isArray(refs)||refs.length!==2||refs.some(u=>typeof u!=="string"||!UUID.test(u))||
+             new Set(refs).size!==2)
+            throw Error("Wizard learning qualification requires two explicit exact spell sources at a next-level checkpoint");
+        }
         if(c.tool==="progress_actor"){
           const owned=UUID.test(c.args.item??""),fresh=UUID.test(c.args.class_source??"");
           if(owned===fresh||owned&&(!Number.isInteger(c.args.level)||c.args.level<2||c.args.level>20)||fresh&&c.args.level!==undefined||

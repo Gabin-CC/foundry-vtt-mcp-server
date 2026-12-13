@@ -66,6 +66,21 @@ test("offline compiler expands 13 paths, historical comparisons, reusable UI and
   const invalid=structuredClone(partial);invalid.manifest.level_limits={fighter:21};assert.throws(()=>compilePrivatePlan(invalid),/limit/);
   const missing=structuredClone(partial);missing.paths[0].levels.pop();assert.throws(()=>compilePrivatePlan(missing));
   const noMode=structuredClone(partial);delete noMode.manifest.source_mode;assert.throws(()=>compilePrivatePlan(noMode),/policy/);
+  const wizard=structuredClone(partial);
+  wizard.manifest.selected_paths=["wizard"];wizard.manifest.level_limits={wizard:3};
+  wizard.paths[0].key="wizard";wizard.paths[0].levels[1].learn_spells=[uid(20),uid(21)];
+  const compiled=compilePrivatePlan(wizard);
+  assert.deepEqual(compiled.paths[0].levels[1].mcp[0].args.learn_spells,[uid(20),uid(21)]);
+  for(const refs of [[],[uid(20)],[uid(20),uid(20)],["name",uid(21)]]){
+    const bad=structuredClone(wizard);bad.paths[0].levels[1].learn_spells=refs;
+    assert.throws(()=>compilePrivatePlan(bad),/Wizard learning/);
+  }
+  const first=structuredClone(wizard);first.paths[0].levels[0].learn_spells=[uid(20),uid(21)];
+  assert.throws(()=>compilePrivatePlan(first),/Wizard learning/);
+  const wrongClass=structuredClone(partial);wrongClass.paths[0].levels[1].learn_spells=[uid(20),uid(21)];
+  assert.throws(()=>compilePrivatePlan(wrongClass),/Wizard learning/);
+  const wrongTool=structuredClone(compiled);wrongTool.paths[0].levels[0].mcp[0].args.learn_spells=[uid(20),uid(21)];
+  assert.throws(()=>validate(wrongTool),/Wizard learning/);
   plan.paths[0].levels[0].acquire=[uid(99)];assert.throws(()=>compilePrivatePlan(plan));
 });
 
