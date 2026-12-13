@@ -1,5 +1,7 @@
 // Qualification only. No Foundry mutation, no names/IDs in reports.
 import {isDeepStrictEqual as equal} from "node:util";
+import {spellBookDeclaration} from "../native-client/rules-admission.mjs";
+import {exactOwnedRef} from "../native-client/source-policy.mjs";
 import {rawItemDigest,liveItemProjection} from "../native-client/workspace-proof-preflight.mjs";
 export const CLASSES=["artificer","barbarian","bard","cleric","druid","fighter","monk","paladin","ranger","rogue","sorcerer","warlock","wizard"];
 export const ABILITIES=["str","dex","con","int","wis","cha"];
@@ -94,7 +96,20 @@ function checkSourceRaw(catalogue,e,sources){
     rawItemDigest(liveItemProjection(s,e))!==e.contentDigest)throw Object.assign(Error("Canonical source raw digest or identity mismatch"),{failure:true});
   if(!reviewedDomains(catalogue,e).length)throw Error("Source domain coverage pending");
 }
-export function qualificationSourceUuids(raw,catalogue){
+const LEGACY_PACKS=new Set(["dnd5e.classes","dnd5e.subclasses","dnd5e.races","dnd5e.backgrounds","dnd5e.classfeatures","dnd5e.spells","dnd5e.items","dnd5e.monsterfeatures"]);
+function declaredEmbedded(i){
+  const u=exactOwnedRef(i);
+  if(!u||u!==i._stats?.compendiumSource||LEGACY_PACKS.has(u.split(".").slice(1,3).join("."))||
+    i.system?.source?.rules!=="2024")throw Error("Exact declared embedded source unavailable");
+  if(i.type==="spell"&&spellBookDeclaration({_source:i}).blocking)throw Error("Embedded spell book not allowed or unverified");
+  return u;
+}
+export function qualificationSourceUuids(raw,catalogue,{sourceMode="certified"}={}){
+  if(sourceMode==="native-declared"){
+    if(raw?.type!=="character"||!Array.isArray(raw.items)||!raw.items.length)throw Error("No embedded document evidence");
+    return [...new Set(raw.items.map(declaredEmbedded))];
+  }
+  if(sourceMode!=="certified")throw Error("Unknown qualification source mode");
   if(raw?.type!=="character"||!Array.isArray(raw.items)||!raw.items.length)throw Error("No embedded document evidence");
   const entries=catalogueEntries(catalogue),uuids=new Set();
   for(const i of raw.items){
@@ -110,10 +125,24 @@ export function qualificationSourceUuids(raw,catalogue){
   }
   return [...uuids];
 }
-export function documents(raw,catalogue,sources){
+export function documents(raw,catalogue,sources,{sourceMode="certified"}={}){
   if(!(sources instanceof Map))throw Error("Fresh source document evidence required");
-  const entries=catalogueEntries(catalogue);
-  for(const u of qualificationSourceUuids(raw,catalogue))checkSourceRaw(catalogue,entries.get(u),sources);
+  if(sourceMode==="native-declared"){
+    qualificationSourceUuids(raw,catalogue,{sourceMode});
+    for(const i of raw.items){
+      const u=declaredEmbedded(i), s=sources.get(u);
+      if(!s||s._id!==u.split(".").at(-1)||s.type!==i.type||s.system?.source?.rules!=="2024"||
+        s.system?.identifier!==i.system?.identifier)throw Error("Exact caller-read source declaration mismatch");
+      if(i.type==="spell"){
+        const a=spellBookDeclaration({_source:i}), b=spellBookDeclaration({_source:s});
+        if(a.blocking||b.blocking||a.observed!==b.observed||s.system?.level!==i.system?.level)
+          throw Error("Exact spell declaration mismatch");
+      }
+    }
+  }else if(sourceMode==="certified"){
+    const entries=catalogueEntries(catalogue);
+    for(const u of qualificationSourceUuids(raw,catalogue))checkSourceRaw(catalogue,entries.get(u),sources);
+  }else throw Error("Unknown qualification source mode");
   const counts=new Map(), byId=new Map();
   for(const i of raw.items){
     const u=i._stats?.compendiumSource;
