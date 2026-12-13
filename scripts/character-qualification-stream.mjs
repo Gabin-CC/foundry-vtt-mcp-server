@@ -109,6 +109,26 @@ export function completePrepared(p){
     (p.spellcasting===null||Array.isArray(p.spellcasting)&&p.spellcasting.every(s=>typeof s.identifier==="string"&&finite(s.dc)&&finite(s.attack)&&(s.prepared===null||finite(s.prepared?.max)&&finite(s.prepared?.value))))&&
     Array.isArray(p.weapon_proficiencies?.value)&&Array.isArray(p.weapon_proficiencies?.mastery)&&obj(p.movement)&&obj(p.defenses)&&obj(p.currency);
 }
+// Prepared spell affiliation is a separate native-browser observation.
+ // Old noncaster captures without spells remain compatible. Caster captures
+ // cannot pass with an omitted per-item prepared model or substituted row.
+export function compareNativePreparedSpells(actual,reference){
+  const valid=c=>{
+    if(!Array.isArray(c?.spells))return false;
+    if(!c.spells.length)return c.prepared_spells===undefined||Array.isArray(c.prepared_spells)&&!c.prepared_spells.length;
+    return Array.isArray(c.prepared_spells)&&c.prepared_spells.length===c.spells.length&&
+      c.prepared_spells.every(p=>obj(p)&&obj(p.raw)&&typeof p.class_identifier==="string"&&
+        typeof p.counts_prepared==="boolean"&&Number.isInteger(p.level)&&p.level>=0&&p.level<=9&&
+        Number.isInteger(p.prepared)&&typeof p.method==="string"&&
+        (p.source_item===null||typeof p.source_item==="string")&&
+        (p.ability===null||typeof p.ability==="string"))&&
+      equal(c.prepared_spells.map(p=>JSON.stringify(p.raw)).sort(),c.spells.map(p=>JSON.stringify(p)).sort());
+  };
+  if(!valid(actual)||!valid(reference))return {status:"BLOCKED",reasons:["missing_native_prepared_spell_affiliation"]};
+  const rows=c=>(c.prepared_spells??[]).map(p=>JSON.stringify(p)).sort();
+  return equal(rows(actual),rows(reference))?{status:"PASS",reasons:[]}:
+    {status:"FAIL",reasons:["native_prepared_spell_affiliation_differ"]};
+}
 export function verifyCheckpoint(row,input){
   // The target's prepared browser observation supplements, not replaces, the public MCP comparison.
   const a=input.actualOracle,b=input.referenceOracle;
@@ -122,7 +142,11 @@ export function verifyCheckpoint(row,input){
   if(a.prepared.level!==input.level||b.prepared.level!==input.level)return {key:row.key,status:"FAIL",reasons:["checkpoint_level_mismatch"]};
   const base=checkRow({...row,oracle:b},{actual:a.prepared,reference:b.prepared,actualDocs:input.actualDocs,referenceDocs:input.referenceDocs,audit:input.audit,comparison:input.comparison,unchanged:input.unchanged,historyDocs:input.historyDocs,historyObserved:input.historyObserved});
   const persisted=comparePersistentCharacterEvidence(input.actualPersistent,input.referencePersistent);
-  return {...base,status:base.status==="FAIL"||persisted.status==="FAIL"?"FAIL":base.status==="BLOCKED"||persisted.status==="BLOCKED"?"BLOCKED":"PASS",reasons:[...base.reasons,...persisted.reasons],persistent_parity:persisted.status};
+  const spellBindings=compareNativePreparedSpells(a,b);
+  const statuses=[base.status,persisted.status,spellBindings.status];
+  return {...base,status:statuses.includes("FAIL")?"FAIL":statuses.includes("BLOCKED")?"BLOCKED":"PASS",
+    reasons:[...base.reasons,...persisted.reasons,...spellBindings.reasons],persistent_parity:persisted.status,
+    prepared_spell_affiliation_parity:spellBindings.status};
 }
 export function canonical(raw,catalogue,sources,options){
   return documents(raw,catalogue,sources,options);

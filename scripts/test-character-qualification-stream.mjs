@@ -196,3 +196,20 @@ test("persistent parity binds stored race/background/original class links to exa
   const a2=structuredClone(a);a2.items.push({...structuredClone(other.items.at(-1)),_id:"P".repeat(16)});
   assert.ok(comparePersistentCharacterEvidence(persistentCharacterEvidence(a2),persistentCharacterEvidence(other)).reasons.includes("persistent_origin_links_differ"));
 });
+
+test("native prepared spell parity rejects missing or mismatched per-item class attribution",async()=>{
+ const {compareNativePreparedSpells}=await import("./character-qualification-stream.mjs");
+ const raw={uuid:"Compendium.synthetic.items.Item."+ "S".repeat(16),level:1,prepared:1,method:"spell",
+   source_item:"class:wizard",ability:"int",grant_origin:null,grant_root:null,cached_for:null};
+ const item={raw,class_identifier:"wizard",counts_prepared:true,source_item:"class:wizard",ability:"int",level:1,prepared:1,method:"spell"};
+ const a={spells:[raw],prepared_spells:[item]};
+ assert.equal(compareNativePreparedSpells(a,structuredClone(a)).status,"PASS");
+ for(const mutation of [b=>b.prepared_spells[0].class_identifier="cleric",b=>b.prepared_spells[0].counts_prepared=false,
+   b=>b.prepared_spells[0].ability="wis"]){
+   const b=structuredClone(a);mutation(b);assert.equal(compareNativePreparedSpells(a,b).status,"FAIL");
+ }
+ const old={spells:[raw]};assert.equal(compareNativePreparedSpells(a,old).status,"BLOCKED");
+ const wrong=structuredClone(a);wrong.prepared_spells[0].raw.source_item="class:cleric";wrong.spells=[raw];
+ assert.equal(compareNativePreparedSpells(a,wrong).status,"BLOCKED");
+ assert.equal(compareNativePreparedSpells({spells:[]},{spells:[]}).status,"PASS");
+});

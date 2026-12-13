@@ -79,7 +79,7 @@ test("declared parity requires exact current raw source, 2024 and the four spell
   const conflict=structuredClone(a);conflict.items[0].flags={dnd5e:{sourceId:"Compendium.synthetic.classes.Item.XXXXXXXXXXXXXXXX"}};
   assert.throws(()=>documents(conflict,null,sources,{sourceMode}),/embedded source/);
   const spellUuid="Compendium.synthetic.spells.Item.SSSSSSSSSSSSSSSS";
-  const spell={_id:"bbbbbbbbbbbbbbbb",type:"spell",_stats:{compendiumSource:spellUuid},system:{identifier:"spell",level:1,source:{rules:"2024",book:"XPHB"},prepared:1,method:"spell"}};
+  const spell={_id:"bbbbbbbbbbbbbbbb",type:"spell",_stats:{compendiumSource:spellUuid},system:{identifier:"spell",level:1,source:{rules:"2024",book:"XPHB"},prepared:1,method:"spell",sourceItem:"",ability:""}};
   a.items.push(spell);
   const rawSpell={_id:spellUuid.split(".").at(-1),type:"spell",system:{identifier:"spell",level:1,source:{rules:"2024",book:"XPHB"}}};
   sources.set(spellUuid,rawSpell);
@@ -123,4 +123,50 @@ test("independent browser oracle actually captures indexed native advancement sh
   item.system.advancement={[adv._id]:{...adv,value:{own:"Actor."+aid+".Item."+iid,other:"Actor."+"X".repeat(16)+".Item."+iid}}};
   assert.deepEqual(observe().advancements[0].advancements[0].value,{own:uuid,other:"Actor."+"X".repeat(16)+".Item."+iid});
   item.system.advancement={[adv._id]:{...adv,value:{[iid]:1,[uuid]:2}}};assert.throws(observe,/Ambiguous normalized/);
+});
+
+test("raw spell parity distinguishes class attribution, casting ability and exact grant/Cast lineage",()=>{
+ const id=c=>c.repeat(16),u=c=>"Compendium.synthetic.items.Item."+id(c);
+ const spell={_id:id("S"),type:"spell",_stats:{compendiumSource:u("s")},system:{source:{rules:"2024",book:"XPHB"},
+   identifier:"spell",level:1,prepared:1,method:"spell",sourceItem:"class:wizard",ability:"int"}};
+ const adv={_id:id("V"),type:"ItemGrant",level:1,value:{}};
+ const wizard={_id:id("W"),type:"class",_stats:{compendiumSource:u("w")},system:{source:{rules:"2024"},identifier:"wizard",levels:1,advancement:[adv]}};
+ const cleric={_id:id("C"),type:"class",_stats:{compendiumSource:u("c")},system:{source:{rules:"2024"},identifier:"cleric",levels:1,advancement:[]}};
+ const parent={_id:id("P"),type:"feat",_stats:{compendiumSource:u("p")},system:{source:{rules:"2024"},identifier:"parent",
+   activities:{[id("A")]:{_id:id("A"),type:"cast",spell:{uuid:u("s")}}}}};
+ const a={_id:id("X"),type:"character",items:[wizard,cleric,parent,spell]};
+ const sources=new Map(a.items.map(i=>[i._stats.compendiumSource,{...structuredClone(i),_id:i._stats.compendiumSource.split(".").at(-1)}]));
+ const observe=raw=>scenarioEvidence(documents(raw,null,sources,{sourceMode:"native-declared"})).spells;
+ const first=observe(a);assert.equal(first[0].source_item,"class:wizard");assert.equal(first[0].ability,"int");
+ const b=structuredClone(a);b.items.at(-1).system.sourceItem="class:cleric";assert.notDeepEqual(observe(b),first);
+ b.items.at(-1).system.sourceItem="class:missing";assert.throws(()=>observe(b),/affiliation/);
+ b.items.at(-1).system.sourceItem="class:wizard";b.items.at(-1).system.ability="wis";assert.notDeepEqual(observe(b),first);
+ delete b.items.at(-1).system.ability;assert.throws(()=>observe(b),/affiliation/);
+ spell.flags={dnd5e:{advancementOrigin:wizard._id+"."+adv._id,advancementRoot:wizard._id+"."+adv._id}};
+ const granted=observe(a);assert.equal(granted[0].grant_origin,u("w")+"."+adv._id);
+ const c=structuredClone(a);c.items[0]._id=id("Z");c.items.at(-1).flags.dnd5e={advancementOrigin:id("Z")+"."+adv._id,advancementRoot:id("Z")+"."+adv._id};
+ assert.deepEqual(observe(c),granted);
+ c.items.at(-1).flags.dnd5e.advancementRoot=id("Z")+"."+id("Q");assert.throws(()=>observe(c),/grant/);
+ spell.flags={dnd5e:{cachedFor:".Item."+parent._id+".Activity."+id("A")}};
+ const cached=observe(a);assert.equal(cached[0].cached_for,u("p")+".Activity."+id("A"));
+ parent.system.activities[id("A")].spell.uuid=u("c");assert.throws(()=>observe(a),/Cast/);
+});
+
+test("independent browser records native prepared spell class and count, not just raw attachment",async()=>{
+ const code=await readFile(new URL("./character-qualification-ui-oracle.js",import.meta.url),"utf8");
+ const id=c=>c.repeat(16),u=c=>"Compendium.synthetic.items.Item."+id(c),aid=id("X");
+ const cls={_id:id("W"),type:"class",_stats:{compendiumSource:u("w")},system:{identifier:"wizard",levels:1,advancement:[]}};
+ const spell={_id:id("S"),type:"spell",_stats:{compendiumSource:u("s")},system:{level:1,prepared:1,method:"spell",sourceItem:"class:wizard",ability:"int"}};
+ const raw={_id:aid,items:[cls,spell]};
+ const nativeSpell={...spell,id:spell._id,system:{...spell.system,classIdentifier:"wizard",countsPrepared:true}};
+ const actor={id:aid,type:"character",name:"[MCP TEST] synthetic",toObject:()=>raw,items:[{...cls,id:cls._id},nativeSpell],
+   itemTypes:{class:[{identifier:"wizard",system:{levels:1}}]},system:{details:{level:1},attributes:{prof:2,hp:{max:12},ac:{value:16},init:{total:1},movement:{walk:30,units:"ft"}},
+     abilities:{},skills:{},traits:{weaponProf:{value:[],mastery:{value:[]}}},currency:{gp:0}}};
+ const ctx={game:{world:{id:"synthetic",title:"[MCP TEST] synthetic"},version:"14.371",system:{id:"dnd5e",version:"6.1.0"},user:{isGM:true},actors:new Map([[aid,actor]])},CONFIG:{DND5E:{movementTypes:{walk:{}}}}};
+ runInNewContext(code,ctx);
+ const observe=()=>JSON.parse(JSON.stringify(ctx.captureMcpCharacterOracle(aid)));
+ const first=observe();assert.equal(first.spells[0].source_item,"class:wizard");assert.equal(first.prepared_spells[0].class_identifier,"wizard");
+ nativeSpell.system.classIdentifier="cleric";nativeSpell.system.countsPrepared=false;
+ const second=observe();assert.deepEqual(second.spells,first.spells);assert.notDeepEqual(second.prepared_spells,first.prepared_spells);
+ delete nativeSpell.system.countsPrepared;assert.throws(observe,/prepared spell affiliation/);
 });

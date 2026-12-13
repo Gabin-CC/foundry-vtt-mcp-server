@@ -67,7 +67,61 @@ globalThis.captureMcpCharacterOracle = function(actorId){
   }
   const decisions={advancements:sort(items.map(i=>({uuid:idSource.get(i._id),
     advancements:sort(advancements(i).map(v=>({id:v._id,type:v.type,level:v.level??null,value:normalize(v.value)})))})).filter(i=>i.advancements.length))};
-  const spells=sort(items.filter(i=>i.type==="spell").map(i=>({uuid:idSource.get(i._id),level:i.system.level,prepared:i.system.prepared,method:i.system.method})));
+  // Independent browser implementation of the observed raw spell links.
+  // Never import the server-side projection or infer missing relationships.
+  const spellItems=items.filter(i=>i.type==="spell");
+  function spellRow(i){
+    const s=i.system,f=i.flags?.dnd5e??{};
+    if(!Number.isInteger(s.level)||s.level<0||s.level>9||!Number.isInteger(s.prepared)||
+       typeof s.method!=="string"||!s.method||
+       !Object.hasOwn(s,"sourceItem")||!Object.hasOwn(s,"ability")||
+       !(s.sourceItem===null||typeof s.sourceItem==="string")||
+       !(s.ability===null||typeof s.ability==="string"))throw Error("Incomplete native spell affiliation");
+    if(typeof s.sourceItem==="string"&&s.sourceItem.startsWith("class:")&&
+       items.filter(p=>p.type==="class"&&"class:"+p.system?.identifier===s.sourceItem).length!==1)
+      throw Error("Unresolved native spell class affiliation");
+    function owner(id){
+      const p=items.find(p=>p._id===id);
+      if(!p||p===i||p.type==="spell"||[...idSource.values()].filter(u=>u===idSource.get(id)).length!==1)
+        throw Error("Unresolved native spell lineage parent");
+      return p;
+    }
+    function grant(value){
+      if(value===undefined)return null;
+      const m=typeof value==="string"&&/^([A-Za-z0-9]{16})\.([A-Za-z0-9]{16})$/.exec(value);
+      if(!m)throw Error("Malformed native spell grant");
+      const p=owner(m[1]);
+      if(advancements(p).filter(v=>v._id===m[2]).length!==1)throw Error("Unresolved native spell grant");
+      return idSource.get(p._id)+"."+m[2];
+    }
+    let cache=null;
+    if(f.cachedFor!==undefined){
+      const m=typeof f.cachedFor==="string"&&/^\.Item\.([A-Za-z0-9]{16})\.Activity\.([A-Za-z0-9]{16})$/.exec(f.cachedFor);
+      if(!m||f.advancementOrigin!==undefined||f.advancementRoot!==undefined)throw Error("Malformed native spell Cast");
+      const p=owner(m[1]),a=p.system?.activities?.[m[2]];
+      if(a?._id!==m[2]||a.type!=="cast"||a.spell?.uuid!==idSource.get(i._id))throw Error("Unresolved native spell Cast");
+      cache=idSource.get(p._id)+".Activity."+m[2];
+    }
+    const origin=grant(f.advancementOrigin),root=grant(f.advancementRoot);
+    if((origin===null)!==(root===null))throw Error("Incomplete native spell grant");
+    return {uuid:idSource.get(i._id),level:s.level,prepared:s.prepared,method:s.method,source_item:s.sourceItem,
+      ability:s.ability,grant_origin:origin,grant_root:root,cached_for:cache};
+  }
+  const spells=sort(spellItems.map(spellRow));
+  // Observe the actual native model as well as raw storage. A cached or
+  // granted spell can have legitimate native overrides; compare each side
+  // to the independently observed counterpart, not raw == prepared.
+  const prepared_spells=sort(spellItems.map(rawSpell=>{
+    const candidates=actor.items.filter(i=>i.id===rawSpell._id&&i.type==="spell");
+    if(candidates.length!==1)throw Error("Missing native prepared spell document");
+    const s=candidates[0].system;
+    if(typeof s.classIdentifier!=="string"||typeof s.countsPrepared!=="boolean"||
+       !Number.isInteger(s.level)||!Number.isInteger(s.prepared)||typeof s.method!=="string"||
+       !(s.sourceItem===null||typeof s.sourceItem==="string")||
+       !(s.ability===null||typeof s.ability==="string"))throw Error("Incomplete native prepared spell affiliation");
+    return {raw:spellRow(rawSpell),class_identifier:s.classIdentifier,counts_prepared:s.countsPrepared,
+      source_item:s.sourceItem,ability:s.ability,level:s.level,prepared:s.prepared,method:s.method};
+  }));
   const equipment=sort(items.filter(i=>!["class","subclass","race","background","feat","spell"].includes(i.type)).map(i=>({uuid:idSource.get(i._id),quantity:i.system.quantity,equipped:i.system.equipped??false,attuned:i.system.attuned??false})));
   const prepared={level:s.details.level,prof:at.prof,hp_max:at.hp.max,ac:at.ac.value,initiative:at.init.total,
     item_uses:sort(actor.items.filter(i=>!["class","facility"].includes(i.type)).map(i=>({uuid:idSource.get(i.id),
@@ -82,5 +136,5 @@ globalThis.captureMcpCharacterOracle = function(actorId){
     movement:{...Object.fromEntries(Object.keys(CONFIG.DND5E.movementTypes??{}).map(k=>[k,at.movement[k]??0])),hover:!!at.movement.hover,units:at.movement.units??null},
     defenses:Object.fromEntries(["dr","di","dv","ci"].filter(k=>s.traits[k]).map(k=>[k,sort([...list(s.traits[k].value),...String(s.traits[k].custom||"").split(";").map(x=>x.trim()).filter(Boolean)])])),
     currency:s.currency};
-  return JSON.parse(JSON.stringify({method:"manual-native-ui",actor_id:actorId,world_id:game.world.id,core:game.version,system:game.system.version,prepared,decisions,spells,equipment}));
+  return JSON.parse(JSON.stringify({method:"manual-native-ui",actor_id:actorId,world_id:game.world.id,core:game.version,system:game.system.version,prepared,decisions,spells,prepared_spells,equipment}));
 };

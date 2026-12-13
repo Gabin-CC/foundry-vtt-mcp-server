@@ -87,7 +87,7 @@ export function persistentCharacterEvidence(raw){
     // Repeated identical sources are supported if no relationship is ambiguous.
     const container=s.container==null?null:itemRef(s.container);
     return {uuid:byId.get(item._id),type:item.type,container,effects:effects(item.effects),
-      state:normalize(pick(s,["uses","activities","quantity","equipped","attuned","attunement","identified","currency","prepared","method"]))};
+      state:normalize(pick(s,["uses","activities","quantity","equipped","attuned","attunement","identified","currency","prepared","method",...(item.type==="spell"?["sourceItem","ability"]:[])]))};
   }));
   const s=raw.system;
   // A prepared LocalDocumentField fallback may conceal a missing persistent

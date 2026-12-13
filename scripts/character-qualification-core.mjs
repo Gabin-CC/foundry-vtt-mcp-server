@@ -170,6 +170,48 @@ export function documents(raw,catalogue,sources,{sourceMode="certified"}={}){
     if(new Set(entries.map(([k])=>k)).size!==entries.length)throw Error("Ambiguous normalized advancement reference");
     return Object.fromEntries(entries);
   }
+  // Spell affiliation and explicit native grant/cache lineage are part of
+  // observed parity, not a reconstruction of entitlements. Missing evidence
+  // is not an empty source or a newly invented historical record.
+  function spellEvidence(item){
+    const s=item.system,f=item.flags?.dnd5e??{};
+    if(!Number.isInteger(s.level)||s.level<0||s.level>9||!Number.isInteger(s.prepared)||
+       typeof s.method!=="string"||!s.method||
+       !Object.hasOwn(s,"sourceItem")||!Object.hasOwn(s,"ability")||
+       !(s.sourceItem===null||typeof s.sourceItem==="string")||
+       !(s.ability===null||typeof s.ability==="string"))
+      throw Error("Incomplete spell affiliation evidence");
+    if(typeof s.sourceItem==="string"&&s.sourceItem.startsWith("class:")&&
+       raw.items.filter(i=>i.type==="class"&&"class:"+i.system?.identifier===s.sourceItem).length!==1)
+      throw Error("Unresolved spell class affiliation");
+    const parent=(id,kind)=>{
+      const p=raw.items.find(i=>i._id===id);
+      if(!p||p===item||p.type==="spell"||counts.get(byId.get(id))!==1)
+        throw Error("Unresolved or ambiguous spell "+kind+" parent");
+      return p;
+    };
+    const grant=value=>{
+      if(value===undefined)return null;
+      const m=typeof value==="string"&&/^([A-Za-z0-9]{16})\.([A-Za-z0-9]{16})$/.exec(value);
+      if(!m)throw Error("Malformed spell grant lineage");
+      const p=parent(m[1],"grant"),a=rawAdvancementShape(p.system?.advancement).entries;
+      if(!Array.isArray(a)||a.filter(v=>v?._id===m[2]).length!==1)throw Error("Unresolved spell grant advancement");
+      return byId.get(p._id)+"."+m[2];
+    };
+    let cache=null;
+    if(f.cachedFor!==undefined){
+      const m=typeof f.cachedFor==="string"&&/^\.Item\.([A-Za-z0-9]{16})\.Activity\.([A-Za-z0-9]{16})$/.exec(f.cachedFor);
+      if(!m||f.advancementOrigin!==undefined||f.advancementRoot!==undefined)throw Error("Malformed spell Cast lineage");
+      const p=parent(m[1],"Cast"),a=p.system?.activities?.[m[2]];
+      if(a?._id!==m[2]||a.type!=="cast"||a.spell?.uuid!==byId.get(item._id))
+        throw Error("Unresolved exact spell Cast activity");
+      cache=byId.get(p._id)+".Activity."+m[2];
+    }
+    const origin=grant(f.advancementOrigin),root=grant(f.advancementRoot);
+    if((origin===null)!==(root===null))throw Error("Incomplete spell grant lineage");
+    return {level:s.level,prepared:s.prepared,method:s.method,source_item:s.sourceItem,ability:s.ability,
+      grant_origin:origin,grant_root:root,cached_for:cache};
+  }
   const items=raw.items.map(i=>{
     const s=i.system??{}, rawAdv=rawAdvancementShape(s.advancement);
     if(rawAdv.shape==="absent"&&["class","race","background","subclass"].includes(i.type))throw Error("Origin advancement evidence missing");
@@ -177,7 +219,7 @@ export function documents(raw,catalogue,sources,{sourceMode="certified"}={}){
     if(!a||a.some(v=>!obj(v)||!ID.test(v._id??"")||typeof v.type!=="string"||!v.type||!Object.hasOwn(v,"value"))||new Set(a.map(v=>v._id)).size!==a.length)throw Error("Advancement evidence incomplete or ambiguous");
     return {uuid:byId.get(i._id),type:i.type,edition:s.source.rules,
       ...(i.type==="class"?{identifier:s.identifier,levels:s.levels}:{}),
-      ...(i.type==="spell"?{level:s.level,prepared:s.prepared,method:s.method}:{}),
+      ...(i.type==="spell"?spellEvidence(i):{}),
       ...(!["class","subclass","race","background","feat","spell"].includes(i.type)?{quantity:s.quantity,equipped:s.equipped??false,attuned:s.attuned??false}:{}),
       advancements:sorted(a.map(v=>({id:v._id,type:v.type,level:v.level??null,value:normalize(v.value)})))};
   });
@@ -185,7 +227,7 @@ export function documents(raw,catalogue,sources,{sourceMode="certified"}={}){
 }
 export function scenarioEvidence(docs){
   return {decisions:{advancements:sorted(docs.filter(i=>i.advancements.length).map(i=>({uuid:i.uuid,advancements:i.advancements})))},
-    spells:sorted(docs.filter(i=>i.type==="spell").map(i=>select(i,["uuid","level","prepared","method"]))),
+    spells:sorted(docs.filter(i=>i.type==="spell").map(i=>select(i,["uuid","level","prepared","method","source_item","ability","grant_origin","grant_root","cached_for"]))),
     equipment:sorted(docs.filter(i=>!["class","subclass","race","background","feat","spell"].includes(i.type)).map(i=>select(i,["uuid","quantity","equipped","attuned"])))};
 }
 export function checkRow(row,{actual,reference,actualDocs,referenceDocs,audit,comparison,unchanged,historyDocs,historyObserved=false}={}){
