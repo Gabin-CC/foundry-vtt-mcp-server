@@ -104,3 +104,23 @@ test("qualification canonicalization observes indexed native advancements and re
   assert.deepEqual(run(same)[0].advancements[0].value,{own:uuid,other:"Actor."+"X".repeat(16)+".Item."+"I".repeat(16)});
   same.items[0].system.advancement[0].value={["I".repeat(16)]:1,[uuid]:2};assert.throws(()=>run(same),/Ambiguous normalized/);
 });
+
+
+import {runInNewContext} from "node:vm";
+import {readFile} from "node:fs/promises";
+test("independent browser oracle actually captures indexed native advancement shapes and rejects ambiguous keys",async()=>{
+  const code=await readFile(new URL("./character-qualification-ui-oracle.js",import.meta.url),"utf8");
+  const aid="A".repeat(16),iid="I".repeat(16),adv={_id:"S".repeat(16),type:"HitPoints",level:1,value:{1:"max"}};
+  const item={_id:iid,type:"class",_stats:{compendiumSource:uuid},system:{source:{rules:"2024"},identifier:"fighter",levels:1,advancement:[adv]}};
+  const raw={_id:aid,items:[item]};
+  const actor={id:aid,type:"character",name:"[MCP TEST] synthetic",toObject:()=>raw,items:[{...item,id:iid,identifier:"fighter"}],itemTypes:{class:[{identifier:"fighter",system:{levels:1}}]},system:{details:{level:1},attributes:{prof:2,hp:{max:12},ac:{value:16},init:{total:1},movement:{walk:30,units:"ft"}},abilities:{},skills:{},traits:{weaponProf:{value:[],mastery:{value:[]}}},currency:{gp:0}}};
+  const ctx={game:{world:{id:"synthetic",title:"[MCP TEST] synthetic"},version:"14.371",system:{id:"dnd5e",version:"6.1.0"},user:{isGM:true},actors:new Map([[aid,actor]])},CONFIG:{DND5E:{movementTypes:{walk:{}}}}};
+  runInNewContext(code,ctx);
+  const observe=()=>JSON.parse(JSON.stringify(ctx.captureMcpCharacterOracle(aid).decisions));
+  const expected=observe();assert.equal(expected.advancements.length,1);
+  for(const shape of [{[adv._id]:adv},{"0":adv}]){item.system.advancement=shape;assert.deepEqual(observe(),expected);}
+  for(const shape of [{["Z".repeat(16)]:adv},{"1":adv},[adv,adv],null]){item.system.advancement=shape;assert.throws(observe,/advancement/i);}
+  item.system.advancement={[adv._id]:{...adv,value:{own:"Actor."+aid+".Item."+iid,other:"Actor."+"X".repeat(16)+".Item."+iid}}};
+  assert.deepEqual(observe().advancements[0].advancements[0].value,{own:uuid,other:"Actor."+"X".repeat(16)+".Item."+iid});
+  item.system.advancement={[adv._id]:{...adv,value:{[iid]:1,[uuid]:2}}};assert.throws(observe,/Ambiguous normalized/);
+});
