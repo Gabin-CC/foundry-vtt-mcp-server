@@ -666,11 +666,11 @@ test("declared native registry discovery is exact, permission-scoped, and indepe
  const runtime={user,world:{id:"world"},packs:new Map([["synthetic.items",pack],["hidden.items",hidden]])};
  const identity={userId:"u",role:1,worldId:"world",profileDigest:"a".repeat(64)};
  setNativeCatalogue(null,"world",identity,"native-declared");t.after(()=>setNativeCatalogue(null,"world"));
- const {collectSpellSourceOptions}=await import("../native-client/spellbook.mjs");
+ const {collectSpellSourceOptions,spellDiscoveryIssues,exactSpellDecision}=await import("../native-client/spellbook.mjs");
  const make=(key,identifier,book,pack="synthetic.items")=>{
   const id=key.repeat(16);
   return {uuid:"Compendium."+pack+".Item."+id,pack,id,type:"spell",system:{identifier,level:1},
-   _source:{_id:id,type:"spell",system:{source:{rules:"2024",book}}},testUserPermission:()=>true};
+   _source:{_id:id,type:"spell",system:{source:{rules:"2024",book},identifier,level:1}},testUserPermission:()=>true};
  };
  const a=make("A","allowed","XPHB"), b=make("B","blocked","FRAiF"), duplicate=make("C","allowed","AU"),
   unknown=make("D","allowed","unrecognized"), privateDoc=make("E","allowed","XPHB","hidden.items");
@@ -682,9 +682,34 @@ test("declared native registry discovery is exact, permission-scoped, and indepe
  assert.equal(result.unlinked,0);assert.equal(result.unresolved,0);assert.equal(result.disagreement,0);
  result=await check([a,duplicate],["allowed"]);
  assert.equal(result.ambiguous.has("allowed"),true);assert.equal(result.candidates.has("allowed"),false);
- result=await check([a,unknown],["allowed"]);assert.equal(result.unresolved,1);
+ result=await check([a,unknown],["allowed"]);assert.equal(result.unresolved,1);assert.equal(result.candidates.has("allowed"),false);
  result=await check([a],["wrong"]);assert.equal(result.disagreement,1);
  result=await check([a],["allowed","missing"]);assert.equal(result.unlinked,1);
+ const high=make("F","high","unknown");high.system.level=9;high._source.system.level=9;rows.set(high.uuid,high);
+ const highDuplicate1=make("G","high-duplicate","XPHB"),highDuplicate2=make("H","high-duplicate","AU");
+ highDuplicate1.system.level=9;highDuplicate1._source.system.level=9;highDuplicate2.system.level=9;highDuplicate2._source.system.level=9;
+ rows.set(highDuplicate1.uuid,highDuplicate1);rows.set(highDuplicate2.uuid,highDuplicate2);
+ result=await check([a,high,highDuplicate1,highDuplicate2],["allowed","high","high-duplicate"]);
+ assert.equal(result.candidates.get("allowed").uuid,a.uuid);
+ assert.equal(spellDiscoveryIssues(result,{maxLevel:1}).blocking,false);
+ assert.equal(spellDiscoveryIssues(result,{exhaustive:true,maxLevel:1}).blocking,false);
+ assert.equal(spellDiscoveryIssues(result,{exhaustive:true,maxLevel:9}).blocking,true);
+ high._source.system.level=1;
+ const inconsistent=await check([a,high],["allowed","high"]);
+ assert.equal(inconsistent.disagreement,1);
+ assert.equal(spellDiscoveryIssues(inconsistent,{exhaustive:true,maxLevel:1}).blocking,true);
+ high._source.system.level=9;
+ const plan={incomplete:[],required:[],errors:[]};
+ const options=[...result.candidates.values()].map(d=>({identifier:d.system.identifier,uuid:d.uuid}));
+ assert.deepEqual(exactSpellDecision(plan,{key:"wizard",count:1,options},["allowed"]),options);
+ assert.equal(exactSpellDecision(plan,{key:"wizard",count:1,options},["high"]),null);
+ assert.equal(exactSpellDecision(plan,{key:"wizard",count:2,options},["allowed"]),null);
+ assert.equal(plan.incomplete.at(-1).required,2);
+ rows.delete(high.uuid);
+ result=await check([a,high],["allowed","high"]);
+ assert.equal(spellDiscoveryIssues(result,{maxLevel:1}).blocking,false);
+ assert.equal(spellDiscoveryIssues(result,{exhaustive:true,maxLevel:1}).blocking,true);
+ assert.equal(spellDiscoveryIssues({...result,certified:true},{maxLevel:1}).blocking,true);
  rows.set(a.uuid,duplicate);result=await check([a],["allowed"]);assert.equal(result.unresolved,1);assert.equal(result.candidates.size,0);
 });
 
@@ -852,4 +877,64 @@ test("completion rechecks pack visibility after asynchronous source proof",async
   visible=false;return {blocking:false};
  }});
  await assert.rejects(verify(),/Native completion source permission changed/);
+});
+
+
+test("native-declared spell spending state is separate from unchanged mechanics",()=>{
+ const a=structuredClone(raw),b=structuredClone(raw);
+ a.system.uses={max:"2",recovery:[{period:"lr",type:"recoverAll"}],spent:1};
+ b.system.uses={...structuredClone(a.system.uses),spent:0};
+ a.system.activities.abc.uses={max:"1",recovery:[],spent:1};
+ b.system.activities.abc.uses={max:"1",recovery:[],spent:0};
+ const item={_source:a},source={_source:b},options={typed:true,nativeSpent:true};
+ assert.equal(checkOwnedSpellMechanics(item,source,{typed:true}),false);
+ assert.equal(checkOwnedSpellMechanics(item,source,options),true);
+ a.system.uses.spent=-1;assert.equal(checkOwnedSpellMechanics(item,source,options),false);
+ a.system.uses.spent=1.5;assert.equal(checkOwnedSpellMechanics(item,source,options),false);
+ a.system.uses.spent=1;a.system.uses.max="3";assert.equal(checkOwnedSpellMechanics(item,source,options),false);
+ a.system.uses.max="2";a.system.uses.recovery[0].period="sr";assert.equal(checkOwnedSpellMechanics(item,source,options),false);
+ a.system.uses.recovery[0].period="lr";a.system.activities.abc.damage.parts[0].formula="2d4";
+ assert.equal(checkOwnedSpellMechanics(item,source,options),false);
+});
+
+
+test("ordinary Cast cache requires the exact native parent and generated mechanical payload",async t=>{
+ const user={id:"u",role:1},pack={documentName:"Item",testUserPermission:()=>true};
+ const runtime={user,world:{id:"world"},system:{version:"6.1.0"},packs:new Map([["synthetic.items",pack]])};
+ const identity={userId:"u",role:1,worldId:"world",profileDigest:"a".repeat(64)};
+ const spellRaw={_id:id,type:"spell",system:{source:{rules:"2024",book:"XPHB"},identifier:"synthetic",level:1,method:"spell",prepared:0,uses:{max:"1",spent:0,recovery:[]}},effects:[],flags:{}};
+ const spell={uuid,id,type:"spell",pack:"synthetic.items",_source:spellRaw,system:spellRaw.system,testUserPermission:()=>true};
+ const featId="FFFFFFFFFFFFFFFF",featUuid="Compendium.synthetic.items.Item."+featId;
+ const featRaw={_id:featId,type:"feat",system:{identifier:"synthetic-feat",source:{rules:"2024",book:"WoW"}}};
+ const feat={uuid:featUuid,id:featId,type:"feat",pack:"synthetic.items",_source:featRaw,system:featRaw.system,testUserPermission:()=>true};
+ const docs=new Map([[uuid,spell],[featUuid,feat]]),resolve=async ref=>docs.get(ref);
+ const server=attachSyntheticSocket(runtime,[spell,feat]);
+ const previous=globalThis.game;globalThis.game=runtime;
+ setNativeCatalogue(null,"world",identity,"native-declared");t.after(()=>{globalThis.game=previous;setNativeCatalogue(null,"world");});
+ const actor={id:"actor",items:new Map()};
+ const owner={id:"parent",type:"feat",isOwner:true,parent:actor,_stats:{compendiumSource:featUuid},system:{identifier:"synthetic-feat",activities:new Map()}};
+ actor.items.set(owner.id,owner);
+ const relativeUUID=".Item.parent.Activity.cast";
+ const activity={id:"cast",type:"cast",item:owner,relativeUUID,spell:{uuid},toObject(){return {id:this.id,type:this.type,spell:this.spell};}};
+ owner.system.activities.set(activity.id,activity);
+ const expected=structuredClone(spellRaw);expected._stats={compendiumSource:uuid};expected.flags.dnd5e={cachedFor:relativeUUID};
+ expected.system.sourceItem="feat:synthetic-feat";expected.effects.push({_id:"native-enchantment",type:"enchantment",system:{changes:[{key:"system.method",type:"override",value:"spell"}]}});
+ activity.getCachedSpellData=async()=>structuredClone(expected);
+ const cache={id:"cache",type:"spell",parent:actor,isOwner:true,_stats:{compendiumSource:uuid},flags:structuredClone(expected.flags),_source:structuredClone(expected),system:{...expected.system,linkedActivity:activity}};
+ actor.items.set(cache.id,cache);
+ const check=(options={nativeCastActivity:activity})=>checkRuntimeOwned(cache,user,resolve,"spells",options);
+ assert.equal((await check()).blocking,false);
+ assert.equal((await check({})).code,"embedded_cast_context_unverified","direct cache use must refuse");
+ cache._source.system.uses.spent=1;assert.equal((await check()).blocking,false);
+ cache._source.effects[0].system.changes[0].value="innate";assert.equal((await check()).code,"embedded_cast_mechanics_unverified");
+ cache._source.effects[0].system.changes[0].value="spell";
+ cache._source.system.sourceItem="feat:wrong";assert.equal((await check()).blocking,true);cache._source.system.sourceItem="feat:synthetic-feat";
+ owner.isOwner=false;assert.equal((await check()).blocking,true);owner.isOwner=true;
+ activity.spell.uuid=featUuid;assert.equal((await check()).blocking,true);activity.spell.uuid=uuid;
+ activity.getCachedSpellData=async()=>{owner.isOwner=false;return structuredClone(expected);};
+ assert.equal((await check()).code,"embedded_cast_context_changed");owner.isOwner=true;
+ activity.getCachedSpellData=async()=>structuredClone(expected);
+ spellRaw.system.source.book="WoW";server.set(uuid,structuredClone(spellRaw));
+ assert.equal((await check()).code,"spell_book_not_allowed");spellRaw.system.source.book="XPHB";server.set(uuid,structuredClone(spellRaw));
+ setNativeCatalogue(null,"world",identity,"certified");assert.equal((await check()).blocking,true);
 });

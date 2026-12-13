@@ -506,7 +506,7 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
     if (admission.blocking) return refusal(admission);
     castPlan = await planCastSpell(activity, actor);
     spell = castPlan.spell;
-    const linkedProof=await checkRuntimeOwned(spell,game.user,fromUuid,"spells");
+    const linkedProof=await checkRuntimeOwned(spell,game.user,fromUuid,"spells",{nativeCastActivity:activity});
     if(linkedProof.blocking||exactOwnedRef(spell)!==activity.spell.uuid||spell.flags?.dnd5e?.cachedFor!==activity.relativeUUID)fail("Linked spell mechanics or source unverified: "+linkedProof.code);
     const linked = selectActivity(spell, castActivityRef, { parent: activity, cached: castPlan.cached });
     if (linked.result) return linked.result;
@@ -547,7 +547,7 @@ async function useActivity({ actorId, itemId, activityRef, castActivityRef, ench
   const verifyCast=async current=>{
     const uuid=activity.spell.uuid;
     await assertRuntimeSource(await fromUuid(uuid),uuid,game.user,"spells","spell");
-    const proof=await checkRuntimeOwned(current,game.user,fromUuid,"spells");
+    const proof=await checkRuntimeOwned(current,game.user,fromUuid,"spells",{nativeCastActivity:activity});
     if(proof.blocking||exactOwnedRef(current)!==uuid||current.flags?.dnd5e?.cachedFor!==activity.relativeUUID)fail("Linked spell proof changed: "+proof.code);
   };
   const invoke = async () => {

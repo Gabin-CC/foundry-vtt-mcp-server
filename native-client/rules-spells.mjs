@@ -1,6 +1,7 @@
 // Native list and class-specific progression evidence, without slot or preparation formulas.
 import { STATUS as S, report } from "./rules-compliance.mjs";
-import { admitDocument, admitOwned, canonicalRef, embeddedSource, issue } from "./rules-admission.mjs";
+import { admitDocument, canonicalRef, issue } from "./rules-admission.mjs";
+import { exactOwnedRef } from "./source-policy.mjs";
 const RULE="https://www.dndbeyond.com/sources/dnd/br-2024/creating-a-character";
 const issueFor=(code,status,extra={})=>issue(code,status,RULE,extra);
 export function nativeListContains(list,uuid) {
@@ -39,9 +40,14 @@ export async function spellPlanAdmission(actor,plans,{user,resolve,listFor}={}) 
       if(!owned||owned.type!=="spell"||owned.system?.sourceItem!=="class:"+plan.class) {
         ds.push(issueFor("spell_preparation_origin_unverified",S.UNKNOWN,{document:entry.item})); continue;
       }
-      const admission=await admitOwned(owned,user,resolve);
+      const ref=exactOwnedRef(owned);
+      let source;
+      try{if(ref)source=await resolve(ref);}catch{}
+      const admission=admitDocument(source,ref,user,"spell");
       ds.push(...admission.diagnostics.filter(d=>d.blocking));
-      ds.push(...checkClassSpell({uuid:embeddedSource(owned),level:owned.system?.level,list,maxLevel:plan.max_spell_level}).diagnostics.filter(d=>d.blocking));
+      if(!admission.blocking&&(owned.system?.identifier!==source.system?.identifier||owned.system?.level!==source.system?.level))
+        ds.push(issueFor("embedded_source_mismatch",S.FAIL));
+      ds.push(...checkClassSpell({uuid:ref,level:owned.system?.level,list,maxLevel:plan.max_spell_level}).diagnostics.filter(d=>d.blocking));
     }
   }
   return {diagnostics:ds,sources};
@@ -83,17 +89,17 @@ function recordedSpellGrant(actor,spell) {
   const adv=parent?.system?.advancement?.get?.(advId);
   const type=adv?.constructor?.typeName;
   const value=adv?.value?.toObject?.()??adv?.value;
-  const ref=embeddedSource(spell);
+  const ref=exactOwnedRef(spell);
   if(!ref||!value?.added) return null;
   if(type==="ItemGrant") {
-    const chosen=canonicalRef(value.added[spell.id]);
-    const offered=Array.from(adv.configuration?.items??[]).some(e=>canonicalRef(e.uuid)===ref);
+    const chosen=value.added[spell.id];
+    const offered=Array.from(adv.configuration?.items??[]).some(e=>e.uuid===ref);
     if(chosen===ref&&offered) return {kind:"ItemGrant",parent:parentId,advancement:advId};
   }
   if(type==="ItemChoice") {
     // Choice membership and eligibility at the original level still need official
     // and chronology evidence. Only prove that the exact choice was recorded.
-    const chosen=Object.entries(value.added).filter(([,m])=>m&&typeof m==="object"&&canonicalRef(m[spell.id])===ref);
+    const chosen=Object.entries(value.added).filter(([,m])=>m&&typeof m==="object"&&m[spell.id]===ref);
     if(chosen.length===1) return {kind:"ItemChoice",parent:parentId,advancement:advId,level:chosen[0][0]};
   }
   return null;
@@ -105,7 +111,7 @@ export function auditSpellClassEvidence(actor,{registry,models,always=2}={}) {
     catch{ds.push(issueFor("spell_class_model_unverified",S.UNKNOWN,{document:id}));}
   }
   for(const spell of actor.itemTypes?.spell??[]) {
-    const document=spell.id, ref=embeddedSource(spell);
+    const document=spell.id, ref=exactOwnedRef(spell);
     const grant=recordedSpellGrant(actor,spell);
     if(grant) {
       ds.push(issueFor("spell_grant_recorded",S.OK,{document,evidence:grant,scope:"record_presence_only"}));

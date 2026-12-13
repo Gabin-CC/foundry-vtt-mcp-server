@@ -416,3 +416,40 @@ test("spell declarations require exact raw evidence and never infer a book from 
  assert.equal(admitDocument(visibleDoc(ref,"spell","XPHB",{system:{source:{rules:"2024",book:"EFA"}}}),ref,owner).blocking,true);
  assert.equal(admitDocument(visibleDoc(ref,"spell","XPHB",{flags:{plutonium:{source:"WoW"}}}),ref,owner).status,S.FAIL);
 });
+
+
+test("spell grant evidence and preparation require exact stored UUIDs, not registered aliases",async t=>{
+ const from="Compendium.dnd-players-handbook.spells.Item."+"a".repeat(16);
+ const to="Compendium.dnd5e.spells24.Item."+"a".repeat(16);
+ const old=globalThis.CONFIG;globalThis.CONFIG={compendium:{uuidRedirects:{"Compendium.dnd-players-handbook.spells":"Compendium.dnd5e.spells24"}}};
+ t.after(()=>{globalThis.CONFIG=old;});
+ const source=visibleDoc(to,"spell");
+ const spell={id:"spell",type:"spell",system:{identifier:"test",level:1,sourceItem:"class:wizard"},
+   _stats:{compendiumSource:to},flags:{dnd5e:{advancementOrigin:"parent.grant"}}};
+ const grant={constructor:{typeName:"ItemGrant"},value:{added:{spell:from}},configuration:{items:[{uuid:from}]}};
+ const parent={system:{advancement:new Map([["grant",grant]])}};
+ const actor={items:new Map([["parent",parent],["spell",spell]]),itemTypes:{spell:[spell]}};
+ assert.equal(auditSpellClassEvidence(actor).some(d=>d.code==="spell_grant_recorded"),false);
+ grant.value.added.spell=to;grant.configuration.items[0].uuid=to;
+ assert.equal(auditSpellClassEvidence(actor).some(d=>d.code==="spell_grant_recorded"),true);
+ spell._stats.compendiumSource=from;delete spell.flags.dnd5e.advancementOrigin;
+ const plan={class:"wizard",max_spell_level:1,add:[],prepare:[{item:"spell",identifier:"test",level:1}]};
+ const result=await spellPlanAdmission(actor,[plan],{user:owner,resolve:async()=>source,listFor:()=>({uuids:new Set([to])})});
+ assert.ok(result.diagnostics.some(d=>d.code==="source_exact_unavailable"));
+ assert.ok(result.diagnostics.some(d=>d.code==="spell_exact_class_list"&&d.blocking));
+});
+
+
+test("native pact and multiclass ceilings use class-local native progression, not combined slots",()=>{
+ const seen=[],lists={wizard:{uuids:new Set()},warlock:{uuids:new Set()}};
+ const registry={forType:(type,id)=>(seen.push([type,id]),lists[id])};
+ const actor={system:{spells:{spell9:{max:1},pact:{level:5,max:2}}}};
+ const make=(key,slots)=>({key,slots:true,computeProgression(p,a,c,sc,count){assert.equal(count,1);assert.equal(a,actor);p[key]=sc.levels;},calculateSlots(level){assert.equal(level,2);return slots;}});
+ const models={spell:make("spell",{1:3}),pact:make("pact",{1:2})};
+ for(const [id,type] of [["wizard","spell"],["warlock","pact"]]){
+  const cls={spellcasting:{type,levels:2}};
+  const fact=nativeSpellClassFacts(actor,id,cls,{registry,models});
+  assert.equal(fact.maxLevel,1);assert.equal(fact.list,lists[id]);
+ }
+ assert.deepEqual(seen,[["class","wizard"],["class","warlock"]]);
+});
