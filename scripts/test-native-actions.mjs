@@ -463,9 +463,10 @@ test("same-call native rest preparation uses observed completion and exact class
  const build=(kind="wizard")=>{
    const cls={id:classId,type:"class",isOwner:true,_stats:{compendiumSource:classUuid},
       _source:{system:{identifier:kind,levels:3}},system:{identifier:kind,levels:3,spellcasting:{type:"spell",preparation:{value:2,max:2}}}};
-   const spells=ids.map((id,i)=>{const s={sourceItem:"class:"+kind,method:"spell",level:1,prepared:i<2?1:0};
+   const spells=ids.map((id,i)=>{const s={sourceItem:"class:"+kind,identifier:"spell-"+i,method:"spell",level:1,prepared:i<2?1:0};
      return {id,type:"spell",isOwner:true,_stats:{compendiumSource:refs[i]},_source:{system:{...s}},system:{...s,classIdentifier:kind,canPrepare:true,countsPrepared:i<2}};});
    const actor={type:"character",items:new Map([[classId,cls],...spells.map(s=>[s.id,s])]),spellcastingClasses:{[kind]:cls},canUserModify:u=>u===user};
+   cls.parent=actor;for(const spell of spells)spell.parent=actor;
    let writes=0,rests=0,completed=true,afterRest=()=>{};
    let seq=0;const hs=new Map();
    const hooks={on(event,fn){hs.set(++seq,{event,fn});return seq;},off(event,id){hs.delete(id);},emit(event,...args){return [...hs.values()].filter(h=>h.event===event).map(h=>h.fn(...args));}};
@@ -495,4 +496,9 @@ test("same-call native rest preparation uses observed completion and exact class
  f=build();f.noCompletion();await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:1,hooks:0});
  f=build();f.after(()=>{f.spells[2]._stats.compendiumSource="Compendium.synthetic.spells.Item.ZZZZZZZZZZZZZZZZ";});await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:1,hooks:0});
  f=build();await assert.rejects(restWithPreparation(f.actor,"short",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();f.after(()=>{user.role=1;});await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));user.role=4;assert.deepEqual(f.counts(),{writes:0,rests:1,hooks:0});
+ f=build();f.spells[2].system.identifier=f.spells[1].system.identifier;f.spells[2]._source.system.identifier=f.spells[1].system.identifier;
+ await assert.rejects(planRestPreparation(f.actor,swap,f.deps));
+ f=build();f.deps.check=async(item)=>{if(item===f.cls)f.spells[0].system.prepared=0;return {blocking:false};};
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
 });
