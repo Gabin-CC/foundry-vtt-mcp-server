@@ -367,3 +367,29 @@ test("reconciliation classifier preserves decisions and previews as non-error re
   assert.equal(mutationNeedsReconciliation({applied:[null,{error:null}]}),false);
   assert.equal(mutationNeedsReconciliation({actor:{partial:{id:"fixture"}}}),true);
 });
+
+test("raw document acknowledgements require exact explicit IDs, not just matching counts",async()=>withReceiptDir(async dir=>{
+  const {FoundrySession}=await import("../src/foundry.mjs");
+  const cases=[
+    ["update",{updates:[{_id:"a"},{_id:"b"}]},[{_id:"b"},{_id:"a"}],true],
+    ["update",{updates:[{_id:"a"},{_id:"b"}]},[{_id:"a"},{_id:"c"}],false],
+    ["update",{updates:[{_id:"a"},{_id:"b"}]},[{_id:"a"},{_id:"a"}],false],
+    ["delete",{ids:["a","b"]},["b","a"],true],
+    ["delete",{ids:["a","b"]},[{_id:"a"},{_id:"c"}],false],
+    ["create",{keepId:true,data:[{_id:"a"},{name:"assigned"}]},[{_id:"a"},{_id:"b"}],true],
+    ["create",{keepId:true,data:[{_id:"a"}]},[{_id:"b"}],false]
+  ];
+  for(const [i,[action,request,response,ok]] of cases.entries()){
+    const session=new FoundrySession();session.world={id:"ack-world-"+i};
+    let sent=0;
+    session.socket={emit(event,payload,cb){sent++;cb({result:response});}};
+    const invoke=()=>withWorldTransaction(()=>session.doc(action,"Actor",request));
+    if(ok)assert.deepEqual(await invoke(),response);
+    else {
+      await assert.rejects(invoke(),/acknowledgement identity differs.*reconciliation/);
+      await assert.rejects(invoke(),/Unresolved MCP mutation receipt/);
+    }
+    assert.equal(sent,1);
+  }
+  assert.equal((await receipts(dir)).length,4);
+}));
