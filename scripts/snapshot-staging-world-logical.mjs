@@ -42,13 +42,14 @@ async function assertPrivateCopy(copy){
    if(!st.isDirectory())throw Error("Symlink or non-directory in copy path");
  }
 }
-export async function snapshotCopiedWorld(copy){
+export async function snapshotCopiedWorld(copy,scope="collections"){
+ if(!["collections","world-packs"].includes(scope))throw Error("Explicit logical snapshot scope required");
  await assertPrivateCopy(copy);
  const require=createRequire(app+"/package.json");
  if(require("./node_modules/classic-level/package.json").version!=="3.0.0")throw Error("Unknown native LevelDB version");
  const {ClassicLevel}=require("./node_modules/classic-level");
  const names=(await readdir(copy)).sort(),collections=[];
- if(!names.length)throw Error("Empty copied world data");
+ if(!names.length&&scope==="collections")throw Error("Empty copied world data");
  for(const name of names){
    if(!/^[a-z][a-z0-9_-]*$/.test(name))throw Error("Unexpected database name");
    const dir=join(copy,name),stat=await lstat(dir);
@@ -60,11 +61,11 @@ export async function snapshotCopiedWorld(copy){
    try{await db.open();collections.push({name,...await logicalDatabaseSnapshot(db)});}
    finally{await db.close();}
  }
- return {schema:"native-first-staging-logical-world-v1",worldId:"mcp-test-native-first",collections,
+ return {schema:"native-first-staging-logical-world-v2",worldId:"mcp-test-native-first",scope,collections,
    totalEntries:collections.reduce((sum,c)=>sum+c.entries,0)};
 }
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
- if(process.argv.length!==3||process.versions.node!=="24.22.3")throw Error("Use exact staging server interpreter and one private copy path");
- const report=await snapshotCopiedWorld(resolve(process.argv[2]));
+ if(![3,4].includes(process.argv.length)||process.versions.node!=="24.22.3")throw Error("Use exact staging server interpreter and one private copy path plus scope");
+ const report=await snapshotCopiedWorld(resolve(process.argv[2]),process.argv[3]??"collections");
  console.log(JSON.stringify(report));
 }

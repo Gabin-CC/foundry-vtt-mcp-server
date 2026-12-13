@@ -17,7 +17,7 @@ const isThenable=value=>value!==null&&value!==undefined&&typeof value.then==="fu
 export function createStagingWriteObserver({emit,worldRoot}){
  if(typeof emit!=="function"||typeof worldRoot!=="string"||resolve(worldRoot)!==worldRoot)throw Error("Exact observer world root required");
  const storage=new AsyncLocalStorage(),dbScope=new WeakMap(),batchScope=new WeakMap();
- let sequence=0,operation=0,socketSequence=0;
+ let sequence=0,operation=0,socketSequence=0,ingressSequence=0;
  const record=(event,fields={})=>emit({schema:"native-first-staging-write-observer-v1",seq:++sequence,monotonic_ns:process.hrtime.bigint().toString(),event,...fields});
  const scope=location=>typeof location==="string"&&(resolve(location)===worldRoot||resolve(location).startsWith(worldRoot+sep))?"world":"other-or-unknown";
  const meta=(request)=>({action:actionOf(request?.action),documentType:docType(request?.type),dryRun:request?.operation?.dryRun===true});
@@ -63,23 +63,98 @@ export function createStagingWriteObserver({emit,worldRoot}){
  }
  function observedBackend(original,receiver,args,request){
    const context=meta(request);
-   if(context.action!=="get")record("backend-mutation-attempt",context);
-   return storage.run(context,()=>Reflect.apply(original,receiver,args));
+   if(context.action==="get")return storage.run(context,()=>Reflect.apply(original,receiver,args));
+   const fields={backendOperation:++operation,...context};
+   record("backend-mutation-attempt",fields);
+   let result;
+   try{result=storage.run(context,()=>Reflect.apply(original,receiver,args));}
+   catch(error){record("backend-mutation-rejected",fields);throw error;}
+   if(!isThenable(result)){record("backend-mutation-unverified",fields);return result;}
+   return result.then(value=>{record("backend-mutation-resolved",fields);return value;},
+     error=>{record("backend-mutation-rejected",fields);throw error;});
  }
+ const mutationContexts=(event,payload)=>{
+   if(!["modifyDocument","modifyDocumentBatch"].includes(event))return [];
+   const requests=event==="modifyDocumentBatch"?(Array.isArray(payload)&&payload.length?payload:[null]):[payload];
+   return requests.map(meta).filter(context=>context.action!=="get");
+ };
+ // Acknowledgements are native response observations, NOT database commit evidence.
+ const classifyResponse=value=>{
+   const results=Array.isArray(value)?value:Array.isArray(value?.results)?value.results:[value];
+   if(!results.length)return "unverified";
+   let rejected=0,resolved=0,unknown=0;
+   for(const result of results){
+     if(!result||typeof result!=="object"){unknown++;continue;}
+     if(result.error){rejected++;continue;}
+     if(Object.hasOwn(result,"result")&&result.result!==undefined){resolved++;continue;}
+     unknown++;
+   }
+   if(unknown)return "unverified";
+   return rejected?(resolved?"mixed":"rejected"):"resolved";
+ };
  function wrapSocket(event,handler,socketOrdinal){
    return function(...args){
-     const requests=event==="modifyDocumentBatch"?(Array.isArray(args[0])&&args[0].length?args[0]:[null]):[args[0]];
-     for(const request of requests){
-       const context=meta(request);
-       if(context.action!=="get")record("socket-mutation-attempt",{channel:event,socketOrdinal,...context});
-     }
-     return Reflect.apply(handler,this,args);
+     const contexts=mutationContexts(event,args[0]);
+     if(!contexts.length)return Reflect.apply(handler,this,args);
+     const fields={channel:event,socketOrdinal,envelope:++operation};
+     for(const context of contexts)record("socket-mutation-attempt",{...fields,...context});
+     let acknowledged=false;
+     const last=args.length-1,ack=args[last];
+     if(typeof ack==="function"&&last>0)args[last]=function(...values){
+       acknowledged=true;
+       record("socket-mutation-ack-"+classifyResponse(values[0]),fields);
+       return Reflect.apply(ack,this,values);
+     };
+     const outcome=value=>{
+       if(!acknowledged)record("socket-mutation-return-"+classifyResponse(value),fields);
+       else record("socket-mutation-handler-resolved",fields);
+       return value;
+     };
+     let result;
+     try{result=Reflect.apply(handler,this,args);}
+     catch(error){record("socket-mutation-handler-rejected",fields);throw error;}
+     return isThenable(result)?result.then(outcome,error=>{
+       record("socket-mutation-handler-rejected",fields);throw error;
+     }):outcome(result);
    };
+ }
+ // Socket.IO 4.8.4 invokes prependAny before dispatch and run before middleware.
+ // Ingress is intentionally separate from handler/ack observation: no invented
+ // correlation or response if a packet never reaches the native listener.
+ function installIngress(socket,socketOrdinal){
+   if(typeof socket.prependAny!=="function"||typeof socket.run!=="function")
+     throw Error("Socket ingress observation unavailable");
+   socket.prependAny(function(event,payload){
+     const contexts=mutationContexts(event,payload);
+     if(!contexts.length)return;
+     const ingress=++ingressSequence;
+     for(const context of contexts)record("socket-ingress-attempt",{socketOrdinal,channel:event,ingress,...context});
+   });
+   const original=socket.run,own=Object.getOwnPropertyDescriptor(socket,"run");
+   if(own&&!own.configurable)throw Error("Socket middleware observation unavailable");
+   Object.defineProperty(socket,"run",{configurable:true,writable:true,value:function(event,callback){
+     const contexts=Array.isArray(event)?mutationContexts(event[0],event[1]):[];
+     if(!contexts.length)return Reflect.apply(original,this,arguments);
+     const fields={socketOrdinal,channel:event[0],middleware:++operation};
+     record("socket-middleware-attempt",fields);
+     if(typeof callback!=="function")throw Error("Unknown socket middleware callback");
+     let called=false;
+     try{return Reflect.apply(original,this,[event,function(error,...rest){
+       called=true;
+       record(error?"socket-middleware-rejected":"socket-middleware-resolved",fields);
+       return Reflect.apply(callback,this,[error,...rest]);
+     }]);}catch(error){
+       record(called?"socket-middleware-callback-threw":"socket-middleware-threw",fields);
+       throw error;
+     }
+   }});
+   record("socket-ingress-ready",{socketOrdinal});
  }
  function installBackend(prototype){
    replace(prototype,"socketListeners",original=>function(socket,...args){
      const own=Object.getOwnPropertyDescriptor(socket,"on"),on=socket.on,socketOrdinal=++socketSequence;
      if(typeof on!=="function"||own&&!own.configurable)throw Error("Cannot observe native socket registration");
+     installIngress(socket,socketOrdinal);
      Object.defineProperty(socket,"on",{configurable:true,writable:true,value:function(event,handler,...rest){
        if(["modifyDocument","modifyDocumentBatch"].includes(event)){
          if(typeof handler!=="function")throw Error("Unexpected native socket handler");
@@ -129,7 +204,9 @@ function activate(){
  if(options.world!=="mcp-test-native-first")throw Error("Observer refuses any other world");
  const require=moduleApi.createRequire(app+"/package.json");
  if(require("./node_modules/classic-level/package.json").version!=="3.0.0"||
-    require("./node_modules/abstract-level/package.json").version!=="3.1.1")
+    require("./node_modules/abstract-level/package.json").version!=="3.1.1"||
+    require("./node_modules/socket.io/package.json").version!=="4.8.4"||
+    createHash("sha256").update(readFileSync(app+"/node_modules/socket.io/dist/socket.js")).digest("hex")!=="1399d46576c8c9624976d275f2b6f5027ebe9fdc29d36b2c52072315fcfb6093")
    throw Error("Unknown native database binding version");
  const backend=pathToFileURL(app+"/dist/database/backend/server-backend.mjs").href;
  const binding=require("./node_modules/classic-level/binding.js");
