@@ -19,9 +19,10 @@ test("uncertain native inventory and build receipt cannot continue",()=>{
 });
 
 import {qualificationRequestScope} from "../native-client/qualification-boundary.mjs";
-import {verifyNamespaceEvidence,verifyInitialNamespacePin,INITIAL_NAMESPACE_PIN,attestQualificationWorker,MAX_WITNESS_AGE_CS} from "./character-qualification-network.mjs";
+import {verifyNamespaceEvidence,verifyInitialNamespacePin,INITIAL_NAMESPACE_PIN,attestQualificationWorker,MAX_WITNESS_AGE_CS,bindQualificationWorkerTrust} from "./character-qualification-network.mjs";
 import {verifyWorkerQualificationEvidence,hasProxyEnvironment} from "../native-client/qualification-network-proof.mjs";
 import {spawn,spawnSync} from "node:child_process";
+import {nativeQualificationLoaderEnv} from "../src/native-runtime-loader.mjs";
 import {once} from "node:events";
 import {fileURLToPath} from "node:url";
 test("worker scope accepts exact #180 inventory route only and never permits a different fixture",()=>{
@@ -99,7 +100,7 @@ test("pure worker validation runs under its unchanged Node read/process restrict
    "assert.throws(()=>readFileSync('/proc/self/status'),{code:'ERR_ACCESS_DENIED'});"+
    "assert.throws(()=>execFileSync('/usr/bin/true'),{code:'ERR_ACCESS_DENIED'});"+
    "verifyWorkerQualificationEvidence("+JSON.stringify(policy)+",{..."+JSON.stringify(receipt())+",workerPid:process.pid},process.pid,process.env);";
- const child=spawnSync(process.execPath,[...sandboxArgs,code],{env:{PATH:process.env.PATH,LANG:"C.UTF-8"},encoding:"utf8",timeout:10000});
+ const child=spawnSync(process.execPath,[...sandboxArgs,code],{env:{PATH:process.env.PATH,LANG:"C.UTF-8",...nativeQualificationLoaderEnv()},encoding:"utf8",timeout:10000});
  assert.equal(child.status,0,child.error?.message??child.stderr);
 });
 test("live non-root parent attests actual restricted child; wrong policy refuses",{
@@ -113,7 +114,7 @@ test("live non-root parent attests actual restricted child; wrong policy refuses
  const pre=inspectQualificationNamespace(origin),p={origin,netNamespace:pre.netNamespace,initNamespace:pre.initNamespace};
  const code="import {verifyWorkerQualificationEvidence} from "+JSON.stringify(proofUrl)+";"+
    "process.on('message',({policy,receipt})=>{try{verifyWorkerQualificationEvidence(policy,receipt,process.pid,process.env);process.send({ok:true,pid:process.pid});}catch(e){process.send({ok:false,error:e.message});}});";
- const child=spawn(process.execPath,[...sandboxArgs,code],{env:{PATH:process.env.PATH,LANG:"C.UTF-8"},stdio:["ignore","ignore","ignore","ipc"]});
+ const child=spawn(process.execPath,[...sandboxArgs,code],{env:{PATH:process.env.PATH,LANG:"C.UTF-8",...nativeQualificationLoaderEnv()},stdio:["ignore","ignore","ignore","ipc"]});
  try{
    const proof=attestQualificationWorker(child,p);
    assert.equal(proof.workerPid,child.pid);
@@ -167,4 +168,15 @@ test("overflow witness expires on kernel uptime and refuses old versions or futu
  for(const n of [x.context.uptimeCs-1,x.context.uptimeCs+MAX_WITNESS_AGE_CS+1,NaN,-1])assert.throws(()=>verifyInitialNamespacePin(at(n)));
  for(const change of [{version:1},{operatorMountNamespace:undefined},{operatorMountNamespace:"net:[45]"}])
    assert.throws(()=>verifyInitialNamespacePin({...x,witness:{...w,record:{...w.record,...change}}}));
+});
+
+test("a changed trust fingerprint permanently invalidates the same worker object",()=>{
+ const child={},other={};
+ assert.doesNotThrow(()=>bindQualificationWorkerTrust(child,"proof-a"));
+ assert.doesNotThrow(()=>bindQualificationWorkerTrust(child,"proof-a"));
+ assert.throws(()=>bindQualificationWorkerTrust(child,"proof-b"));
+ assert.throws(()=>bindQualificationWorkerTrust(child,"proof-a"));
+ assert.throws(()=>bindQualificationWorkerTrust(child,"proof-b"));
+ assert.doesNotThrow(()=>bindQualificationWorkerTrust(other,"proof-b"));
+ assert.throws(()=>bindQualificationWorkerTrust({},undefined));
 });

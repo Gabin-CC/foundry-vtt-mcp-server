@@ -10,6 +10,16 @@ const NSFS_MAGIC=0x6e736673;
 // One short operator-controlled qualification window, never auto-renewed.
 export const MAX_WITNESS_AGE_CS=15*60*100;
 const workerTrust=new WeakMap();
+// Never permit a changed witness to become valid again for the same child.
+export function bindQualificationWorkerTrust(child,trust){
+  const prior=workerTrust.get(child);
+  if(prior!==undefined&&prior!==trust){
+    workerTrust.set(child,null);
+    throw Error("Qualification witness or mount changed during worker lifetime");
+  }
+  if(typeof trust!=="string"||!trust)throw Error("Missing qualification worker trust evidence");
+  workerTrust.set(child,trust);
+}
 const protectedStat=s=>s?.uid===0&&(s.mode&0o022)===0;
 const same=(a,b)=>a?.dev===b?.dev&&a?.ino===b?.ino;
 const validIdentity=s=>Number.isSafeInteger(s?.dev)&&s.dev>=0&&Number.isSafeInteger(s?.ino)&&s.ino>0;
@@ -205,8 +215,6 @@ export function attestQualificationWorker(child,policy){
   if(!child.connected||child.exitCode!==null||child.signalCode!==null||
     evidence.netNamespace!==policy.netNamespace||evidence.initNamespace!==policy.initNamespace)
     throw Error("Qualification worker or operator namespace identity changed");
-  const prior=workerTrust.get(child);
-  if(prior!==undefined&&prior!==trust)throw Error("Qualification witness or mount changed during worker lifetime");
-  workerTrust.set(child,trust);
+  bindQualificationWorkerTrust(child,trust);
   return evidence;
 }
