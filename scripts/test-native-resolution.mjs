@@ -127,6 +127,14 @@ test("starting equipment selects native groups, exact quantities, wealth and nat
   const picked=await planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"w",w:[item.uuid]}}},mixed);
   assert.deepEqual(picked.items,category.items);
   await assert.rejects(planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"w",w:[refused.uuid]}}},mixed),/does not match/);
+  // A malformed group count must not silently under-grant. Independent OR choices remain valid.
+  entries[0].children[0].count=2;
+  await assert.rejects(planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"and"}}},options),/Repeated native equipment group/);
+  assert.deepEqual((await planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"w",w:[item.uuid]}}},options)).items,category.items);
+  delete entries[0].children[0].count;
+  source.system.startingEquipment.push({_id:"cycleA",type:"AND",group:"cycleB"},{_id:"cycleB",type:"OR",group:"cycleA"});
+  await assert.rejects(planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"w",w:[item.uuid]}}},options),/cyclic native equipment tree/);
+  source.system.startingEquipment.splice(-2);
   let count=0;
   const createWithContents=async ([doc],{transformAll,transformFirst})=>{
     const root=transformFirst(await transformAll(doc));const id="id"+(++count);
@@ -279,4 +287,17 @@ test("ordinary native PHB equipment links follow only the exact registered syste
   await assert.rejects(planStartingEquipment([source],{},choice,{...opts,resolve:async()=>({...item,uuid:"Compendium.world.other.Item.SSSSSSSSSSSSSSSS"})}),/Required native equipment document unavailable/);
   runtime.packs.get(item.pack).testUserPermission=()=>false;
   await assert.rejects(planStartingEquipment([source],{},choice,opts),/source_pack_permission/);
+});
+
+
+test("origin readiness reports only actual native model and raw observations, not importer equivalence", async()=>{
+  const {originAdvancementReadiness}=await import("../native-client/origin-readiness.mjs");
+  const doc=(types,raw=[])=>({uuid:"Compendium.synthetic.origins.Item.AAAAAAAAAAAAAAAA",type:"race",flags:{plutonium:{},vecna:{custom:{remplace:"other"}}},_source:{system:{advancement:raw}},system:{advancement:new Map(types.map((t,i)=>[i,{constructor:{typeName:t}}]))}});
+  assert.equal(originAdvancementReadiness(doc([])).native_model,"no_native_advancements");
+  assert.equal(originAdvancementReadiness(doc(["Size"])).native_model,"limited_native_advancements");
+  const present=originAdvancementReadiness(doc(["Trait","ItemGrant"],[{},{}]));
+  assert.equal(present.native_model,"native_advancements_present");
+  assert.equal(present.raw_count,2);assert.equal(present.native_count,2);
+  assert.equal(present.importer_dependency,"UNVERIFIED");assert.equal(present.correction_equivalence,"UNVERIFIED");
+  assert.equal(originAdvancementReadiness({system:{}}).native_model,"model_unavailable");
 });

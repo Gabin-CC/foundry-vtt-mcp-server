@@ -94,6 +94,17 @@ export async function planStartingEquipment(docs, actor, choices, {
     const byId = new Map(entries.map(e => [e._id, e]));
     if (byId.size !== entries.length || entries.some(e => !e._id || (e.group && !byId.has(e.group))))
       error("Invalid native equipment tree");
+    // Validate all parent paths (including disconnected cycles) before selecting a branch.
+    for (const entry of entries) {
+      const chain = new Set([entry._id]);
+      let node = entry;
+      while (node.group) {
+        node = byId.get(node.group);
+        if (!node || !["AND","OR"].includes(node.type) || chain.has(node._id)) error("Invalid or cyclic native equipment tree");
+        chain.add(node._id);
+        if (chain.size > 4) error("Invalid or cyclic native equipment tree");
+      }
+    }
     const roots = entries.filter(e => !e.group);
     const wealth = String(source.system.wealth ?? "");
     const fixedWealth = /^\d+$/.test(wealth) && positiveCount(Number(wealth));
@@ -116,6 +127,9 @@ export async function planStartingEquipment(docs, actor, choices, {
       const n = e.count ?? 1;
       if (!positiveCount(n)) error("Invalid native equipment count");
       if (e.type === "AND" || e.type === "OR") {
+        // The native model labels repeated groups, but does not define an acquisition dialog.
+        // Never silently grant a single copy or infer repeated-OR selections.
+        if (n !== 1) error("Repeated native equipment group acquisition not qualified");
         const children = [...e.children]; // native EquipmentEntryData.children, preserves native grouping/sort
         if (!children.length) error("Empty native equipment group");
         if (e.type === "AND") { for (const c of children) await visit(c, depth+1); return; }

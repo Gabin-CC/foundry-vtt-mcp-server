@@ -5,6 +5,7 @@ import { AdvancementSession, installAdvancementDriver, advancementTranscript } f
 import { recoveryAssessment, recoverySource } from "./recovery.mjs";
 import { classProgressPreflight } from "./rules-preflight.mjs";
 import {sourceDeclaration,sourceRefusal} from "./source-policy.mjs";
+import {originAdvancementReadiness} from "./origin-readiness.mjs";
 
 // A mutating request first runs the very same manager as a read-only preview.
 // The second stage repeats all source and permission preflight checks. No
@@ -58,13 +59,17 @@ async function runAdvancementStage({ actorId, itemId, sourceUuid, level, choices
   } else {
     const source = await fromUuid(sourceUuid);
     if (!source?.pack || source.uuid !== sourceUuid || !source.testUserPermission(user, "OBSERVER")) throw new Error("Source unavailable");
-    if (!["class", "race", "background", "feat"].includes(source.type) || !source.system.advancement?.size) {
+    if (!["class", "race", "background", "feat"].includes(source.type)) {
       throw new Error("Select a compendium source with native advancements");
     }
     const declaration=sourceDeclaration(source,sourceUuid,user);
     if(declaration.blocking)return sourceRefusal(declaration);
     const sourceCheck=await admitDocument(source,sourceUuid,user);
     if(sourceCheck.blocking)return refusal(sourceCheck);
+    if(!source.system.advancement?.size){
+      if(["race","background"].includes(source.type))return {status:"invalid_decision",errors:["native_origin_path_not_qualified"],origin_readiness:[originAdvancementReadiness(source)]};
+      throw new Error("Select a compendium source with native advancements");
+    }
     if(source.type==="feat"&&source.system?.type?.value==="feat")return refusal(report([issue("feat_acquisition_context_missing",STATUS.UNKNOWN,"D&D 2024 feat acquisition")]));
     const owned = actor.itemTypes[source.type];
     if (source.system.constructor.metadata?.singleton && owned.length) throw new Error("Actor already has this origin");

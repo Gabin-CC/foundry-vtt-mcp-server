@@ -17,6 +17,7 @@ import { spellbookFor } from "./spellbook.mjs";
 import { recoveryAssessment, recoverySource } from "./recovery.mjs";
 import { startingEquipmentOptions, planStartingEquipment, prepareEquipmentDocuments, acquireStartingEquipment } from "./starting-equipment.mjs";
 import {sourceDeclaration,sourceRefusal} from "./source-policy.mjs";
+import {originAdvancementReadiness} from "./origin-readiness.mjs";
 
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
 const options = { automaticApplication: true };
@@ -30,7 +31,8 @@ async function source(uuid, type) {
   const admission=await admitDocument(doc,uuid,game.user,type);
   if(admission.blocking)throw new Error(admission.diagnostics.filter(d=>d.blocking).map(d=>d.code).join(", "));
   if (!doc.system.advancement?.size) {
-    throw new Error(`${doc.name} has no native advancements (importer-only content): choose a source that dnd5e can apply.`);
+    if (["race","background"].includes(type)) throw Object.assign(new Error("Native origin without qualified advancement path"),{originReadiness:originAdvancementReadiness(doc)});
+    throw new Error(`${doc.name} has no native advancements; select an exact source with native advancements.`);
   }
   return doc;
 }
@@ -70,11 +72,10 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   try{docs = { cls: await source(sources.class, "class"), level,
     species: sources.species ? await source(sources.species, "race") : null,
     background: sources.background ? await source(sources.background, "background") : null };}
-  catch(error){if(error.compliance)return sourceRefusal(error.compliance);throw error;}
-  for (const doc of [docs.species, docs.background].filter(Boolean)) {
-    if (![...doc.system.advancement.values()].some(a => !["Size", "ScaleValue"].includes(a.constructor.typeName))) {
-      warnings.push(`${doc.name} grants no traits, proficiencies or feats natively (only its size): importer-only content. Prefer a document with native advancements (e.g. dnd5e's own).`);
-    }
+  catch(error){if(error.compliance)return sourceRefusal(error.compliance);if(error.originReadiness)return {status:"invalid_decision",errors:["native_origin_path_not_qualified"],origin_readiness:[error.originReadiness]};throw error;}
+  const originReadiness = [docs.species, docs.background].filter(Boolean).map(originAdvancementReadiness);
+  for (const origin of originReadiness) {
+    if (origin.native_model === "limited_native_advancements") warnings.push("Origin has only Size/ScaleValue advancements; other mechanics and importer dependency are unverified.");
   }
   const equipmentDocs = [docs.background, docs.cls];
   let startingEquipment = await startingEquipmentOptions(equipmentDocs);
@@ -87,7 +88,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   const record = recoverySource(recover);
   const answer = record || hp ? step => recoveryAssessment(step, record, { hp }) : null;
   const recovered = [];
-  const withRecovered = r => ({ ...r, starting_equipment: startingEquipment, ...(recovered.length ? { recovered, ...(record ? { recovered_from: { id: record.id, name: record.name } } : {}) } : {}) });
+  const withRecovered = r => ({ ...r, origin_readiness: originReadiness, starting_equipment: startingEquipment, ...(recovered.length ? { recovered, ...(record ? { recovered_from: { id: record.id, name: record.name } } : {}) } : {}) });
   const data = { name: name.trim(), type: "character", system: { abilities: Object.fromEntries(ABILITIES.map(k => [k, { value: abilities[k] }])) },
     ...(folder ? { folder } : {}) };
   const plan = steps(docs);
