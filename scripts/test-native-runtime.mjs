@@ -213,7 +213,7 @@ test("restricted worker waits for Babele native application before acknowledging
       async applyRuntimeTranslations(options){
         if(options.shareSources)await fetch("/synthetic-setting",{method:"POST"});
         await new Promise(resolve=>setTimeout(resolve,60));
-        if(${JSON.stringify(mode)}==="failure")throw Error("synthetic Babele application failure");
+        if(${JSON.stringify(mode)}==="failure")throw Object.assign(Error("synthetic Babele application failure"),{code:"native_runtime_incompatible"});
         await fetch("/synthetic-applied");
       }
     }
