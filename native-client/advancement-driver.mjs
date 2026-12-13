@@ -57,10 +57,20 @@ async function readableOptions(options) {
     // ItemChoice/ItemGrant rather than the separate spellbook.
     if (doc.type==="spell" && (!runtimeSpellCandidate(option.uuid) ||
       (await checkSpellDiscovery(doc,option.uuid,game.user)).blocking)) continue;
-    result.push({...option,source:doc.system?.source?.book??null,rules:doc._source?.system?.source?.rules,
+    result.push({...option,identifier:doc.system?.identifier??null,source:doc.system?.source?.book??null,rules:doc._source?.system?.source?.rules,
       ...(doc.type==="feat" ? {repeatable:doc.system.prerequisites?.repeatable===true}: {})});
   }
   return result;
+}
+// The same identifier is a discovery hint, never a proof of source identity.
+// A repeatable feat may remain selectable even when that exact source is owned.
+export function annotateChoiceOwnership(option, actor) {
+  const owned = Array.from(actor?.items ?? []);
+  const exact = owned.some(i => exactOwnedRef(i) === option.uuid);
+  const sameIdentifier = !!option.identifier && owned.some(i => i.system?.identifier === option.identifier && exactOwnedRef(i) !== option.uuid);
+  if (exact) { option.already_owned_exact = true; if (option.repeatable !== true) option.owned = true; }
+  if (sameIdentifier) option.matching_identifier_owned = true;
+  return option;
 }
 let installed = false;
 
@@ -486,12 +496,9 @@ export async function describeStep(step) {
             d.excluded = found.filter(e => !d.compendium.includes(e)).map(e => ({ ...e, reason: "not on a dnd5e spell list (dnd5e checks the exact document)" }));
           } else d.compendium = found;
         }
-        // Options the actor already has (same source document or identifier): dnd5e refuses most of them again.
-        const ownedSources = new Set(adv.actor.items.map(i => i._stats?.compendiumSource).filter(Boolean));
-        const ownedIds = new Set(adv.actor.items.map(i => i.system?.identifier).filter(Boolean));
+        // Native prerequisites determine selectability; do not hide distinct exact sources.
         for (const o of [...d.pool, ...(d.compendium ?? [])]) {
-          const id = fromUuidSync(o.uuid)?.system?.identifier;
-          if (ownedSources.has(o.uuid) || (id && ownedIds.has(id))) o.owned = true;
+          annotateChoiceOwnership(o, adv.actor);
           // dnd5e's own prerequisite check, as at validation time: say upfront which options it would refuse.
           try {
             const doc = await fromUuid(o.uuid);
@@ -514,11 +521,12 @@ export async function describeStep(step) {
       case "Subclass": {
         const browse = await captureBrowse(flow);
         d.options = await readableOptions(exactBrowserEntries(browse ? await browserResults(browse) : []));
-        // A subclass document without any ItemGrant gives nothing at subclass levels (importer-only content): say so.
+        // Describe observed native types without inferring an importer dependency or equivalence.
         for (const option of d.options) {
           const doc = await fromUuid(option.uuid);
-          const grants = [...(doc?.system.advancement?.values?.() ?? [])].filter(a => a.constructor.typeName === "ItemGrant");
-          if (!grants.length) option.warning = "No feature grants in this document: dnd5e would grant no subclass feature.";
+          const advancements = [...(doc?.system.advancement?.values?.() ?? [])];
+          option.native_advancement_types = [...new Set(advancements.map(a=>a.constructor.typeName))].sort();
+          if (!option.native_advancement_types.includes("ItemGrant")) option.warning = "No native ItemGrant observed; other mechanics and completeness unverified.";
         }
         d.decision = { uuid: "UUID of one of the options" };
         break;
@@ -533,13 +541,7 @@ export async function describeStep(step) {
         if (adv.allowFeat) {
           const browse = await captureBrowse(flow);
           d.feats = await readableOptions(exactBrowserEntries(browse ? await browserResults(browse) : []));
-          // Feats the actor already has (same source document or identifier).
-          const ownedSources = new Set(adv.actor.items.map(i => i._stats?.compendiumSource).filter(Boolean));
-          const ownedIds = new Set(adv.actor.items.filter(i => i.type === "feat").map(i => i.system?.identifier).filter(Boolean));
-          for (const f of d.feats) {
-            const id = fromUuidSync(f.uuid)?.system?.identifier;
-            if (ownedSources.has(f.uuid) || (id && ownedIds.has(id))) f.owned = true;
-          }
+          for (const f of d.feats) annotateChoiceOwnership(f, adv.actor);
         }
         d.decision = { type: '"asi" with assignments {ability: +n}, or "feat" with uuid' };
         break;
@@ -626,7 +628,7 @@ export async function validateDecision(step, value, d) {
         if(evidence.blocking)errors.push(evidence.code);
       }
       for (const i of d.items) if (!i.optional && !selected.includes(i.uuid)) errors.push(`${i.name} is mandatory`);
-      if (d.spell_abilities.length > 1 && !d.spell_abilities.includes(value.ability)) errors.push(`ability must be one of ${d.spell_abilities.join(", ")}`);
+      if ((d.spell_abilities.length > 1 || value.ability !== undefined) && !d.spell_abilities.includes(value.ability)) errors.push(`ability must be one of ${d.spell_abilities.join(", ")}`);
       break;
     }
     case "Subclass": {

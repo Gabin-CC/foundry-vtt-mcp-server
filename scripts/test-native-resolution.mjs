@@ -301,3 +301,16 @@ test("origin readiness reports only actual native model and raw observations, no
   assert.equal(present.importer_dependency,"UNVERIFIED");assert.equal(present.correction_equivalence,"UNVERIFIED");
   assert.equal(originAdvancementReadiness({system:{}}).native_model,"model_unavailable");
 });
+
+
+test("choice ownership distinguishes exact UUID, repeatability and an identifier match", async()=>{
+  const {annotateChoiceOwnership}=await import("../native-client/advancement-driver.mjs");
+  const a="Compendium.synthetic.feats.Item.AAAAAAAAAAAAAAAA",b="Compendium.synthetic.feats.Item.BBBBBBBBBBBBBBBB";
+  const actor={items:[{_stats:{compendiumSource:a},system:{identifier:"synthetic"}}]};
+  const exact=annotateChoiceOwnership({uuid:a,identifier:"synthetic"},actor);
+  assert.equal(exact.owned,true);assert.equal(exact.already_owned_exact,true);
+  const repeat=annotateChoiceOwnership({uuid:a,identifier:"synthetic",repeatable:true},actor);
+  assert.equal(repeat.already_owned_exact,true);assert.equal(repeat.owned,undefined);
+  const distinct=annotateChoiceOwnership({uuid:b,identifier:"synthetic"},actor);
+  assert.equal(distinct.matching_identifier_owned,true);assert.equal(distinct.owned,undefined);
+});

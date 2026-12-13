@@ -166,7 +166,7 @@ function itemChoice(step, recorded, record) {
   // Replaying a historical replacement requires the original and new selection, not just the final sheet.
   if (recorded.some(a => a.value?.replaced?.[step.level])) return undefined;
   if (step.replacement_allowed && !recorded.some(a => Object.hasOwn(a.value?.added ?? {}, step.level))) return undefined;
-  const options = [...(step.pool ?? []), ...(step.compendium ?? [])].filter(o => !o.unavailable && !o.owned);
+  const options = [...(step.pool ?? []), ...(step.compendium ?? [])].filter(o => !o.unavailable && (!o.owned || o.repeatable === true));
   const pick = test => [...new Set(options.filter(test).map(o => o.uuid))];
   // The items the source added at this very level (dnd5e records them per level), else any item it has.
   const atLevel = new Set(recorded.flatMap(a => Object.keys(a.value?.added?.[step.level] ?? {}))
@@ -217,7 +217,7 @@ function asi(step, recorded, record) {
   if (value?.type !== "feat") {
     // No usable record: a feat the source has and the new character does not, among those offered.
     if (!step.allow_feat) return undefined;
-    const candidates = (step.feats ?? []).filter(o => !o.owned && meets(optionNames(o), record.feats));
+    const candidates = (step.feats ?? []).filter(o => (!o.owned || o.repeatable === true) && meets(optionNames(o), record.feats));
     return candidates.length === 1 ? { type: "feat", uuid: candidates[0].uuid } : undefined;
   }
   // value.feat: { <item id on the source>: <compendium source> }.
@@ -318,7 +318,7 @@ function exactRecordedChoice(step, record) {
     case "Size": return sameLevel&&step.sizes?.includes(v.size)?{size:v.size}:undefined;
     case "ItemChoice": {
       if(v.replaced?.[step.level]||!Object.hasOwn(v.added??{},step.level))return undefined;
-      const selected=refs(v.added[step.level],[...(step.pool??[]),...(step.compendium??[])].filter(o=>!o.owned));
+      const selected=refs(v.added[step.level],[...(step.pool??[]),...(step.compendium??[])].filter(o=>!o.owned || o.repeatable === true));
       return selected?.length===step.count?ability({selected}):undefined;
     }
     case "ItemGrant": {
@@ -338,7 +338,7 @@ function exactRecordedChoice(step, record) {
         return Object.keys(assignments).length?{type:"asi",assignments}:undefined;
       }
       if(v.type==="feat"){
-        const selected=refs(v.feat,(step.feats??[]).filter(o=>!o.owned));
+        const selected=refs(v.feat,(step.feats??[]).filter(o=>!o.owned || o.repeatable === true));
         return selected?.length===1?{type:"feat",uuid:selected[0]}:undefined;
       }
       return undefined;
