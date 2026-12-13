@@ -791,7 +791,8 @@ export function assertNativeEditBasis({runtime,actor,principal,observed}) {
   for(const entry of observed){
     const current=actor.items.get(entry.item.id);
     if(current!==entry.item||!current.isOwner||current.type!==entry.type||
-       current.system?.[entry.field]!==entry.rawBefore)
+       current.system?.[entry.field]!==entry.rawBefore||
+       (entry.field==="prepared"&&(current.system?.method!==entry.method||current.system?.level!==entry.level)))
       throw new ActionError("Item state or ownership changed during native edit");
   }
 }
@@ -800,7 +801,8 @@ async function editItems({ actorId, equipment = {}, prepared = {}, quantities = 
   const actor = ownedActor(actorId);
   const principal={id:game.user.id,role:game.user.role,isGM:game.user.isGM};
   const updates = new Map(), changes = [], observed=[];
-  const observe=(item,field)=>observed.push({item,type:item.type,field,rawBefore:item.system[field]});
+  const observe=(item,field)=>observed.push({item,type:item.type,field,rawBefore:item.system[field],
+    ...(field==="prepared"?{method:item.system.method,level:item.system.level}:{})});
   const assertBasis=()=>assertNativeEditBasis({runtime:game,actor,principal,observed});
   const set = (item, field, before, after) => {
     if (before === after) return;
