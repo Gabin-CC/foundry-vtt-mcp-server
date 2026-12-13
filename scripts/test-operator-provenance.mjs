@@ -1001,3 +1001,29 @@ test("native grant projection uses exact current parent config and native spell 
  adv._validateItemType=()=>true;value.added["2"]={[ownedId]:uuid};assert.equal((await check()).blocking,true);delete value.added["2"];
  setNativeCatalogue(null,"world",identity,"certified");assert.equal((await check()).blocking,true);
 });
+
+
+test("existing declared spellbook only skips non-counting independent grants and caches",async()=>{
+ const {ownedSpellPlanDependency}=await import("../native-client/spellbook.mjs");
+ const mode={certified:false,systemVersion:"6.1.0"};
+ const make=(sourceItem,countsPrepared,flags={})=>({type:"spell",flags:{dnd5e:structuredClone(flags)},system:{sourceItem,countsPrepared,classIdentifier:sourceItem.startsWith("class:")?sourceItem.slice(6):""},_source:{system:{sourceItem},flags:{dnd5e:structuredClone(flags)}}});
+ const grant=make("feat:synthetic",false,{advancementOrigin:"parent.grant"});
+ assert.equal(ownedSpellPlanDependency(grant,mode),false);
+ const always=make("class:wizard",false,{advancementOrigin:"parent.grant"});
+ assert.equal(ownedSpellPlanDependency(always,mode),false);
+ assert.equal(ownedSpellPlanDependency(make("class:wizard",true,{advancementOrigin:"parent.grant"}),mode),true);
+ assert.equal(ownedSpellPlanDependency(make("class:wizard",false),mode),true);
+ assert.equal(ownedSpellPlanDependency(make("feat:synthetic",false),mode),true);
+ const cached=make("feat:synthetic",false,{cachedFor:".Item.parent.Activity.cast"});
+ assert.equal(ownedSpellPlanDependency(cached,mode),false);
+ assert.equal(ownedSpellPlanDependency(make("class:wizard",false,{cachedFor:".Item.parent.Activity.cast"}),mode),true);
+ assert.equal(ownedSpellPlanDependency(make("feat:synthetic",false,{cachedFor:".Item.parent.Activity.cast",advancementOrigin:"parent.grant"}),mode),true);
+ assert.equal(ownedSpellPlanDependency(grant,{...mode,initialBuild:true}),true);
+ assert.equal(ownedSpellPlanDependency(grant,{...mode,certified:true}),true);
+ assert.equal(ownedSpellPlanDependency(grant,{...mode,systemVersion:"6.2.0"}),true);
+ grant.system.countsPrepared=undefined;assert.equal(ownedSpellPlanDependency(grant,mode),true);
+ grant.system.countsPrepared=false;grant._source.flags.dnd5e.advancementOrigin="wrong.grant";
+ assert.equal(ownedSpellPlanDependency(grant,mode),true);
+ grant._source.flags.dnd5e.advancementOrigin="parent.grant";grant._source.system.sourceItem="class:wizard";
+ assert.equal(ownedSpellPlanDependency(grant,mode),true);
+});

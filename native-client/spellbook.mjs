@@ -233,13 +233,41 @@ export async function runSpellbook({ actorId, choices = {}, apply = false, recov
  * Spellbook for an actor document: a persisted actor, or an in-memory clone for a preview (never applied).
  * record: another character's recorded spells (native-client/recovery.mjs) answering the decisions it designates.
  */
+// The native preparation count increments only if SpellData.countsPrepared
+// and classIdentifier resolve a class. A non-counting native grant/cache is
+// not an ordinary class selection (planClass excludes advancement grants).
+// Only narrow the existing-character declared plan; initial build, certified
+// mode and unobservable/contradictory data retain the complete preflight.
+export function ownedSpellPlanDependency(spell,{initialBuild=false,certified=true,systemVersion}={}){
+  if(initialBuild||certified||systemVersion!=="6.1.0")return true;
+  const raw=spell?._source,system=spell?.system;
+  if(spell?.type!=="spell"||!raw||!system||typeof system.sourceItem!=="string"||
+     raw.system?.sourceItem!==system.sourceItem||typeof system.classIdentifier!=="string"||
+     system.countsPrepared!==false)return true;
+  const flags=spell.flags?.dnd5e??{},rawFlags=raw.flags?.dnd5e??{};
+  const grant=flags.advancementOrigin,cache=flags.cachedFor;
+  if(grant!==rawFlags.advancementOrigin||cache!==rawFlags.cachedFor)return true;
+  const validGrant=typeof grant==="string"&&grant.split(".").length===2&&grant.split(".").every(Boolean);
+  const validCache=typeof cache==="string"&&cache.length>0;
+  if(validGrant===validCache)return true; // absent or conflicting provenance
+  // A cache with class sourceItem would still enter planClass's ordinary
+  // ownership set, even if it is not prepared; do not skip it.
+  if(!validGrant&&system.sourceItem.startsWith("class:"))return true;
+  return false;
+}
+
 export async function spellbookFor(actor, choices = {}, apply = false, record = null, {initialBuild=false,wizardCeilings=null,expectedPlan=null}={}) {
   if (actor.type !== "character") throw new Error("The native spellbook applies to characters");
   await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
   if(Object.keys(actor.spellcastingClasses).length&&spellCatalogueRequired()&&!nativeCatalogueRevision())return sourceRefusal({code:"approved_spell_catalogue_missing",status:"NON_VERIFIABLE",blocking:true});
+  let checkedOwned=0,unrelatedOwned=0;
   for(const owned of actor.itemTypes.spell??[]){
+    if(!ownedSpellPlanDependency(owned,{initialBuild,certified:spellCatalogueRequired(),systemVersion:game.system?.version})){
+      unrelatedOwned++;continue;
+    }
     const proof=await checkRuntimeOwned(owned,game.user,fromUuid,"spells",{nativeCastActivity:owned.system?.linkedActivity});
     if(proof.blocking)return sourceRefusal(proof);
+    checkedOwned++;
   }
   const known = new Set(Object.entries(actor.spellcastingClasses).map(([id]) => `spellbook:${id}:`));
   const stray = Object.keys(choices).filter(k => ![...known].some(prefix => k.startsWith(prefix)) || !/:(cantrips|prepared|spellbook)$/.test(k));
@@ -257,7 +285,11 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
     const suggestion=spellbookRecoverySuggestion(d,record);
     return suggestion?[{key:d.key,...suggestion}]:[];
   }):[];
-  const extra = suggestions.length ? { recovery_suggestions:suggestions } : {};
+  const extra = {
+    ...(suggestions.length?{recovery_suggestions:suggestions}:{}),
+    ...(unrelatedOwned?{owned_spell_scope:{checked:checkedOwned,not_in_plan:unrelatedOwned,
+      scope:"non_counting_grants_or_cache_not_audited_not_authorized_for_use"}}:{})
+  };
   const summary = plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level, add: p.add.length,
     prepare: p.prepare.map(s => s.name), incomplete:p.incomplete, notes: p.notes }));
   const unverified = plans.flatMap(p => p.unverified);
