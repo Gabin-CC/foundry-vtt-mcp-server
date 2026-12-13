@@ -13,12 +13,15 @@ export async function planRestPreparation(actor,requested,{runtime=globalThis.ga
  const user=runtime?.user,role=user?.role,states=config?.DND5E?.spellPreparationStates;
  const prepared=states?.prepared?.value,unprepared=states?.unprepared?.value;
  if(runtime?.system?.version!=="6.1.0"||actor?.type!=="character"||
-    !user||!actor.canUserModify?.(user,"update")||!Number.isInteger(prepared)||!Number.isInteger(unprepared)||
+    !user||typeof actor.id!=="string"||!actor.id||runtime.actors?.get?.(actor.id)!==actor||
+    !actor.canUserModify?.(user,"update")||!Number.isInteger(prepared)||!Number.isInteger(unprepared)||
     prepared===unprepared||!requested||typeof requested!=="object"||Array.isArray(requested))refuse();
  const pairs=Object.entries(requested);
  if(!pairs.length||pairs.length>50||pairs.some(([id,on])=>!ID.test(id)||typeof on!=="boolean"))refuse();
  const groups=new Map(),rows=[],targets=[],classes=[];
- const permission=()=>runtime.user===user&&user.role===role&&actor.canUserModify(user,"update");
+ const actorId=actor.id;
+ const permission=()=>runtime.user===user&&user.role===role&&actor.id===actorId&&
+   runtime.actors?.get?.(actorId)===actor&&actor.canUserModify(user,"update");
  const owner=item=>item?.isOwner&&item.parent===actor&&
    (typeof item.testUserPermission!=="function"||item.testUserPermission(user,"OWNER"));
  const spellContext=item=>nativeValueDigest({
@@ -35,12 +38,18 @@ export async function planRestPreparation(actor,requested,{runtime=globalThis.ga
    other.type==="spell"&&!lineage(other)&&other.system?.sourceItem==="class:"+classId&&
    (exactOwnedRef(other)===exactOwnedRef(item)||other.system?.identifier===item.system?.identifier));
  const unique=(classId,item)=>{const peers=ordinaryPeers(classId,item);return peers.length===1&&peers[0]===item;};
+ const facts=(id,cls)=>nativeSpellClassFacts(actor,id,cls,{registry,models:config.DND5E.spellcasting});
+ const factKey=fact=>nativeValueDigest({
+   listType:fact.listType,listId:fact.listId,maxLevel:fact.maxLevel,type:fact.sc?.type,
+   refs:[...new Set(fact.list?.uuids??[])].sort()
+ });
  const current=()=>permission()&&nativeValueDigest(counts())===before&&
    targets.every(({item,raw,context,classId})=>actor.items.get(item.id)===item&&owner(item)&&
      unique(classId,item)&&spellContext(item)===context&&nativeValueDigest(item._source)===raw)&&
-   classes.every(({cls,raw,id,uuid})=>actor.items.get(cls.id)===cls&&
+   classes.every(({cls,raw,id,uuid,fingerprint})=>actor.items.get(cls.id)===cls&&
      actor.spellcastingClasses?.[id]===cls&&owner(cls)&&exactOwnedRef(cls)===uuid&&nativeValueDigest(cls._source)===raw&&
-     cls._source?.system?.source?.rules==="2024"&&cls.system?.source?.rules==="2024");
+     cls._source?.system?.source?.rules==="2024"&&cls.system?.source?.rules==="2024"&&
+     factKey(facts(id,cls))===fingerprint);
  for(const [id,on] of pairs.sort(([a],[b])=>a.localeCompare(b))){
    const item=actor.items.get(id),s=item?.system,raw=item?._source?.system;
    if(!item||item.type!=="spell"||!owner(item)||!s||!raw||lineage(item)||
@@ -63,16 +72,17 @@ export async function planRestPreparation(actor,requested,{runtime=globalThis.ga
    targets.push({item,raw:nativeValueDigest(item._source),context:spellContext(item),classId});
    let group=groups.get(classId);
    if(!group){
-     const fact=nativeSpellClassFacts(actor,classId,cls,{registry,models:config.DND5E.spellcasting});
+     const fact=facts(classId,cls);
      const count=cls.system.spellcasting?.preparation;
      if(fact.listType!=="class"||fact.listId!==classId||fact.sc?.type!=="spell"||
         !Number.isInteger(fact.maxLevel)||!Number.isInteger(count?.max)||!Number.isInteger(count?.value)||
         count.max<1||count.value!==count.max)refuse();
-     classes.push({cls,raw:nativeValueDigest(cls._source),id:classId,uuid:exactOwnedRef(cls)});
+     classes.push({cls,raw:nativeValueDigest(cls._source),id:classId,uuid:exactOwnedRef(cls),fingerprint:factKey(fact)});
      const proof=await check(cls,user,resolve,"sources");
      if(proof.blocking||!current())refuse();
      group={class:classId,classItem:cls.id,classUuid:exactOwnedRef(cls),levels:cls.system.levels,
-       maxLevel:fact.maxLevel,max:count.max,count:count.value,list:fact.list,add:0,remove:0};
+       maxLevel:fact.maxLevel,max:count.max,count:count.value,list:fact.list,
+       registryFingerprint:factKey(fact),add:0,remove:0};
      if(!group.classUuid)refuse();
      groups.set(classId,group);
    }
@@ -105,7 +115,9 @@ export async function planRestPreparation(actor,requested,{runtime=globalThis.ga
 export async function restWithPreparation(actor,type,apply,options,requested,dependencies={}){
  if(type!=="long"||typeof apply!=="boolean")refuse();
  const runtime=dependencies.runtime??globalThis.game,user=runtime?.user,role=user?.role;
- const stillCaller=()=>runtime.user===user&&user?.role===role&&actor.canUserModify?.(user,"update");
+ const actorId=actor.id;
+ const stillCaller=()=>runtime.user===user&&user?.role===role&&actor.id===actorId&&
+   runtime.actors?.get?.(actorId)===actor&&actor.canUserModify?.(user,"update");
  const pre=await planRestPreparation(actor,requested,dependencies);
  if(!stillCaller()||!pre.current())refuse();
  const result=await observeNativeRest(actor,type,apply,options,dependencies.hooks??globalThis.Hooks);

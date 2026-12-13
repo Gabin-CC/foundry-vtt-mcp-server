@@ -465,7 +465,8 @@ test("same-call native rest preparation uses observed completion and exact class
       _source:{system:{identifier:kind,levels:3,source:{rules:"2024"}}},system:{identifier:kind,levels:3,source:{rules:"2024"},spellcasting:{type:"spell",preparation:{value:2,max:2}}}};
    const spells=ids.map((id,i)=>{const s={sourceItem:"class:"+kind,identifier:"spell-"+i,method:"spell",level:1,prepared:i<2?1:0};
      return {id,type:"spell",isOwner:true,_stats:{compendiumSource:refs[i]},_source:{system:{...s}},system:{...s,classIdentifier:kind,canPrepare:true,countsPrepared:i<2}};});
-   const actor={type:"character",items:new Map([[classId,cls],...spells.map(s=>[s.id,s])]),spellcastingClasses:{[kind]:cls},canUserModify:u=>u===user};
+   const actor={id:"actor",type:"character",items:new Map([[classId,cls],...spells.map(s=>[s.id,s])]),spellcastingClasses:{[kind]:cls},canUserModify:u=>u===user};
+   runtime.actors=new Map([[actor.id,actor]]);
    cls.parent=actor;for(const spell of spells)spell.parent=actor;
    let writes=0,rests=0,completed=true,afterRest=()=>{};
    let seq=0;const hs=new Map();
@@ -507,4 +508,14 @@ test("same-call native rest preparation uses observed completion and exact class
  await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
  f=build();f.actor.updateEmbeddedDocuments=async()=>[];
  await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps),/acknowledgement incomplete/);assert.deepEqual(f.counts(),{writes:0,rests:1,hooks:0});
+ f=build();f.deps.check=async(item)=>{if(item.id===ids[2]){const peer={...f.spells[2],id:"FFFFFFFFFFFFFFFF"};f.actor.items.set(peer.id,peer);}return {blocking:false};};
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();f.deps.check=async(item)=>{if(item.id===ids[2])runtime.actors.delete(f.actor.id);return {blocking:false};};
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();f.after(()=>runtime.actors.set(f.actor.id,{...f.actor}));await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:1,hooks:0});
+ f=build();const membership=new Set(refs);f.deps.registry={forType:()=>({uuids:membership})};
+ f.deps.check=async(item)=>{if(item.id===ids[2])membership.delete(refs[2]);return {blocking:false};};
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();const write=f.actor.updateEmbeddedDocuments;f.actor.updateEmbeddedDocuments=async(...args)=>{await write(...args);return [f.spells[0],f.spells[1]];};
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps),/acknowledgement incomplete/);assert.deepEqual(f.counts(),{writes:1,rests:1,hooks:0});
 });
