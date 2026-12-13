@@ -386,3 +386,54 @@ test("worker reauthorizes exact bare actors, hidden tokens and combat-scene acce
   runtime.user={role:4,isGM:true};token.hidden=true;
   assert.equal((await query(token.uuid))[0].token,token);
 });
+
+
+// Synthetic observation of the upstream rest hook contract, not live qualification.
+test("native rest observes matching completion and vetoed previews, never a returned result alone", async () => {
+  const { observeNativeRest } = await import("../native-client/rest-observation.mjs");
+  const handlers = new Map();
+  let next = 0;
+  const hooks = {
+    on(event, fn) { const id = ++next; handlers.set(id, { event, fn }); return id; },
+    off(event, id) { assert.equal(handlers.get(id)?.event, event); handlers.delete(id); },
+    emit(event, ...args) { return [...handlers.values()].filter(h => h.event === event).map(h => h.fn(...args)); }
+  };
+  const result = { type: "long", updateData: {} };
+  const context = { type: "long" };
+  const actor = {};
+  actor.longRest = async config => {
+    assert.equal(config.autoHD, false);
+    assert.equal(config.chat, false);
+    assert.equal(config.advanceTime, false);
+    assert.equal(config.advanceBastionTurn, false);
+    assert.deepEqual(hooks.emit("dnd5e.preRestCompleted", actor, result, context), [false]);
+    return result;
+  };
+  assert.equal(await observeNativeRest(actor, "long", false, { autoHD: true }, hooks), result);
+  assert.equal(handlers.size, 0);
+  actor.longRest = async () => {
+    hooks.emit("dnd5e.restCompleted", actor, result, context);
+    return result;
+  };
+  assert.equal(await observeNativeRest(actor, "long", true, {}, hooks), result);
+  assert.equal(handlers.size, 0);
+  for (const invoke of [
+    async () => result,
+    async () => { hooks.emit("dnd5e.restCompleted", {}, result, context); return result; },
+    async () => { hooks.emit("dnd5e.restCompleted", actor, result, {type:"short"}); return result; },
+    async () => { hooks.emit("dnd5e.restCompleted", actor, {...result}, context); return result; },
+    async () => { hooks.emit("dnd5e.restCompleted", actor, result, context); hooks.emit("dnd5e.restCompleted", actor, result, context); return result; },
+    async () => { throw new Error("native failed"); }
+  ]) {
+    actor.longRest = invoke;
+    await assert.rejects(observeNativeRest(actor, "long", true, {}, hooks));
+    assert.equal(handlers.size, 0);
+  }
+  actor.longRest = async () => {
+    hooks.emit("dnd5e.preRestCompleted", actor, result, context);
+    hooks.emit("dnd5e.restCompleted", actor, result, context);
+    return result;
+  };
+  await assert.rejects(observeNativeRest(actor, "long", false, {}, hooks), /unverified/);
+  assert.equal(handlers.size, 0);
+});
