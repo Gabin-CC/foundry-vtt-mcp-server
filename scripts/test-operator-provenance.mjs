@@ -1004,7 +1004,7 @@ test("native grant projection uses exact current parent config and native spell 
 
 
 test("existing declared spellbook only skips non-counting independent grants and caches",async()=>{
- const {ownedSpellPlanDependency}=await import("../native-client/spellbook.mjs");
+ const {ownedSpellPlanDependency,ownedSpellPlanScopeCurrent}=await import("../native-client/spellbook.mjs");
  const mode={certified:false,systemVersion:"6.1.0"};
  const make=(sourceItem,countsPrepared,flags={})=>({type:"spell",flags:{dnd5e:structuredClone(flags)},system:{sourceItem,countsPrepared,classIdentifier:sourceItem.startsWith("class:")?sourceItem.slice(6):""},_source:{system:{sourceItem},flags:{dnd5e:structuredClone(flags)}}});
  const grant=make("feat:synthetic",false,{advancementOrigin:"parent.grant"});
@@ -1026,4 +1026,14 @@ test("existing declared spellbook only skips non-counting independent grants and
  assert.equal(ownedSpellPlanDependency(grant,mode),true);
  grant._source.flags.dnd5e.advancementOrigin="parent.grant";grant._source.system.sourceItem="class:wizard";
  assert.equal(ownedSpellPlanDependency(grant,mode),true);
+ grant._source.system.sourceItem="feat:synthetic";
+ const actor={itemTypes:{spell:[grant,cached]}},initial=new Set(actor.itemTypes.spell),skipped=new Set([grant,cached]);
+ assert.equal(ownedSpellPlanScopeCurrent(actor,initial,skipped,mode),true);
+ grant.system.countsPrepared=true;
+ assert.equal(ownedSpellPlanScopeCurrent(actor,initial,skipped,mode),false);
+ grant.system.countsPrepared=false;
+ actor.itemTypes.spell.push(make("class:wizard",false));
+ assert.equal(ownedSpellPlanScopeCurrent(actor,initial,skipped,mode),false);
+ actor.itemTypes.spell.pop();
+ assert.equal(ownedSpellPlanScopeCurrent(actor,initial,skipped,{...mode,certified:true}),false);
 });

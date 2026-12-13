@@ -256,14 +256,27 @@ export function ownedSpellPlanDependency(spell,{initialBuild=false,certified=tru
   return false;
 }
 
+// Scope observation, not a transaction lock: no new spell can enter the
+// plan unexamined and no skipped spell can become a counting dependency
+// while asynchronous source discovery or pre-create checks are pending.
+export function ownedSpellPlanScopeCurrent(actor,initial,skipped,options){
+  const current=new Set(actor.itemTypes?.spell??[]);
+  return current.size===initial.size&&[...initial].every(spell=>current.has(spell))&&
+    [...skipped].every(spell=>!ownedSpellPlanDependency(spell,options));
+}
+
 export async function spellbookFor(actor, choices = {}, apply = false, record = null, {initialBuild=false,wizardCeilings=null,expectedPlan=null}={}) {
   if (actor.type !== "character") throw new Error("The native spellbook applies to characters");
   await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
   if(Object.keys(actor.spellcastingClasses).length&&spellCatalogueRequired()&&!nativeCatalogueRevision())return sourceRefusal({code:"approved_spell_catalogue_missing",status:"NON_VERIFIABLE",blocking:true});
-  let checkedOwned=0,unrelatedOwned=0;
-  for(const owned of actor.itemTypes.spell??[]){
-    if(!ownedSpellPlanDependency(owned,{initialBuild,certified:spellCatalogueRequired(),systemVersion:game.system?.version})){
-      unrelatedOwned++;continue;
+  const ownedScopeOptions={initialBuild,certified:spellCatalogueRequired(),systemVersion:game.system?.version};
+  const initialOwned=new Set(actor.itemTypes.spell??[]),skippedOwned=new Set();
+  const scopeCurrent=()=>ownedSpellPlanScopeCurrent(actor,initialOwned,skippedOwned,{
+    initialBuild,certified:spellCatalogueRequired(),systemVersion:game.system?.version});
+  let checkedOwned=0;
+  for(const owned of initialOwned){
+    if(!ownedSpellPlanDependency(owned,ownedScopeOptions)){
+      skippedOwned.add(owned);continue;
     }
     const proof=await checkRuntimeOwned(owned,game.user,fromUuid,"spells",{nativeCastActivity:owned.system?.linkedActivity});
     if(proof.blocking)return sourceRefusal(proof);
@@ -279,6 +292,7 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
     return list;
   };
   const plans = await planAll(choices);
+  if(!scopeCurrent())return {status:"invalid_decision",errors:["native_spell_plan_owned_scope_changed"]};
   // A final spell inventory does not establish historical acquisition or
   // preparation chronology. Offer matching candidates, never apply them.
   const suggestions = record ? plans.flatMap(p=>p.required).flatMap(d=>{
@@ -287,7 +301,7 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   }):[];
   const extra = {
     ...(suggestions.length?{recovery_suggestions:suggestions}:{}),
-    ...(unrelatedOwned?{owned_spell_scope:{checked:checkedOwned,not_in_plan:unrelatedOwned,
+    ...(skippedOwned.size?{owned_spell_scope:{checked:checkedOwned,not_in_plan:skippedOwned.size,
       scope:"non_counting_grants_or_cache_not_audited_not_authorized_for_use"}}:{})
   };
   const summary = plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level, add: p.add.length,
@@ -312,6 +326,7 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   if(expectedPlan!==null&&fingerprint!==expectedPlan)
     return {status:"invalid_decision",errors:["native_spell_plan_changed_since_preview"],plan:summary,...extra};
   for(const p of plans)for(const e of p.add){const evidence=await checkReviewedSpell(checked.sources.get(e.uuid),e.uuid,game.user);if(evidence.blocking)return sourceRefusal(evidence);}
+  if(!scopeCurrent())return {status:"invalid_decision",errors:["native_spell_plan_owned_scope_changed"]};
   if (!apply) return { status: "preview", compliance:report([context]), apply_possible:!context.blocking,plan_fingerprint:fingerprint, plan: plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level,
     add: p.add.map(s => `${s.name} (${s.level})`), prepare: p.prepare.map(s => s.name), notes: p.notes })), ...extra };
 
@@ -335,6 +350,7 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
       if(proof.blocking)return sourceRefusal(proof);
     }
   }
+  if(!scopeCurrent())return {status:"invalid_decision",errors:["native_spell_plan_owned_scope_changed"]};
   if (!actor.canUserModify(game.user,"update")) throw new Error("Actor ownership changed before apply");
   const states=CONFIG.DND5E.spellPreparationStates;
   for (const p of plans) {
