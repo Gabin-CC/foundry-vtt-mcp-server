@@ -58,5 +58,20 @@ test("offline compiler expands 13 paths, historical comparisons, reusable UI and
   assert.equal(m.paths[0].levels[0].ui[0].value,"[MCP TEST] synthetic-run artificer ui");
   assert.equal(m.paths[0].levels[1].ui[1].selector,"[data-level='2']");
   assert.equal(Object.hasOwn(m,"results"),false);
+  const partial=structuredClone(plan);
+  partial.manifest={...partial.manifest,selected_paths:["fighter"],level_limits:{fighter:3},source_mode:"native-declared",catalogue_revision:null};
+  partial.paths=partial.paths.filter(p=>p.key==="fighter");
+  partial.paths[0].levels=partial.paths[0].levels.slice(0,3);
+  assert.deepEqual(compilePrivatePlan(partial).paths[0].levels.map(l=>l.level),[1,2,3]);
+  const invalid=structuredClone(partial);invalid.manifest.level_limits={fighter:21};assert.throws(()=>compilePrivatePlan(invalid),/limit/);
+  const missing=structuredClone(partial);missing.paths[0].levels.pop();assert.throws(()=>compilePrivatePlan(missing));
+  const noMode=structuredClone(partial);delete noMode.manifest.source_mode;assert.throws(()=>compilePrivatePlan(noMode),/policy/);
   plan.paths[0].levels[0].acquire=[uid(99)];assert.throws(()=>compilePrivatePlan(plan));
+});
+
+test("preview must have observed zero native persistent database calls",async()=>{
+  const {assertZeroPreviewWrites}=await import("./character-qualification-stream.mjs");
+  assert.doesNotThrow(()=>assertZeroPreviewWrites({native_completion:{database_calls:0,requires_reconciliation:false}}));
+  for(const v of [{},{native_completion:{database_calls:1,requires_reconciliation:false}},{native_completion:{database_calls:0,requires_reconciliation:true}}])
+    assert.throws(()=>assertZeroPreviewWrites(v),/zero-write/);
 });

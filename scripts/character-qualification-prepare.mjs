@@ -1,5 +1,5 @@
 // Offline deterministic compiler. No browser, world, MCP, or invented decisions.
-import {fixtureName,validate,selectedKeys} from "./character-qualification-stream.mjs";
+import {fixtureName,validate,selectedKeys,pathCheckpointCount} from "./character-qualification-stream.mjs";
 import {CLASSES} from "./character-qualification-core.mjs";
 const obj=x=>x&&typeof x==="object"&&!Array.isArray(x);
 const copy=structuredClone;
@@ -32,7 +32,7 @@ export function compilePrivatePlan(plan){
   const m={...copy(plan.manifest),version:2,paths:[]};
   for(const key of selectedKeys(m)){
     const p=plan.paths.find(x=>x.key===key),cls=CLASSES.includes(key);
-    if(!p||!obj(p.build)||!Array.isArray(p.levels)||p.levels.length!==(cls?20:1))throw Error("Missing class or historical scenario plan");
+    if(!p||!obj(p.build)||!Array.isArray(p.levels)||p.levels.length!==pathCheckpointCount(m,key))throw Error("Missing class or historical scenario plan");
     const levels=[];
     for(const [i,l] of p.levels.entries()){
       const steps=[];

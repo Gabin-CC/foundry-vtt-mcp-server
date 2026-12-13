@@ -14,16 +14,31 @@ export function selectedKeys(m){
   if(!Array.isArray(m.selected_paths)||!m.selected_paths.length||m.selected_paths.some(k=>!keys.includes(k))||new Set(m.selected_paths).size!==m.selected_paths.length||!equal(m.selected_paths,keys.filter(k=>m.selected_paths.includes(k))))throw Error("Invalid explicit path selection");
   return m.selected_paths;
 }
+export function pathCheckpointCount(m,key){
+  const limits=m.level_limits??{};
+  const selected=selectedKeys(m);
+  if(!obj(limits)||Object.entries(limits).some(([k,n])=>!selected.includes(k)||!CLASSES.includes(k)||!Number.isInteger(n)||n<1||n>20))
+    throw Error("Invalid explicit class checkpoint limit");
+  return CLASSES.includes(key)?limits[key]??20:1;
+}
+export function qualificationSourceMode(m){
+  const mode=m.source_mode??"certified";
+  if(!["certified","native-declared"].includes(mode)||mode==="certified"&&!m.catalogue_revision||
+    mode==="native-declared"&&m.catalogue_revision!==null&&(typeof m.catalogue_revision!=="string"||!m.catalogue_revision))
+    throw Error("Explicit qualification source policy required");
+  return mode;
+}
 export function fixtureName(m,key,side){return "[MCP TEST] "+m.run_id+" "+key+" "+side;}
 export function validate(m){
   if(m?.version!==2||!(/^[a-z0-9-]{8,32}$/.test(m.run_id??""))||!(/^[a-f0-9]{40}$/.test(m.candidate_sha??""))||!(/^[a-f0-9]{40}$/.test(m.checkout_sha??""))||
      !m.world_id||!m.title?.startsWith("[MCP TEST] ")||!/^http:\/\/127\.0\.0\.1:[1-9]\d{1,4}$/.test(m.origin??"")||new URL(m.origin).port==="30000"||
-     !ID.test(m.ui_user_id??"")||!ID.test(m.mcp_user_id??"")||m.ui_user_id===m.mcp_user_id||!m.catalogue_revision||
+     !ID.test(m.ui_user_id??"")||!ID.test(m.mcp_user_id??"")||m.ui_user_id===m.mcp_user_id||
      !Array.isArray(m.approved_items)||m.approved_items.some(u=>!UUID.test(u))||new Set(m.approved_items).size!==m.approved_items.length||!Array.isArray(m.paths)||!equal(m.paths.map(p=>p.key),selectedKeys(m)))throw Error("Invalid private qualification manifest");
+  qualificationSourceMode(m);
   const historical=new Set();
   for(const p of m.paths){
     const cls=CLASSES.includes(p.key);
-    if(!Array.isArray(p.levels)||p.levels.length!==(cls?20:1))throw Error("Invalid path cardinality");
+    if(!Array.isArray(p.levels)||p.levels.length!==pathCheckpointCount(m,p.key))throw Error("Invalid path cardinality");
     if(!cls){if(!ID.test(p.history?.actor_id??"")||historical.has(p.history.actor_id)||!Array.isArray(p.history.evidence)||!p.history.evidence.length)throw Error("Missing distinct historical evidence");historical.add(p.history.actor_id);}
     for(const [i,l] of p.levels.entries()){
       if(!Number.isInteger(l.level)||l.level<1||l.level>20||cls&&l.level!==i+1||
@@ -88,6 +103,11 @@ export function verifyCheckpoint(row,input){
   if(a.prepared.level!==input.level||b.prepared.level!==input.level)return {key:row.key,status:"FAIL",reasons:["checkpoint_level_mismatch"]};
   return checkRow({...row,oracle:b},{actual:a.prepared,reference:b.prepared,actualDocs:input.actualDocs,referenceDocs:input.referenceDocs,audit:input.audit,comparison:input.comparison,unchanged:input.unchanged,historyDocs:input.historyDocs,historyObserved:input.historyObserved});
 }
-export function canonical(raw,catalogue,sources){
-  return documents(raw,catalogue,sources);
+export function canonical(raw,catalogue,sources,options){
+  return documents(raw,catalogue,sources,options);
+}
+export function assertZeroPreviewWrites(preview){
+  const o=preview?.native_completion;
+  if(o?.database_calls!==0||o.requires_reconciliation!==false)
+    throw Error("Native preview zero-write observer unavailable");
 }

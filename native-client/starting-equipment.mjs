@@ -1,4 +1,21 @@
-import {assertRuntimeSource} from "./source-policy.mjs";
+import {assertRuntimeSource,checkRuntimeSource,nativeSourcePolicyMetadata} from "./source-policy.mjs";
+import {canonicalRef} from "./rules-admission.mjs";
+
+// A native template may reference the publisher PHB equipment pack. D&D5e
+// 6.1.0 registers its own equipment24 redirect when the PHB module is inactive.
+// Follow ONLY that exact installed registry entry, in ordinary mode, for a
+// link supplied by the native template (not a caller-chosen UUID or alias).
+// Admit the resolved document itself, never the missing publisher document.
+export function nativeEquipmentLinkMatches(link,doc){
+  if(typeof link!=="string"||!doc)return false;
+  if(nativeSourcePolicyMetadata().mode!=="native-declared"||
+     !/^Compendium\.dnd-players-handbook\.equipment\.Item\.[A-Za-z0-9]{16}$/.test(link))
+    return doc.uuid===link;
+  const target=canonicalRef(link);
+  if(target===link)return doc.uuid===link;
+  if(globalThis.game?.modules?.get?.("dnd-players-handbook")?.active===true)return false;
+  return doc.uuid===target;
+}
 // Read-only projection of the native StartingEquipmentTemplate (dnd5e 6.1.0).
 // dnd5e 6.1.0 provides equipment data and native document lifecycle, not a complete acquisition dialog.
 // This adapter validates selections against that model; native Item.createWithContents and document writes perform acquisition.
@@ -13,7 +30,7 @@ export async function startingEquipmentOptions(docs, { resolve = uuid => fromUui
       if (e.type === "linked") {
         let linked;
         try { linked = await resolve(e.key); } catch { /* do not expose inaccessible references */ }
-        if (linked?.testUserPermission(user, "OBSERVER")) {
+        if (linked?.testUserPermission(user, "OBSERVER") && nativeEquipmentLinkMatches(e.key,linked)) {
           row.uuid = linked.uuid; row.name = linked.name;
         } else row.unavailable = true;
       } else if (e.key !== undefined) row.key = e.key;
@@ -113,17 +130,23 @@ export async function planStartingEquipment(docs, actor, choices, {
       if (e.type === "currency") { addCurrency(e.key, n); return; }
       if (e.type === "linked") {
         const item = await resolve(e.key);
-        if (!readablePhysical(item, user) || item.uuid !== e.key) error("Required native equipment document unavailable");
-        await assertRuntimeSource(item,e.key,user,"equipment",item.type);
+        if (!readablePhysical(item, user) || !nativeEquipmentLinkMatches(e.key,item)) error("Required native equipment document unavailable");
+        await assertRuntimeSource(item,item.uuid,user,"equipment",item.type);
+        if(!nativeEquipmentLinkMatches(e.key,item))error("Native equipment link changed");
         if (e.requiresProficiency && !proficient(item)) error("Required equipment proficiency not satisfied");
         selected.push({ uuid: item.uuid, count: n, source: source.uuid }); return;
       }
       const options = [];
       for (const uuid of new Set(categoryIds(e, config).filter(Boolean))) {
-        const item = await resolve(uuid);
-        if (readablePhysical(item,user) && item.uuid===uuid) await assertRuntimeSource(item,uuid,user,"equipment",item.type);
+        let item;
+        try { item = await resolve(uuid); } catch { continue; }
         if (!readablePhysical(item, user) || item.uuid !== uuid || !matchesCategory(e, item, config) ||
             (e.requiresProficiency && !proficient(item))) continue;
+        // A denied alternative cannot block all the other native options.
+        // Mandatory linked grants still fail closed, and selected equipment
+        // is independently revalidated during native document preparation.
+        const evidence = await checkRuntimeSource(item,uuid,user,"equipment",item.type);
+        if (evidence.blocking) continue;
         options.push({ uuid, name: item.name });
       }
       if (!options.length) error("No readable native base items for equipment category");

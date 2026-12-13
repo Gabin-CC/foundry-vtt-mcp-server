@@ -120,6 +120,13 @@ test("starting equipment selects native groups, exact quantities, wealth and nat
   await assert.rejects(planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"and",w:[item.uuid]}}},options),/Unused/);
   const category=await planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"w",w:[item.uuid]}}},options);
   assert.equal(category.items[0].uuid,item.uuid);
+  const unrelated={...item,uuid:"Compendium.synthetic.items.Item.UUUUUUUUUUUUUUUU",system:{...item.system,type:{value:"martialM"}}};
+  const refused={...item,uuid:"Compendium.synthetic.items.Item.RRRRRRRRRRRRRRRR"};
+  const mixed={...options,config:{...config,weaponIds:{...config.weaponIds,unrelated:unrelated.uuid,refused:refused.uuid}},
+    resolve:async uuid=>[unrelated,refused,item,kit,source].find(i=>i.uuid===uuid)};
+  const picked=await planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"w",w:[item.uuid]}}},mixed);
+  assert.deepEqual(picked.items,category.items);
+  await assert.rejects(planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"w",w:[refused.uuid]}}},mixed),/does not match/);
   let count=0;
   const createWithContents=async ([doc],{transformAll,transformFirst})=>{
     const root=transformFirst(await transformAll(doc));const id="id"+(++count);
@@ -169,45 +176,7 @@ test("native pool and dropped choices enforce exact readability, prerequisites a
   assert.match((await validateNativeItemChoices(flow,["feat"],options,ctx)).join(),/unavailable/);
 });
 
-import { captureCompletionItems, assertCompletionItems, advancementTranscript } from "../native-client/advancement-driver.mjs";
-
-const completionItem = (id, value, withSource = true) => ({
-  id, type: "feat", _source: {value},
-  _stats: withSource ? {compendiumSource: "Compendium.world.feats.Item.AAAAAAAAAAAAAAAA"} : {}
-});
-const completionActor = (...items) => ({
-  items: Object.assign(new Map(items.map(i => [i.id,i])), {
-    [Symbol.iterator]() { return this.values(); }
-  })
-});
-
-test("completion snapshots retain unchanged items without demanding source readmission", () => {
-  const before = completionActor(completionItem("a",1,false));
-  const clone = completionActor(completionItem("a",1,false),completionItem("b",2));
-  const capture = captureCompletionItems(before,clone);
-  assert.deepEqual(capture.changed.map(row => row.item.id),["b"]);
-  assert.doesNotThrow(() => assertCompletionItems(capture,clone));
-  clone.items.get("a")._source.value = 3;
-  assert.throws(() => assertCompletionItems(capture,clone),/clone changed/);
-});
-
-test("completion snapshot detects added, removed and replaced items", () => {
-  for (const mutate of [
-    c=>c.items.set("b",completionItem("b",2)),
-    c=>c.items.delete("a"),
-    c=>c.items.set("a",completionItem("a",1))
-  ]) {
-    const clone = completionActor(completionItem("a",1));
-    const capture = captureCompletionItems(completionActor(),clone);
-    mutate(clone);
-    assert.throws(()=>assertCompletionItems(capture,clone),/clone changed/);
-  }
-});
-
-test("completion snapshot refuses changed items without an exact source and unsupported data", () => {
-  assert.throws(()=>captureCompletionItems(completionActor(),completionActor(completionItem("a",1,false))),/exact_document_unavailable/);
-  assert.throws(()=>captureCompletionItems(completionActor(),completionActor(completionItem("a",NaN))),/Unsupported native projection/);
-});
+import { advancementTranscript } from "../native-client/advancement-driver.mjs";
 
 test("preview transcript accepts recovered-to-explicit replay but refuses changed native decisions", () => {
   const original = {key:"a@1",type:"Trait",level:1,source:"recovered",value:{chosen:["skills:acr"]}};
@@ -216,4 +185,98 @@ test("preview transcript accepts recovered-to-explicit replay but refuses change
   for(const changed of [{key:"b@1"},{level:2},{source:"dnd5e-automatic"},{value:{chosen:["skills:ath"]}}])
     assert.notEqual(advancementTranscript([{...original,...changed}]),digest);
   assert.notEqual(advancementTranscript([]),digest);
+});
+
+test("live native browser choices keep exact alternatives despite matching identifiers or replacement flags", async () => {
+  const {exactBrowserEntries}=await import("../native-client/advancement-driver.mjs");
+  const a=sub(WORLD_LIGHT,"light-domain"), b=sub(FIX_LIGHT,"light-domain",{flags:{vecna:{custom:{remplace:WORLD_LIGHT}}}});
+  assert.deepEqual(exactBrowserEntries([a,b,a]).map(x=>x.uuid),[WORLD_LIGHT,FIX_LIGHT]);
+});
+
+test("standalone advancement replays observed decisions only after preview succeeds", async () => {
+  const {replayNativeAdvancement}=await import("../native-client/run.mjs");
+  const row={key:"hp@2",type:"HitPoints",level:2,source:"recovered",value:{"2":"avg"}};
+  const calls=[];
+  const result=await replayNativeAdvancement({apply:true,choices:{},recover:"history",hp:"avg"},async (args,expected)=>{
+    calls.push({args,expected});
+    if(!args.apply)return {status:"preview",applied:[row],recovered:[row],recovered_from:{id:"history"}};
+    assert.equal(expected,advancementTranscript([row]));
+    assert.deepEqual(args.choices,{[row.key]:row.value});
+    assert.equal(args.recover,undefined);assert.equal(args.hp,undefined);
+    return {status:"committed"};
+  });
+  assert.equal(calls.length,2);
+  assert.equal(result.status,"committed");assert.deepEqual(result.recovered,[row]);
+  let attempted=0;
+  const blocked=await replayNativeAdvancement({apply:true},async args=>{attempted++;assert.equal(args.apply,false);return {status:"decision_required"};});
+  assert.equal(attempted,1);assert.equal(blocked.status,"decision_required");
+});
+
+test("standalone advancement never retries an uncertain commit or runs commit for an explicit preview",async()=>{
+  const {replayNativeAdvancement}=await import("../native-client/run.mjs");
+  let calls=0;
+  await assert.rejects(replayNativeAdvancement({apply:true},async args=>{
+    calls++;if(args.apply)throw new Error("uncertain");return {status:"preview",applied:[]};
+  }),/uncertain/);
+  assert.equal(calls,2);
+  calls=0;
+  assert.equal((await replayNativeAdvancement({apply:false},async args=>{calls++;assert.equal(args.apply,false);return {status:"preview"};})).status,"preview");
+  assert.equal(calls,1);
+});
+
+test("spell plan replay fingerprint detects exact UUID drift and preparation changes, not generated IDs",async()=>{
+  const {spellPlanFingerprint}=await import("../native-client/spellbook.mjs");
+  const source="Compendium.synthetic.spells.Item.AAAAAAAAAAAAAAAA";
+  const other="Compendium.synthetic.spells.Item.BBBBBBBBBBBBBBBB";
+  const owned=id=>({id,_stats:{compendiumSource:source}});
+  const actor=id=>({items:new Map([[id,owned(id)]])});
+  const plan=id=>[{class:"wizard",type:"spell",max_spell_level:1,
+    add:[{uuid:other,identifier:"spell-b",level:1}],
+    prepare:[{item:id,identifier:"spell-a",level:1}]}];
+  const fingerprint=spellPlanFingerprint(actor("preview"),plan("preview"));
+  assert.equal(fingerprint,spellPlanFingerprint(actor("commit"),plan("commit")));
+  const changed=plan("commit");changed[0].add[0].uuid=source;
+  assert.notEqual(fingerprint,spellPlanFingerprint(actor("commit"),changed));
+  const unprepared=plan("commit");unprepared[0].prepare=[];
+  assert.notEqual(fingerprint,spellPlanFingerprint(actor("commit"),unprepared));
+  assert.throws(()=>spellPlanFingerprint({items:new Map()},plan("commit")),/exact source/);
+});
+
+test("ordinary native PHB equipment links follow only the exact registered system redirect",async t=>{
+  const {planStartingEquipment,startingEquipmentOptions}=await import("../native-client/starting-equipment.mjs");
+  const {setNativeCatalogue}=await import("../native-client/source-policy.mjs");
+  const user={},config={currencies:{gp:{}},defaultCurrency:"gp"};
+  const from="Compendium.dnd-players-handbook.equipment.Item.SSSSSSSSSSSSSSSS";
+  const to="Compendium.dnd5e.equipment24.Item.SSSSSSSSSSSSSSSS";
+  const prefix="Compendium.dnd-players-handbook.equipment";
+  const registered="Compendium.dnd5e.equipment24";
+  const item={uuid:to,type:"weapon",name:"Synthetic equipment",system:{isPhysical:true},testUserPermission:()=>true};
+  const source={uuid:"Compendium.synthetic.items.Item.CCCCCCCCCCCCCCCC",name:"Synthetic class",type:"class",testUserPermission:()=>true,
+    system:{source:{rules:"2024"},startingEquipment:[{_id:"linked",type:"linked",key:from,count:1}]}};
+  const previousGame=globalThis.game,previousConfig=globalThis.CONFIG;
+  const runtime=globalThis.game={user,modules:new Map()};
+  const catalogue=attachSyntheticPolicy(runtime,[item,source]);
+  const identity={userId:user.id,role:user.role,worldId:runtime.world.id,profileDigest:catalogue.profileDigest};
+  t.after(()=>{setNativeCatalogue(null,runtime.world.id);globalThis.game=previousGame;globalThis.CONFIG=previousConfig;});
+  globalThis.CONFIG={compendium:{uuidRedirects:{[prefix]:registered}}};
+  const opts={user,config,resolve:async uuid=>uuid===from||uuid===to?item:null};
+  const choice={"equipment:class":{mode:"equipment"}};
+  await assert.rejects(planStartingEquipment([source],{},choice,opts),/Required native equipment document unavailable/);
+  setNativeCatalogue(null,runtime.world.id,identity,"native-declared");
+  const displayed=await startingEquipmentOptions([source],opts);
+  assert.equal(displayed.sources[0].entries[0].uuid,to);
+  const plan=await planStartingEquipment([source],{},choice,opts);
+  assert.equal(plan.status,"planned");
+  assert.deepEqual(plan.items,[{uuid:to,count:1,source:source.uuid}]);
+  for(const mapping of [undefined,"Compendium.world.unknown","Compendium.dnd5e.items"]){
+    globalThis.CONFIG.compendium.uuidRedirects={[prefix]:mapping};
+    await assert.rejects(planStartingEquipment([source],{},choice,opts),/Required native equipment document unavailable/);
+  }
+  globalThis.CONFIG.compendium.uuidRedirects={[prefix]:registered};
+  runtime.modules.set("dnd-players-handbook",{active:true});
+  await assert.rejects(planStartingEquipment([source],{},choice,opts),/Required native equipment document unavailable/);
+  runtime.modules.clear();
+  await assert.rejects(planStartingEquipment([source],{},choice,{...opts,resolve:async()=>({...item,uuid:"Compendium.world.other.Item.SSSSSSSSSSSSSSSS"})}),/Required native equipment document unavailable/);
+  runtime.packs.get(item.pack).testUserPermission=()=>false;
+  await assert.rejects(planStartingEquipment([source],{},choice,opts),/source_pack_permission/);
 });

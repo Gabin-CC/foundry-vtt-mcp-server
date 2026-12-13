@@ -1,12 +1,33 @@
 import {refusal,issue} from "./rules-admission.mjs";
 import {runtimeAdmissionReport as admitDocument,runtimeOwnedReport as admitOwned,assertRuntimeSource} from "./source-policy.mjs";
 import {report,STATUS} from "./rules-compliance.mjs";
-import { AdvancementSession, installAdvancementDriver } from "./advancement-driver.mjs";
-import { recoverDecision, recoverySource } from "./recovery.mjs";
+import { AdvancementSession, installAdvancementDriver, advancementTranscript } from "./advancement-driver.mjs";
+import { recoveryAssessment, recoverySource } from "./recovery.mjs";
 import { classProgressPreflight } from "./rules-preflight.mjs";
 import {sourceDeclaration,sourceRefusal} from "./source-policy.mjs";
 
-export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level, choices, apply, recover, hp }) {
+// A mutating request first runs the very same manager as a read-only preview.
+// The second stage repeats all source and permission preflight checks. No
+// recovery inference is executed again and an uncertain mutation is not retried.
+export async function replayNativeAdvancement(args, runStage) {
+  if (!args.apply) return runStage(args);
+  const preview = await runStage({...args, apply:false});
+  if (preview.status !== "preview") return preview;
+  let transcript;
+  try { transcript = advancementTranscript(preview.applied); }
+  catch { return {status:"invalid_decision",errors:["native_preview_transcript_unsupported"]}; }
+  const choices = {...args.choices};
+  for (const row of preview.applied) if (row.source === "recovered") choices[row.key] = row.value;
+  const result = await runStage({...args, choices, recover:undefined, hp:undefined}, transcript);
+  return {...result, ...(preview.recovered ? {recovered:preview.recovered} : {}),
+    ...(preview.recovered_from ? {recovered_from:preview.recovered_from} : {})};
+}
+
+export async function runNativeAdvancement(args) {
+  return replayNativeAdvancement(args, runAdvancementStage);
+}
+
+async function runAdvancementStage({ actorId, itemId, sourceUuid, level, choices, apply, recover, hp }, expectedTranscript = null) {
   const { user } = game;
   const actor = game.actors.get(actorId);
   if (!actor || !actor.canUserModify(user, "update")) throw new Error("Actor ownership required");
@@ -67,8 +88,8 @@ export async function runNativeAdvancement({ actorId, itemId, sourceUuid, level,
   // hit point mode (hp), after the same checks as a decision (native-client/recovery.mjs).
   if (recover === actorId) throw new Error("choices_from must be another character");
   const record = recoverySource(recover);
-  const answer = record || hp ? step => recoverDecision(step, record, { hp }) : null;
-  const session = new AdvancementSession({actor, decisions: choices, commit: apply, recover: answer});
+  const answer = record || hp ? step => recoveryAssessment(step, record, { hp }) : null;
+  const session = new AdvancementSession({actor, decisions: choices, commit: apply, recover: answer, expectedTranscript});
   // Start the manager on its native actor clone. A sheet drop without any steps could write directly.
   const result = await session.run(() => manager.render(true));
   const recovered = (result.applied ?? []).filter(a => a.source === "recovered");

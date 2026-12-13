@@ -1,11 +1,11 @@
 import { operationHistory } from "./rules-history.mjs";
 import { choiceAdmission } from "./rules-choice.mjs";
 import { report } from "./rules-compliance.mjs";
-import {checkRuntimeSource,sourceRefusal,nativeSourcePolicyMetadata} from "./source-policy.mjs";
+import {checkRuntimeSource,exactOwnedRef,sourceRefusal,sourceDeclaration,runtimeSpellCandidate,checkSpellDiscovery,nativeSourcePolicyMetadata} from "./source-policy.mjs";
 import {registerCompletionProof} from "./native-completion-provenance.mjs";
 import {prepareCompletionItemChecks} from "./completion-item-integrity.mjs";
-import {nativeValueDigest} from "./native-projection-values.mjs";
 export {captureCompletionItems,assertCompletionItems} from "./completion-item-integrity.mjs";
+import {nativeValueDigest} from "./native-projection-values.mjs";
 // Drive dnd5e's own AdvancementManager without a user interface.
 // - Steps, options, validation, application and the final write are dnd5e's.
 // - Options shown to the AI come from the same sources as dnd5e's screens: each flow's own context, the
@@ -50,9 +50,15 @@ export async function validateNativeItemChoices(flow, selected, offered, {resolv
 async function readableOptions(options) {
   const result=[];
   for(const option of options) {
-    const doc=await fromUuid(option.uuid);
-    if(doc?.uuid===option.uuid && doc.testUserPermission(game.user,"OBSERVER"))
-      result.push({...option,...(doc.type==="feat" ? {repeatable:doc.system.prerequisites?.repeatable===true}: {})});
+    let doc;
+    try { doc=await fromUuid(option.uuid); } catch { continue; }
+    if (!doc || sourceDeclaration(doc,option.uuid,game.user).blocking) continue;
+    // The discovery policy from B applies even when a spell is offered by
+    // ItemChoice/ItemGrant rather than the separate spellbook.
+    if (doc.type==="spell" && (!runtimeSpellCandidate(option.uuid) ||
+      (await checkSpellDiscovery(doc,option.uuid,game.user)).blocking)) continue;
+    result.push({...option,source:doc.system?.source?.book??null,rules:doc._source?.system?.source?.rules,
+      ...(doc.type==="feat" ? {repeatable:doc.system.prerequisites?.repeatable===true}: {})});
   }
   return result;
 }
@@ -153,7 +159,7 @@ export class AdvancementSession {
     const flow = step.flow;
     const key = stepKey(step, this.keys);
     const hasDecision = this.decisions.has(key);
-    let value, source = hasDecision ? "decision" : "dnd5e-automatic";
+    let value, recoveryHistory, source = hasDecision ? "decision" : "dnd5e-automatic";
     if (hasDecision) {
       value = this.decisions.get(key);
       const description = { ...(await describeStep(step)), key };
@@ -218,9 +224,10 @@ export class AdvancementSession {
         const description = { ...(await describeStep(step)), key };
         const recovered = this.recover && !step.error ? await this.recover(description) : undefined;
         if (recovered !== undefined) {
-          const errors = await validateDecision(step, recovered, description);
-          if (errors.length) description.recovery_refused = { decision: recovered, errors };
-          else { value = recovered; source = "recovered"; }
+          const errors = await validateDecision(step, recovered.value, description);
+          if (errors.length) description.recovery_refused = { decision: recovered.value, errors, history:recovered.history };
+          else if (recovered.auto === true) { value = recovered.value; source = "recovered"; recoveryHistory=recovered.history; }
+          else description.recovery_suggestion = {decision:recovered.value,history:recovered.history};
         }
         if (value === false || value === undefined) {
           this.resolve({ status: "decision_required", step: description, applied: this.applied });
@@ -247,7 +254,7 @@ export class AdvancementSession {
       return value;
     };   // this flow instance only
     this.applied.push({ key, type: flow.advancement.constructor.typeName, level: flow.level,
-      item: flow.item?.name, source, value, history:operationHistory(source), ...(findings.length?{compliance:report(findings)}:{}) });
+      item: flow.item?.name, source, value, history:recoveryHistory??operationHistory(source), ...(findings.length?{compliance:report(findings)}:{}) });
     this.allowed.add(step);
     manager.render(true);
   }
@@ -387,6 +394,12 @@ export async function preferredEntries(found, grants = grantsNatively) {
   return { kept: [...kept.values()], superseded };
 }
 
+// Native browser results identify actual alternatives by exact UUID. Names,
+ // identifiers and unreviewed replacement flags are not equivalence proofs.
+export function exactBrowserEntries(found) {
+  return [...new Map(found.filter(e=>typeof e.uuid==="string" && e.uuid).map(e=>[e.uuid,e])).values()].map(entry);
+}
+
 const entry = e => ({ uuid: e.uuid, name: e.name, source: e.system?.source?.book || null,
   rules: e.system?.source?.rules || null, pack: e.uuid?.startsWith("Compendium.") ? e.uuid.split(".").slice(1, 3).join(".") : null });
 
@@ -423,10 +436,10 @@ export async function describeStep(step) {
   const type = adv.constructor.typeName;
   const config = adv.toObject().configuration;
   const d = {
-    key: stepKey(step), type, level: flow.level, character_level: step.level ?? null, class_level: step.class?.level ?? null,
+    key: stepKey(step), advancement_id:adv.id, type, level: flow.level, character_level: step.level ?? null, class_level: step.class?.level ?? null,
     item: { name: flow.item?.name, type: flow.item?.type, identifier: flow.item?.identifier,
       classIdentifier: flow.item?.system?.classIdentifier ?? undefined,
-      source: flow.item?._stats?.compendiumSource ?? flow.item?.flags?.dnd5e?.sourceId ?? null },
+      source: exactOwnedRef(flow.item) },
     origin: originOf(flow.item),
     title: adv.titleForLevel?.(flow.level) ?? adv.title, hint: adv.hint || undefined,
     error: step.error?.message
@@ -463,9 +476,7 @@ export async function describeStep(step) {
         d.allow_other_compendium_items = !!config.allowDrops;
         if (config.allowDrops) {
           const browse = await captureBrowse(flow);
-          const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
-          const found = await readableOptions(resolved.kept.map(entry));
-          if (resolved.superseded.length) d.superseded = resolved.superseded;
+          const found = await readableOptions(exactBrowserEntries(browse ? await browserResults(browse) : []));
           d.compendium_limit = browse?.selection?.max ?? null;
           // The browser filters spell lists by identifier, while the advancement's own check (used when an item is
           // dropped) requires the exact document on a registered spell list: keep only what dnd5e itself accepts.
@@ -502,9 +513,7 @@ export async function describeStep(step) {
         break;
       case "Subclass": {
         const browse = await captureBrowse(flow);
-        const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
-        d.options = await readableOptions(resolved.kept.map(entry));
-        if (resolved.superseded.length) d.superseded = resolved.superseded;
+        d.options = await readableOptions(exactBrowserEntries(browse ? await browserResults(browse) : []));
         // A subclass document without any ItemGrant gives nothing at subclass levels (importer-only content): say so.
         for (const option of d.options) {
           const doc = await fromUuid(option.uuid);
@@ -523,9 +532,7 @@ export async function describeStep(step) {
             can_improve: adv.canImprove(k) && !adv.configuration.locked.has(k) }]));
         if (adv.allowFeat) {
           const browse = await captureBrowse(flow);
-          const resolved = await preferredEntries(browse ? await browserResults(browse) : []);
-          d.feats = await readableOptions(resolved.kept.map(entry));
-          if (resolved.superseded.length) d.superseded = resolved.superseded;
+          d.feats = await readableOptions(exactBrowserEntries(browse ? await browserResults(browse) : []));
           // Feats the actor already has (same source document or identifier).
           const ownedSources = new Set(adv.actor.items.map(i => i._stats?.compendiumSource).filter(Boolean));
           const ownedIds = new Set(adv.actor.items.filter(i => i.type === "feat").map(i => i.system?.identifier).filter(Boolean));

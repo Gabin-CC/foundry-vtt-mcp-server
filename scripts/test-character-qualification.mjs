@@ -67,3 +67,23 @@ test("missing prepared values are not defaulted to zero; exact native values ret
   assert.equal(prepared(sheet,{items:[]}).hp_max,12);
   delete sheet.abilities.str.save;assert.throws(()=>prepared(sheet,{items:[]}));
 });
+
+test("declared parity requires exact current raw source, 2024 and the four spell books, never certifies content",()=>{
+  const a={type:"character",items:[{_id:"aaaaaaaaaaaaaaaa",type:"class",_stats:{compendiumSource:uuid},
+    system:{identifier:"fighter",levels:1,source:{rules:"2024"},advancement:[{_id:"synthetic",type:"HitPoints",level:1,value:{1:"max"}}]}}]};
+  const raw={_id:"abcdefghijklmnop",type:"class",system:{identifier:"fighter",source:{rules:"2024"}}};
+  const sourceMode="native-declared",sources=new Map([[uuid,raw]]);
+  assert.deepEqual(documents(a,null,sources,{sourceMode}),[doc]);
+  assert.throws(()=>documents(a,null,sources)); // certified default cannot silently fall back
+  assert.throws(()=>documents(a,null,new Map(),{sourceMode}),/mismatch/);
+  const conflict=structuredClone(a);conflict.items[0].flags={dnd5e:{sourceId:"Compendium.synthetic.classes.Item.XXXXXXXXXXXXXXXX"}};
+  assert.throws(()=>documents(conflict,null,sources,{sourceMode}),/embedded source/);
+  const spellUuid="Compendium.synthetic.spells.Item.SSSSSSSSSSSSSSSS";
+  const spell={_id:"bbbbbbbbbbbbbbbb",type:"spell",_stats:{compendiumSource:spellUuid},system:{identifier:"spell",level:1,source:{rules:"2024",book:"XPHB"},prepared:1,method:"spell"}};
+  a.items.push(spell);
+  const rawSpell={_id:spellUuid.split(".").at(-1),type:"spell",system:{identifier:"spell",level:1,source:{rules:"2024",book:"XPHB"}}};
+  sources.set(spellUuid,rawSpell);
+  assert.equal(documents(a,null,sources,{sourceMode}).length,2);
+  rawSpell.system.source.book="WoW";
+  assert.throws(()=>documents(a,null,sources,{sourceMode}),/spell declaration/);
+});

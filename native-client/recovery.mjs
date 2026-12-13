@@ -13,6 +13,8 @@
 // - surplus item choices and recorded replacements are left to the player, never assigned by listing order.
 //   The existing recovered marker does not itself certify the historical provenance of an inferred choice.
 
+import {exactOwnedRef} from "./source-policy.mjs";
+
 const slug = s => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
   .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // dnd5e drops "of"/"the" from some identifiers (circle-land vs circle-of-the-land): compare without them, and without
@@ -57,12 +59,12 @@ function sheetTraits(source) {
 /** Index of what the source character recorded. */
 export function recordFrom(source) {
   const advancements = [];
-  const items = new Map();
+  const items = new Map(), itemRefs = new Map();
   for (const item of source.items) {
     const names = sourceNamesOf(item);
-    items.set(item.id, names);
+    items.set(item.id, names); itemRefs.set(item.id, exactOwnedRef(item));
     for (const adv of item.system?.advancement?.values?.() ?? []) {
-      advancements.push({ itemType: item.type, names, classId: item.system?.classIdentifier ?? null,
+      advancements.push({ sourceUuid:exactOwnedRef(item), advancementId:adv.id??adv._id??null, itemType: item.type, names, classId: item.system?.classIdentifier ?? null,
         type: adv.constructor.typeName, level: adv.level ?? null, mode: adv.configuration?.mode ?? null,
         value: adv.value?.toObject?.() ?? adv.value ?? {} });
     }
@@ -84,7 +86,7 @@ export function recordFrom(source) {
     prepared: s.system.prepared, classId: s.system.classIdentifier ?? null, ability: s.system.ability || null,
     kind: String(s.system.sourceItem ?? "").split(":")[0] }));
   const subclasses = source.itemTypes.subclass.map(s => ({ classId: s.system.classIdentifier, names: sourceNamesOf(s) }));
-  return { id: source.id, name: source.name, advancements, items, ownedByType, feats, originFeats, spells, subclasses, sheet: sheetTraits(source) };
+  return { id: source.id, name: source.name, advancements, items, itemRefs, ownedByType, feats, originFeats, spells, subclasses, sheet: sheetTraits(source) };
 }
 
 const optionNames = option => {
@@ -275,6 +277,93 @@ export function recoverSpellbook(decision, record) {
   const picks = [...new Set(decision.options.filter(o => names.has(loose(o.identifier)) || names.has(loose(o.name)))
     .map(o => o.identifier))];
   return picks.length === decision.count ? picks : undefined;
+}
+
+// Exact historical evidence is deliberately narrower than a plausible
+// reconstruction. No name, translated label, edition-stripped identifier,
+// sheet proficiency, or final spell inventory may silently become a choice.
+function exactRecordedChoice(step, record) {
+  if (!record || !step.item?.source || !step.advancement_id) return undefined;
+  const matches = record.advancements.filter(a=>a.sourceUuid===step.item.source &&
+    a.advancementId===step.advancement_id && a.type===step.type && a.itemType===step.item.type);
+  if(matches.length!==1)return undefined;
+  const a=matches[0], v=a.value??{};
+  const sameLevel=a.level===step.level;
+  const refs = (mapping, options) => {
+    if(!mapping || typeof mapping!=="object" || Array.isArray(mapping))return undefined;
+    const pairs=Object.entries(mapping);
+    if(pairs.some(([id,uuid])=>typeof uuid!=="string" || record.itemRefs?.get(id)!==uuid ||
+      !options.some(o=>o.uuid===uuid&&!o.unavailable)))return undefined;
+    return pairs.map(([,uuid])=>uuid);
+  };
+  const ability = decision => {
+    if((step.spell_abilities??[]).length>1){
+      if(!step.spell_abilities.includes(v.ability))return undefined;
+      decision.ability=v.ability;
+    }
+    return decision;
+  };
+  switch(step.type){
+    case "HitPoints": {
+      if(!Object.hasOwn(v,step.level))return undefined;
+      const n=v[step.level];
+      return n==="avg"?{[step.level]:"avg"}:n==="max"?{[step.level]:step.faces}:
+        Number.isInteger(n)?{[step.level]:n}:undefined;
+    }
+    case "Trait": {
+      if(!sameLevel||a.mode!==step.mode||!Array.isArray(v.chosen))return undefined;
+      const result=fillGroups(step,k=>v.chosen.includes(k),{exact:true});
+      return result?.chosen.every(k=>v.chosen.includes(k))?result:undefined;
+    }
+    case "Size": return sameLevel&&step.sizes?.includes(v.size)?{size:v.size}:undefined;
+    case "ItemChoice": {
+      if(v.replaced?.[step.level]||!Object.hasOwn(v.added??{},step.level))return undefined;
+      const selected=refs(v.added[step.level],[...(step.pool??[]),...(step.compendium??[])].filter(o=>!o.owned));
+      return selected?.length===step.count?ability({selected}):undefined;
+    }
+    case "ItemGrant": {
+      if(!sameLevel)return undefined;
+      const selected=refs(v.added,step.items??[]);
+      return selected&&(step.items??[]).every(o=>o.optional||selected.includes(o.uuid))?ability({selected}):undefined;
+    }
+    case "AbilityScoreImprovement": {
+      if(!sameLevel)return undefined;
+      if(v.type==="asi"&&v.assignments&&typeof v.assignments==="object"){
+        const assignments={};
+        for(const [k,n] of Object.entries(v.assignments)){
+          if(!Number.isInteger(n))return undefined;
+          const chosen=n-(step.fixed?.[k]??0);
+          if(chosen>0)assignments[k]=chosen;
+        }
+        return Object.keys(assignments).length?{type:"asi",assignments}:undefined;
+      }
+      if(v.type==="feat"){
+        const selected=refs(v.feat,(step.feats??[]).filter(o=>!o.owned));
+        return selected?.length===1?{type:"feat",uuid:selected[0]}:undefined;
+      }
+      return undefined;
+    }
+    default:return undefined;
+  }
+}
+
+// Only exact recorded choices or a caller-selected current HP policy may
+// be applied automatically. Inference is returned to the user for confirmation.
+export function recoveryAssessment(step, record, {hp}={}) {
+  const exact=exactRecordedChoice(step,record);
+  if(exact!==undefined)return {value:exact,auto:true,history:{provenance:"RECORDED",scope:"exact_source_advancement_level_choice",historical_fidelity:"UNPROVEN"}};
+  if(step.type==="HitPoints" && ["avg","max"].includes(hp))
+    return {value:{[step.level]:hp==="avg"?"avg":step.faces},auto:true,
+      history:{provenance:"USER_SELECTED",scope:"current_hp_policy",historical_fidelity:"UNPROVEN"}};
+  const candidate=record?recoverDecision(step,record):undefined;
+  return candidate===undefined?undefined:{value:candidate,auto:false,
+    history:{provenance:"INFERRED",scope:"historical_candidate_requires_confirmation",historical_fidelity:"UNPROVEN"}};
+}
+
+export function spellbookRecoverySuggestion(decision,record) {
+  const candidate=recoverSpellbook(decision,record);
+  return candidate===undefined?undefined:{decision:candidate,
+    history:{provenance:"INFERRED",scope:"final_inventory_requires_confirmation",historical_fidelity:"UNPROVEN"}};
 }
 
 /** Source actor for recovery: readable by the requesting user. */

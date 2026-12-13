@@ -6,7 +6,7 @@ import {inspectQualificationNamespace} from "./character-qualification-network.m
 import {execFileSync} from "node:child_process";
 import {pathToFileURL} from "node:url";
 import {isDeepStrictEqual as equal} from "node:util";
-import {template,validate,fixtureName,hash,assertReceipt,verifyCheckpoint,canonical,keys} from "./character-qualification-stream.mjs";
+import {template,validate,fixtureName,hash,assertReceipt,verifyCheckpoint,canonical,keys,qualificationSourceMode,assertZeroPreviewWrites} from "./character-qualification-stream.mjs";
 import {CLASSES,ID,qualificationSourceUuids} from "./character-qualification-core.mjs";
 import {assertTestWorld,parseFoundryAuth,protectSessionDocuments} from "./integration-guard.mjs";
 import {installQualificationSocket} from "../native-client/qualification-boundary.mjs";
@@ -15,11 +15,17 @@ if(args.length===1&&args[0]==="--template"){console.log(JSON.stringify(template(
 if(args.length!==4||args[0]!=="--manifest"||args[2]!=="--evidence")throw Error("Use --manifest <private JSON> --evidence <new private directory>");
 async function privateFile(f){if((await stat(f)).mode&0o077)throw Error("Private file required");return JSON.parse(await readFile(f,"utf8"));}
 const m=validate(await privateFile(args[1]));
-if(m.candidate_sha!=="b03f0c01bc4c4e02bd7e0b63e6f0948a6eda24b7")throw Error("Wrong pinned candidate #186");
+const sourceMode=qualificationSourceMode(m);
+const oldCandidate="b03f0c01bc4c4e02bd7e0b63e6f0948a6eda24b7";
+const recenteredBase="cd55631c90d6c5dedc67c08b800dbe952681ff90";
+if(m.candidate_sha!==oldCandidate&&m.candidate_sha!==m.checkout_sha||sourceMode==="native-declared"&&m.candidate_sha===oldCandidate)
+  throw Error("Exact operator-pinned recentered candidate required");
+if((process.env.FOUNDRY_NATIVE_SOURCE_MODE??"certified")!==sourceMode)throw Error("Server and manifest source modes differ");
 for(const p of m.paths){const choices=p.levels[0].mcp[0].args.choices;if(!choices||!Object.hasOwn(choices,"equipment:class")||!Object.hasOwn(choices,"equipment:background"))throw Error("Explicit native class/background equipment decisions required");}
 const git=(...a)=>execFileSync("git",a,{encoding:"utf8"}).trim();
 if(git("rev-parse","HEAD")!==m.checkout_sha||git("status","--porcelain","--untracked-files=no"))throw Error("Wrong or dirty checkout");
 git("merge-base","--is-ancestor",m.candidate_sha,m.checkout_sha);
+if(m.candidate_sha!==oldCandidate)git("merge-base","--is-ancestor",recenteredBase,m.checkout_sha);
 if(process.env.FOUNDRY_URL!==m.origin||process.env.FOUNDRY_TEST_WORLD_ID!==m.world_id||process.env.FOUNDRY_TEST_WORLD_TITLE!==m.title||
    process.env.FOUNDRY_TEST_WRITE!=="yes"||process.env.FOUNDRY_TEST_CONFIRM_WORLD_ID!==m.world_id||
    process.env.FOUNDRY_NATIVE_ADVANCEMENT!=="1"||process.env.FOUNDRY_NATIVE_WORLD_STAGING!=="1"||process.env.FOUNDRY_QUALIFICATION_ISOLATED!=="yes")
@@ -66,7 +72,7 @@ try{
   if(session.userId!==m.mcp_user_id||session.world.coreVersion!=="14.371")throw Error("Wrong MCP identity/runtime");
   protectSessionDocuments(session,{writes:false}); // all writes must be native worker
   const catalogue=await loadNativeCatalogue(m.world_id);
-  if(!catalogue||catalogue.revision!==m.catalogue_revision)throw Error("Catalogue mismatch");
+  if((catalogue?.revision??null)!==m.catalogue_revision||sourceMode==="certified"&&!catalogue)throw Error("Catalogue mismatch");
   browser=await chromium.launch({headless:true});
   context=await browser.newContext({storageState:storage,serviceWorkers:"block"});
   await context.route("**/*",route=>new URL(route.request().url()).origin===m.origin?route.continue():route.abort());
@@ -98,6 +104,9 @@ try{
     if(response?.isError||response?.content?.length!==1)throw Error("Public tool refused");
     const v=JSON.parse(response.content[0].text);
     if(v?.next_cursor||v?.pagination||v?.page&&v?.pages)throw Error("Incomplete paged response");
+    if(sourceMode==="native-declared"&&["build_actor","progress_actor","complete_actor"].includes(tool)&&
+      (v.source_policy?.mode!==sourceMode||v.source_policy?.non_spell_certification!=="not_claimed"||v.source_policy?.spell_certification!=="not_claimed"))
+      throw Error("Native-declared worker source policy not observed");
     if(mutating)assertReceipt(response,v,a.operation_id);
     else if(response?._meta?.["foundry/operation"])throw Error("Unexpected read receipt");
     return v;
@@ -107,13 +116,13 @@ try{
   async function raw(id){const d=await call("get_document",{type:"Actor",id});if(d._id!==id||d.type!=="character"||!Array.isArray(d.items))throw Error("Incomplete public raw document");return d;}
   async function evidence(d){
     const sources=new Map();
-    for(const u of qualificationSourceUuids(d,catalogue)){
+    for(const u of qualificationSourceUuids(d,catalogue,{sourceMode})){
       const [,scope,pack,,id]=u.split(".");
       const s=await call("get_document",{type:"Item",pack:scope+"."+pack,id});
       if(s._id!==id)throw Error("Wrong canonical source");
       sources.set(u,s);
     }
-    return canonical(d,catalogue,sources);
+    return canonical(d,catalogue,sources,{sourceMode});
   }
   async function capture(id,method){await identity();return page.evaluate(({id,method})=>({...globalThis.captureMcpCharacterOracle(id),method}),{id,method});}
   async function ui(actions){
@@ -160,11 +169,19 @@ try{
           if(c.tool==="progress_actor"&&a.item)a.item=resolveItem(a.item);
           if(c.tool==="edit_actor")for(const k of ["equipment","prepared_spells","quantities"])if(a[k])a[k]=Object.fromEntries(Object.entries(a[k]).map(([u,v])=>[resolveItem(u),v]));
         }
+        const beforeTarget=target?await raw(target):null;
+        const beforeNames=await page.evaluate(()=>game.actors.map(x=>x.id).sort());
         const preview=await call(c.tool,{...a,apply:false});
+        if(["build_actor","progress_actor","complete_actor","edit_actor"].includes(c.tool))assertZeroPreviewWrites(preview);
+        const afterNames=await page.evaluate(()=>game.actors.map(x=>x.id).sort());
+        if(!equal(beforeNames,afterNames)||target&&!equal(beforeTarget,await raw(target))||!equal(refBefore,await raw(reference)))
+          throw Error("Persistent fixture state changed during preview");
+        await persist("preview-zero-write",{key:active,tool:c.tool,actorIdsUnchanged:true,targetUnchanged:true,referenceUnchanged:true,
+          nativeObserver:preview.native_completion??null});
         if(c.tool==="give_loot"){
           if(preview.simulation!==true||preview.pret!==true||preview.articles?.length!==1||preview.articles[0].uuid!==a.compendium_items[0].uuid||
              preview.articles[0].quantity!==1)throw Error("Exact gear preview not acknowledged");
-        }else if(preview.status!=="preview")throw Error("Preview incomplete; no inferred decisions");
+        }else if(preview.status!=="preview"||preview.apply_possible===false)throw Error("Preview incomplete or not executable; no inferred decisions");
         const operation_id="char-"+m.run_id+"-"+active+"-"+index;
         const v=await call(c.tool,{...a,apply:true,operation_id},true);
         if(c.tool==="build_actor"){target=await identify(a.name);if(v.actor?.id!==target)throw Error("Committed actor ID mismatch");}
@@ -187,6 +204,9 @@ try{
 for(const key of all)if(!results.some(x=>x.key===key))results.push({key,status:"NOT_RUN",reasons:[selected.has(key)?"previous_stop_or_preflight":"outside_selected_scope"]});
 const totals=Object.fromEntries(["PASS","FAIL","BLOCKED","NOT_RUN"].map(s=>[s,results.filter(x=>x.status===s).length]));
 const scopeComplete=[...selected].every(k=>results.some(x=>x.key===k&&x.status==="PASS"));
-const qualification=totals.PASS===268?"FULL_PASS":scopeComplete?"PARTIAL_SCOPE_PASS":"INCOMPLETE";
-await persist("summary",{totals,results,qualification,selected_paths:m.paths.map(p=>p.key),candidate_sha:m.candidate_sha,checkout_sha:m.checkout_sha});
-console.log(JSON.stringify({totals,qualification,evidence:out}));process.exitCode=scopeComplete?0:1;
+const qualification=sourceMode==="native-declared"
+  ?totals.PASS===268?"DECLARED_PARITY_FULL_PASS":scopeComplete?"DECLARED_PARITY_PARTIAL_PASS":"INCOMPLETE"
+  :totals.PASS===268?"FULL_PASS":scopeComplete?"PARTIAL_SCOPE_PASS":"INCOMPLETE";
+const scope={source_mode:sourceMode,certification:sourceMode==="native-declared"?"NOT_CLAIMED":"OPERATOR_CATALOGUE_SCOPE_ONLY"};
+await persist("summary",{totals,results,qualification,...scope,selected_paths:m.paths.map(p=>p.key),level_limits:m.level_limits??{},candidate_sha:m.candidate_sha,checkout_sha:m.checkout_sha});
+console.log(JSON.stringify({totals,qualification,...scope,evidence:out}));process.exitCode=scopeComplete?0:1;
