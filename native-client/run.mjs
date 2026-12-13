@@ -6,7 +6,8 @@ import { recoveryAssessment, recoverySource } from "./recovery.mjs";
 import { classProgressPreflight } from "./rules-preflight.mjs";
 import {sourceDeclaration,sourceRefusal} from "./source-policy.mjs";
 import {originAdvancementReadiness} from "./origin-readiness.mjs";
-import {createWizardLearningContext} from "./wizard-level-learning.mjs";
+import {createWizardLearningContext,wizardLearningDecision} from "./wizard-level-learning.mjs";
+import {assertNativeCompanionCompletion} from "./completion-observer.mjs";
 
 // A mutating request first runs the very same manager as a read-only preview.
 // The second stage repeats all source and permission preflight checks. No
@@ -114,17 +115,19 @@ async function runAdvancementStage({ actorId, itemId, sourceUuid, level, choices
   if(learning&&result.status==="preview"){
     if(!learningPlan||!learningPlan.current())return {status:"invalid_decision",errors:["native_wizard_learning_preview_unverified"]};
     if(learningPlan.status==="decision_required"||learningPlan.status==="incomplete")
-      return {...result,status:learningPlan.status,wizard_learning:{status:learningPlan.status,level,
-        max_spell_level:learningPlan.maxLevel,count:2,options:learningPlan.options,notes:learningPlan.notes,
-        decision:"Set learn_spells to two exact offered UUIDs and retain all advancement decisions."}};
+      return {...result,status:learningPlan.status,wizard_learning:wizardLearningDecision(learningPlan,level)};
     result.wizard_learning={status:"preview",level,max_spell_level:learningPlan.maxLevel,learned:learningPlan.rows,fingerprint:learningPlan.fingerprint,prepared:false};
   }
   if(learning&&result.status==="committed"){
     // The session has observed native completion and its provenance boundary.
     // A later failure is uncertain through the enclosing mutation/snapshot.
     if(!learningPlan)throw Error("Native class advancement completed; Wizard learning proof missing. Inspect Foundry before retrying");
-    try{result.wizard_learning=await learning.applyAfterCompletion(expectedLearning);}
-    catch{throw Error("Native class advancement completed; Wizard learning outcome uncertain. Inspect Foundry before retrying");}
+    try{
+      // If the existing observer reports a detached/reconciliation-requiring
+      // advancement outcome, stop before a second semantic mutation.
+      await assertNativeCompanionCompletion();
+      result.wizard_learning=await learning.applyAfterCompletion(expectedLearning);
+    }catch{throw Error("Native class advancement completed; Wizard learning outcome uncertain. Inspect Foundry before retrying");}
   }
   const recovered = (result.applied ?? []).filter(a => a.source === "recovered");
   return recovered.length ? { ...result, recovered, ...(record ? { recovered_from: { id: record.id, name: record.name } } : {}) } : result;

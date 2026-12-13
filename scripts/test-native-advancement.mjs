@@ -163,7 +163,7 @@ test("Wizard learning is bound to the exact native preview transcript and compan
 
 
 test("Wizard level learning only adds two unprepared exact spells after the same class transition",async()=>{
- const {createWizardLearningContext}=await import("../native-client/wizard-level-learning.mjs");
+ const {createWizardLearningContext,wizardLearningDecision}=await import("../native-client/wizard-level-learning.mjs");
  const ids=["AAAAAAAAAAAAAAAA","BBBBBBBBBBBBBBBB","CCCCCCCCCCCCCCCC","DDDDDDDDDDDDDDDD"];
  const refs=ids.map(id=>"Compendium.synthetic.spells.Item."+id),classId="EEEEEEEEEEEEEEEE";
  const classUuid="Compendium.synthetic.classes.Item."+classId,user={id:"user",role:4};
@@ -179,12 +179,12 @@ test("Wizard level learning only adds two unprepared exact spells after the same
    function actorAt(level){
      const sys={identifier:"wizard",source:{rules:"2024"},levels:level,spellcasting:{type:"spell"}};
      const cls={id:classId,type:"class",isOwner:true,_stats:{compendiumSource:classUuid},
-       system:structuredClone(sys),_source:{system:structuredClone(sys)},testUserPermission:()=>true};
+       system:structuredClone(sys),_source:{type:"class",system:structuredClone(sys),_stats:{compendiumSource:classUuid}},testUserPermission:()=>true};
      const actor={id:"actor",type:"character",items:new Map([[classId,cls]]),spellcastingClasses:{wizard:cls},itemTypes:{spell:[]},
        canUserModify:u=>u===user};
      cls.parent=actor;
      const add=(id,uuid,system)=>{const i={id,type:"spell",parent:actor,isOwner:true,_stats:{compendiumSource:uuid},
-       system:structuredClone(system),_source:{system:structuredClone(system)},testUserPermission:()=>true};
+       system:structuredClone(system),_source:{type:"spell",system:structuredClone(system),_stats:{compendiumSource:uuid}},testUserPermission:()=>true};
        actor.items.set(id,i);actor.itemTypes.spell.push(i);return i;};
      // Deliberately incomplete old spellbook: exactly two new spells, no repair.
      add("owned-old",refs[0],{...docs[0].system,sourceItem:"class:wizard",method:"spell",prepared:1});
@@ -207,6 +207,7 @@ test("Wizard level learning only adds two unprepared exact spells after the same
  let f=fixture(),ctx=f.context([]);
  const options=await ctx.plan(f.clone);
  assert.equal(options.status,"decision_required");assert.equal(options.count,2);assert.equal(options.options.length,3);
+ assert.deepEqual(wizardLearningDecision(options,3).decision,{argument:"learn_spells",type:"array",items:"exact_compendium_item_uuid",count:2,retain_native_advancement_choices:true});
  assert.equal(options.options.some(o=>o.uuid===refs[0]),false);assert.equal(f.writes(),0);
  f=fixture();f.membership.delete(refs[2]);f.membership.delete(refs[3]);
  assert.equal((await f.context([]).plan(f.clone)).status,"incomplete");
@@ -235,6 +236,13 @@ test("Wizard level learning only adds two unprepared exact spells after the same
  await assert.rejects(ctx.applyAfterCompletion(wrong.fingerprint));assert.equal(f.writes(),1);
  f=fixture();f.deps.checkSource=async doc=>{if(doc.uuid===refs[2])f.runtime.actors.delete(f.actor.id);return {blocking:false};};
  await assert.rejects(f.context().plan(f.clone));assert.equal(f.writes(),0);
+ f=fixture();const grant=f.clone.add("native-grant",refs[3],{...f.docs[3].system,sourceItem:"class:wizard",method:"spell",prepared:2});
+ grant.flags={dnd5e:{advancementOrigin:"parent.grant"}};grant._source.flags=structuredClone(grant.flags);
+ assert.equal((await f.context().plan(f.clone)).rows.length,2);
+ grant._source.system.sourceItem="class:cleric";await assert.rejects(f.context().plan(f.clone));
+ grant._source.system.sourceItem="class:wizard";grant._source.flags.dnd5e.advancementOrigin="wrong.grant";await assert.rejects(f.context().plan(f.clone));
+ f=fixture();f.actor.itemTypes.spell[0]._source._stats.compendiumSource=refs[3];
+ assert.throws(()=>f.context(),/unverified/);
 });
 
 

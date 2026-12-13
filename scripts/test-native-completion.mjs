@@ -103,3 +103,25 @@ test("workspace raw proof matches canonical bytes, checks actual book/type/editi
  const nonspellEntry={...entry,type:"equipment",kind:"equipment",sourceBook:"OTHER",book:"OTHER",contentDigest:rawItemDigest(nonspell)};
  assert.equal(check({...doc,type:"equipment",_source:nonspell},nonspellEntry).status,"raw_consistent");
 });
+
+
+test("same-invocation companion checkpoint refuses observed uncertainty before another mutation",async()=>{
+ const {assertNativeCompanionCompletion}=await import("../native-client/completion-observer.mjs");
+ const f=fixture();let next=0;
+ const run=fn=>observeCompletion({...f,mayWrite:true},fn);
+ await run(async()=>{await f.backend.create();await assertNativeCompanionCompletion();next++;return {};});
+ assert.equal(next,1);
+ await assert.rejects(run(async()=>{
+   await f.itemPrototype._onCreate();
+   await assertNativeCompanionCompletion();next++;return {};
+ }),/requires reconciliation/);
+ assert.equal(next,1);
+ f.backend.create=async()=>{throw Error("native failed");};
+ await assert.rejects(run(async()=>{
+   await f.backend.create().catch(()=>{});
+   await assertNativeCompanionCompletion();next++;return {};
+ }),/completion observation failed/);
+ assert.equal(next,1);
+ // No ambient authorization is returned outside the observer scope.
+ assert.equal(await assertNativeCompanionCompletion(),undefined);
+});

@@ -10,6 +10,16 @@ import {collectSpellSourceOptions,spellDiscoveryIssues} from "./spellbook.mjs";
 const UUID=/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9_-]+$/;
 const fail=()=>{throw Error("Native Wizard level learning context unverified");};
 const lineage=item=>[item.flags?.dnd5e,item._source?.flags?.dnd5e].some(f=>f?.advancementOrigin!==undefined||f?.cachedFor!==undefined);
+const exactLineage=item=>{
+ const uuid=exactOwnedRef(item);
+ return uuid&&exactOwnedRef(item._source)===uuid?uuid:null;
+};
+export function wizardLearningDecision(plan,level){
+ if(!["decision_required","incomplete"].includes(plan.status))fail();
+ return {status:plan.status,level,max_spell_level:plan.maxLevel,count:2,options:plan.options,notes:plan.notes,
+   decision:{argument:"learn_spells",type:"array",items:"exact_compendium_item_uuid",count:2,
+     retain_native_advancement_choices:true}};
+}
 
 export function validateWizardLearningChoices(choices){
  if(!Array.isArray(choices)||choices.length!==2||new Set(choices).size!==2||
@@ -31,7 +41,7 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
    if(!cls||cls.type!=="class"||cls.parent!==subject||subject.spellcastingClasses?.wizard!==cls||
       cls.system?.identifier!=="wizard"||cls._source?.system?.identifier!=="wizard"||
       cls.system?.source?.rules!=="2024"||cls._source?.system?.source?.rules!=="2024"||
-      cls.system?.levels!==wanted||cls._source?.system?.levels!==wanted||!exactOwnedRef(cls))fail();
+      cls.system?.levels!==wanted||cls._source?.system?.levels!==wanted||!exactLineage(cls))fail();
    return cls;
  };
  const inventory=subject=>{
@@ -39,17 +49,22 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
    for(const item of subject?.itemTypes?.spell??[]){
      const s=item.system,r=item._source?.system;
      if(s?.sourceItem!=="class:wizard"&&r?.sourceItem!=="class:wizard")continue;
+     if(item.type!=="spell"||item._source?.type!=="spell"||item.parent!==subject||subject.items.get(item.id)!==item||
+        s?.sourceItem!==r?.sourceItem)fail();
      // Granted spells have their own native entitlement, not ordinary learning.
+     // Do not hide contradictory raw/prepared lineage or a conflicting claim.
      if(lineage(item)){
-       if(item.flags?.dnd5e?.advancementOrigin!==item._source?.flags?.dnd5e?.advancementOrigin||
-          item.flags?.dnd5e?.cachedFor!==item._source?.flags?.dnd5e?.cachedFor)fail();
+       const grant=item.flags?.dnd5e?.advancementOrigin,cache=item.flags?.dnd5e?.cachedFor;
+       if(grant!==item._source?.flags?.dnd5e?.advancementOrigin||cache!==item._source?.flags?.dnd5e?.cachedFor||
+          (grant!==undefined&&(typeof grant!=="string"||grant.split(".").length!==2||grant.split(".").some(v=>!v)))||
+          (cache!==undefined&&(typeof cache!=="string"||!cache))||
+          (grant!==undefined&&cache!==undefined)||!exactLineage(item))fail();
        continue;
      }
-     if(item.type!=="spell"||item.parent!==subject||subject.items.get(item.id)!==item||
-        s?.sourceItem!==r?.sourceItem||s.method!=="spell"||r.method!==s.method||
+     if(s.method!=="spell"||r.method!==s.method||
         !s.identifier||s.identifier!==r.identifier||!Number.isInteger(s.level)||s.level!==r.level||
-        s.level<0||s.level>9||!exactOwnedRef(item))fail();
-     rows.push({id:item.id,uuid:exactOwnedRef(item),identifier:s.identifier,level:s.level});
+        s.level<0||s.level>9||!exactLineage(item))fail();
+     rows.push({id:item.id,uuid:exactLineage(item),identifier:s.identifier,level:s.level});
    }
    if(new Set(rows.map(r=>r.id)).size!==rows.length||
       new Set(rows.map(r=>r.uuid)).size!==rows.length||
@@ -58,7 +73,7 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
  };
  if(runtime?.system?.version!=="6.1.0"||actor?.type!=="character"||!actorId||!permitted()||
     !Number.isInteger(level)||level<2||level>20||!Number.isInteger(unprepared))fail();
- const original=classAt(actor,level-1),classUuid=exactOwnedRef(original);
+ const original=classAt(actor,level-1),classUuid=exactLineage(original);
  if(!original.isOwner||!original.testUserPermission?.(user,"OWNER"))fail();
  const initial=inventory(actor),initialDigest=nativeValueDigest(initial);
  let used=false,previewed=null;
@@ -66,7 +81,7 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
  // write merely by presenting a fingerprint from a previous invocation.
  const facts=subject=>{
    const cls=classAt(subject,level),fact=nativeSpellClassFacts(subject,"wizard",cls,{registry,models:config.DND5E.spellcasting});
-   if(exactOwnedRef(cls)!==classUuid||fact.listType!=="class"||fact.listId!=="wizard"||
+   if(exactLineage(cls)!==classUuid||fact.listType!=="class"||fact.listId!=="wizard"||
       fact.sc?.type!=="spell"||!Number.isInteger(fact.maxLevel)||fact.maxLevel<1||fact.maxLevel>9||
       !fact.list?.uuids)fail();
    return {cls,fact,fingerprint:nativeValueDigest({classUuid,level,maxLevel:fact.maxLevel,
@@ -75,10 +90,10 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
  async function plan(target,{after=false}={}){
    if(!permitted()||after!==(target===actor))fail();
    const basis=classAt(actor,after?level:level-1);
-   if(!basis.isOwner||!basis.testUserPermission?.(user,"OWNER")||exactOwnedRef(basis)!==classUuid)fail();
+   if(!basis.isOwner||!basis.testUserPermission?.(user,"OWNER")||exactLineage(basis)!==classUuid)fail();
    const state=facts(target),rows=[],sources=[];
    const unchanged=()=>permitted()&&classAt(actor,after?level:level-1)===basis&&
-     basis.isOwner&&basis.testUserPermission(user,"OWNER")&&exactOwnedRef(basis)===classUuid&&
+     basis.isOwner&&basis.testUserPermission(user,"OWNER")&&exactLineage(basis)===classUuid&&
      nativeValueDigest(inventory(actor))===initialDigest&&nativeValueDigest(inventory(target))===initialDigest&&
      facts(target).cls===state.cls&&facts(target).fingerprint===state.fingerprint&&
      sources.every(({doc,digest,uuid,identifier,spellLevel})=>doc.uuid===uuid&&doc.type==="spell"&&
@@ -141,7 +156,7 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
    if(!permitted()||!Array.isArray(docs)||docs.length!==2||new Set(docs.map(i=>i.id)).size!==2||
       docs.some(i=>initial.some(r=>r.id===i.id)))fail();
    const verifyCreated=row=>{
-     const found=docs.filter(i=>exactOwnedRef(i)===row.uuid);
+     const found=docs.filter(i=>exactLineage(i)===row.uuid);
      const item=found[0],s=item?.system,r=item?._source?.system;
      if(found.length!==1||actor.items.get(item.id)!==item||item.parent!==actor||!item.isOwner||
         !item.testUserPermission?.(user,"OWNER")||
@@ -165,7 +180,7 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
    const observed=inventory(actor);
    if(observed.length!==initial.length+2||!initial.every(row=>observed.some(now=>nativeValueDigest(now)===nativeValueDigest(row)))||
       !post.rows.every(row=>observed.some(now=>now.uuid===row.uuid&&now.identifier===row.identifier&&now.level===row.level))||
-      exactOwnedRef(classAt(actor,level))!==classUuid)fail();
+      exactLineage(classAt(actor,level))!==classUuid)fail();
    return {status:"committed",class:"wizard",level,learned:post.rows,prepared:false};
  }
  return {plan,applyAfterCompletion};
