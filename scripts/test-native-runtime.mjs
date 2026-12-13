@@ -261,3 +261,32 @@ test("real worker refuses private capture boot outside existing qualification", 
   assert.match(result.error,/Native initialization failed at startup/);
  }finally{child.kill("SIGKILL");}
 });
+
+test("cold read boot is journaled before initialization; lost boot reply quarantines the world",async()=>{
+  const {runNativeBootWithReceipt}=await import("../src/native-advancement.mjs");
+  const prior=process.env.SNAPSHOT_DIR;
+  const dir=await mkdtemp(join(tmpdir(),"native-read-boot-receipt-"));
+  process.env.SNAPSHOT_DIR=dir;
+  const pending=async()=>(await readdir(dir)).filter(n=>n.endsWith(".pending"));
+  const session={world:{id:"read-boot"},userId:"reader"};
+  let attempts=0;
+  try {
+    await assert.rejects(withWorldTransaction(()=>runNativeBootWithReceipt(session,false,async()=>{
+      attempts++;
+      assert.equal((await pending()).length,1);
+      throw nativeFailure({error:"lost boot reply"},"boot_dispatched",false);
+    })),error=>error.operationReceipt?.status==="uncertain"&&/native_boot_effects_uncertain/.test(error.message));
+    assert.equal((await pending()).length,1);
+    await assert.rejects(withWorldTransaction(()=>runNativeBootWithReceipt(session,false,async()=>{attempts++;})),/Unresolved MCP mutation receipt/);
+    assert.equal(attempts,1);
+    assert.equal(await withWorldTransaction(async()=>42),42);
+    const fresh={world:{id:"fresh-boot"},userId:"reader"};
+    assert.equal(await withWorldTransaction(()=>runNativeBootWithReceipt(fresh,false,async()=>({ready:true}))).then(x=>x.ready),true);
+    assert.equal((await pending()).length,1);
+    await withWorldTransaction(()=>withMutationTransport(fresh,"native:edit",()=>runNativeBootWithReceipt(fresh,true,async()=>({ready:true}))));
+    assert.equal((await pending()).length,1);
+  } finally {
+    if(prior===undefined)delete process.env.SNAPSHOT_DIR;else process.env.SNAPSHOT_DIR=prior;
+    await rm(dir,{recursive:true,force:true});
+  }
+});
