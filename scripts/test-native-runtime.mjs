@@ -27,6 +27,12 @@ test("timeout and loss distinguish boot from dispatched writes and reads", () =>
   assert.equal(nativeFailure(timeout,"boot",true).outcome,"not_started");
   assert.equal(nativeFailure(timeout,"boot",false).code,"native_startup_timeout");
   assert.equal(nativeFailure({error:"exit"},"boot",true).code,"native_startup_failed");
+  for(const mayWrite of [true,false]){
+    const error=nativeFailure(timeout,"boot_dispatched",mayWrite);
+    assert.equal(error.code,"native_boot_effects_uncertain");
+    assert.equal(error.outcome,"uncertain");
+    assert.equal(error.requestedOperationDispatched,false);
+  }
   assert.equal(nativeFailure(timeout,"execute",false).code,"native_read_timeout");
   assert.equal(nativeFailure(timeout,"execute",true).outcome,"uncertain");
   assert.equal(nativeFailure({error:"exit",notStarted:true},"execute",true).outcome,"uncertain");
@@ -93,19 +99,21 @@ test("real worker refuses execution without boot and reports fatal direct/detach
   } finally {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 });
 
-test("boot refusal clears operation receipt while dispatched mutation timeout retains it", async () => {
+test("pre-dispatch refusal clears operation receipt; failed boot IPC or dispatched mutation retains it", async () => {
   const prior=process.env.SNAPSHOT_DIR;
   const dir=await mkdtemp(join(tmpdir(),"native-runtime-receipts-"));
   process.env.SNAPSHOT_DIR=dir;
   const session={world:{id:"synthetic-runtime"}};
   const timedOut={error:"timeout",timeout:true,transportFailure:"timeout"};
   const pending=async()=>(await readdir(dir)).filter(n=>n.endsWith(".pending"));
-  const invoke=phase=>withWorldTransaction(()=>withMutationTransport(session,"native:build",async()=>{throw nativeFailure(timedOut,phase,true);}));
+  const invoke=(phase,world=session)=>withWorldTransaction(()=>withMutationTransport(world,"native:build",async()=>{throw nativeFailure(timedOut,phase,true);}));
   try {
     await assert.rejects(invoke("boot"),/native_timeout_before_mutation/);
     assert.equal((await pending()).length,0);
-    await assert.rejects(invoke("execute"),/reconciliation/);
+    await assert.rejects(invoke("boot_dispatched"),error=>error.operationReceipt?.status==="uncertain"&&/native_boot_effects_uncertain.*reconciliation/.test(error.message));
     assert.equal((await pending()).length,1);
+    await assert.rejects(invoke("execute",{world:{id:"synthetic-runtime-2"}}),/reconciliation/);
+    assert.equal((await pending()).length,2);
   } finally {
     if(prior===undefined)delete process.env.SNAPSHOT_DIR;else process.env.SNAPSHOT_DIR=prior;
     await rm(dir,{recursive:true,force:true});
