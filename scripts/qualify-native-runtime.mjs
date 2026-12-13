@@ -67,12 +67,23 @@ async function run(){
  const boot=await send("cold_boot",{bootOnly:true});
  if(boot.result?.ready!==true||boot.result.metrics?.babeleReady!==true||boot.result.metrics.babeleVersion!=="2.9.1")throw Error("Missing exact Babele boot acknowledgement");
  report.bootMetrics=boot.result.metrics;
- for(let i=1;i<=3;i++){
-   const sheet=await send("warm_sheet_"+i,{request:{kind:"action",action:"sheet",actorId}});
+ for(const label of ["first_sheet","warm_sheet_1","warm_sheet_2","warm_sheet_3"]){
+   const sheet=await send(label,{request:{kind:"action",action:"sheet",actorId}});
    if(!sheet.result||sheet.completion?.database_calls!==0||sheet.completion?.requires_reconciliation===true)
      throw Error("Read-only completion not observed");
    report.samples.at(-1).database_calls=sheet.completion.database_calls;
  }
+ const shutdown=await send("graceful_shutdown",{shutdownOnly:true});
+ if(shutdown.result?.shutdown!==true||shutdown.result.socketDisconnected!==true||shutdown.result.browserClosed!==true)
+   throw Error("Graceful shutdown not acknowledged");
+ report.shutdownAcknowledged=true;
+ stage="graceful_exit";
+ if(!child.connected)throw Error("Worker IPC disconnected before parent shutdown");
+ child.disconnect();
+ let timer;
+ try{report.gracefulExit=await Promise.race([exit,new Promise(resolve=>{timer=setTimeout(()=>resolve({status:"BLOCKED",reason:"graceful exit not observed"}),5000);})]);}
+ finally{clearTimeout(timer);}
+ if(report.gracefulExit.code!==0||report.gracefulExit.signal!==null)throw Error("Graceful worker exit not verified");
  report.workerObservation="PASS"; // Overall remains BLOCKED until independent boot-write evidence and review.
 }
 try{await run();}
@@ -84,6 +95,9 @@ finally{
    try{report.shutdown=await Promise.race([exit,new Promise(resolve=>{timer=setTimeout(()=>resolve({status:"BLOCKED",reason:"exit not observed"}),5000);})]);}
    finally{clearTimeout(timer);}
    if(report.shutdown.status==="BLOCKED"){report.status="BLOCKED";process.exitCode=2;}
+   if(report.workerObservation==="PASS"&&(!report.shutdownAcknowledged||report.shutdown.code!==0||report.shutdown.signal!==null)){
+     report.workerObservation="FAIL";process.exitCode=2;
+   }
  }
  if(output){try{await output.writeFile(JSON.stringify(report,null,2)+"\n");await output.sync();}finally{await output.close();}}
  process.off("SIGINT",interrupt);process.off("SIGTERM",interrupt);

@@ -34,11 +34,13 @@ let captureBinding = null;
 let sourceModeBinding = null;
 let busy = false;
 
-process.on("message", async ({ id, connection, request, bootOnly, probeOnly, qualificationNetwork }) => {
+process.on("message", async ({ id, connection, request, bootOnly, probeOnly, shutdownOnly, qualificationNetwork }) => {
   if (busy) process.exit(1);
   busy = true;
   let response, started = false, phase = "startup";
   try {
+    if(shutdownOnly!==undefined&&(shutdownOnly!==true||!booted||!qualification||!connection?.qualification||
+       request!==undefined||bootOnly||probeOnly||connection.projectionCapture))throw Error("Invalid qualification shutdown request");
     if (probeOnly === true) {
       if (booted || connection.qualification || qualificationNetwork !== undefined || request !== undefined || bootOnly) throw Error("Invalid runtime probe");
       const before = runtimeCompatibility(connection.coreVersion);
@@ -93,7 +95,14 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, qua
           (connection.role !== undefined && Number(globalThis.game.user.role) !== Number(connection.role)) ||
           (connection.worldId && globalThis.game.world?.id !== connection.worldId))
         throw Object.assign(new Error("Native session identity, role or world changed."), { restart: true });
-      if (bootOnly === true) {
+      if(shutdownOnly===true){
+        qualificationFence.check();
+        const socket=globalThis.game.socket;
+        socket.disconnect();
+        if(socket.connected)throw Error("Native socket did not disconnect");
+        booted.dom.window.close();
+        response={id,result:{shutdown:true,socketDisconnected:true,browserClosed:true}};
+      } else if (bootOnly === true) {
         response = {id, result:{ready:true, metrics:{...booted.metrics, memory:process.memoryUsage()}}};
       } else if(captureMode){
         validateCaptureRequest(request,connection);
