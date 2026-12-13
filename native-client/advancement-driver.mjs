@@ -143,11 +143,13 @@ export function advancementTranscript(applied) {
 export function withFinalCloneCompanionCheck(verifyItems,verifyCompanion,clone){
  let first=true,failed=false,checking=false;
  return async()=>{
-   if(failed||checking)throw Error("Native companion verification unavailable");
+   if(failed||checking){failed=true;throw Error("Native companion verification unavailable");}
    checking=true;
    try{
      const guard=first?await verifyCompanion(clone):null;
+     if(failed)throw Error("Native companion verification unavailable");
      await verifyItems();
+     if(failed)throw Error("Native companion verification unavailable");
      if(first&&(typeof guard!=="function"||!guard()))throw Error("Native companion plan changed");
      first=false;
    }catch(error){failed=true;throw error;}

@@ -268,4 +268,16 @@ test("native companion verification runs before first database write, then retai
    await assert.rejects(backend.create(),/companion plan changed/);token.release();
  });
  assert.equal(writes,2);
+ let release,entered;
+ const gate=new Promise(r=>release=r),ready=new Promise(r=>entered=r);
+ await withCompletionProvenance(backend,async()=>{
+   const token=registerCompletionProof(withFinalCloneCompanionCheck(async()=>{},async()=>{
+     entered();await gate;return ()=>true;
+   },clone));
+   const pending=backend.create();await ready;
+   await assert.rejects(backend.update(),/companion verification unavailable/);
+   release();await assert.rejects(pending,/companion verification unavailable/);
+   assert.equal(token.failed,true);assert.equal(token.verified,0);token.release();
+ });
+ assert.equal(writes,2);
 });
