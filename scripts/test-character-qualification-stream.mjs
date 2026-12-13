@@ -147,3 +147,17 @@ test("private origin inventory checks file hashes and never overwrites or publis
     await writeFile(join(dir,"p0.json"),"{}");await assert.rejects(auditPrivateManifest(m,join(dir,"wrong.json")),/hash_mismatch/);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+
+import {assertReadReceipt} from "./character-qualification-stream.mjs";
+test("stream accepts only explicitly correlated acknowledged native boot-only read receipts",()=>{
+  const id="char-synthetic-read-1",receipt={id,status:"acknowledged",scope:"native_boot"},response=r=>({_meta:{"foundry/operation":r}}),read={tool:"actor_sheet",args:{actor:"fixture",operation_id:id},id};
+  assert.deepEqual(assertReadReceipt(response(receipt),{},read),receipt);
+  assert.equal(assertReadReceipt({}, {},read),null);
+  assert.deepEqual(assertReadReceipt(response(receipt),{status:"preview"},{...read,tool:"build_actor",args:{apply:false,operation_id:id}}),receipt);
+  for(const bad of [{id,status:"acknowledged"},{...receipt,id:"other-id"},{...receipt,status:"uncertain"},{...receipt,status:"not_started"},{...receipt,scope:"mutation"},{...receipt,extra:true},null])assert.throws(()=>assertReadReceipt(response(bad),{},read),/read receipt/);
+  for(const tool of ["world_info","get_document","give_loot","unknown"])assert.throws(()=>assertReadReceipt(response(receipt),{},{...read,tool,args:{apply:false}}));
+  for(const args of [{apply:true},{}])assert.throws(()=>assertReadReceipt(response(receipt),{},{...read,tool:"build_actor",args}));
+  for(const value of [{outcome:"uncertain"},{status:"partial"},{native_completion:{requires_reconciliation:true}}])assert.throws(()=>assertReadReceipt({},value,read));
+  assert.throws(()=>assertReceipt(response(receipt),{status:"committed",native_completion:{requires_reconciliation:false}},id));
+});

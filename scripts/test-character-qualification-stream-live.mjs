@@ -6,7 +6,7 @@ import {inspectQualificationNamespace} from "./character-qualification-network.m
 import {execFileSync} from "node:child_process";
 import {pathToFileURL} from "node:url";
 import {isDeepStrictEqual as equal} from "node:util";
-import {template,validate,fixtureName,hash,assertReceipt,verifyCheckpoint,canonical,keys,qualificationSourceMode,assertZeroPreviewWrites} from "./character-qualification-stream.mjs";
+import {template,validate,fixtureName,hash,assertReceipt,assertReadReceipt,verifyCheckpoint,canonical,keys,qualificationSourceMode,assertZeroPreviewWrites} from "./character-qualification-stream.mjs";
 import {CLASSES,ID,qualificationSourceUuids} from "./character-qualification-core.mjs";
 import {persistentCharacterEvidence} from "./character-qualification-persistent.mjs";
 import {assertTestWorld,parseFoundryAuth,protectSessionDocuments} from "./integration-guard.mjs";
@@ -99,8 +99,11 @@ try{
   async function call(tool,a,mutating=false){
     if(!readTools.has(tool)&&!["build_actor","progress_actor","complete_actor","edit_actor","give_loot"].includes(tool))throw Error("Tool not allowlisted");
     await identity();
-    await persist(mutating?"mutation-intent":"public-call",{tool,args:a});
-    const response=await handleTool(session,{name:tool,arguments:a},{profile:"focused"});
+    const id=mutating?a.operation_id:"char-"+m.run_id+"-read-"+(sequence+1);
+    if(!mutating&&Object.hasOwn(a,"operation_id"))throw Error("Unexpected read correlation ID");
+    const args={...a,operation_id:id};
+    await persist(mutating?"mutation-intent":"public-call",{tool,args});
+    const response=await handleTool(session,{name:tool,arguments:args},{profile:"focused"});
     await persist("public-response",{tool,response});
     if(response?.isError||response?.content?.length!==1)throw Error("Public tool refused");
     const v=JSON.parse(response.content[0].text);
@@ -108,22 +111,31 @@ try{
     if(sourceMode==="native-declared"&&["build_actor","progress_actor","complete_actor"].includes(tool)&&
       (v.source_policy?.mode!==sourceMode||v.source_policy?.non_spell_certification!=="not_claimed"||v.source_policy?.spell_certification!=="not_claimed"))
       throw Error("Native-declared worker source policy not observed");
-    if(mutating)assertReceipt(response,v,a.operation_id);
-    else if(response?._meta?.["foundry/operation"])throw Error("Unexpected read receipt");
+    if(mutating)assertReceipt(response,v,id);
+    else {
+      const boot=assertReadReceipt(response,v,{tool,args,id});
+      if(boot)await persist("native-boot-receipt",{tool,receipt:boot,zero_write_proof:"NOT_CLAIMED"});
+    }
     return v;
   }
   const info=await call("world_info",{});
   if(info.world?.id!==m.world_id||info.connecte_en_tant_que?.id!==m.mcp_user_id)throw Error("Public world identity mismatch");
   async function raw(id){const d=await call("get_document",{type:"Actor",id});if(d._id!==id||d.type!=="character"||!Array.isArray(d.items))throw Error("Incomplete public raw document");return d;}
-  async function evidence(d){
+  async function evidence(d,{historical=false}={}){
     const sources=new Map();
-    for(const u of qualificationSourceUuids(d,catalogue,{sourceMode})){
+    let uuids;
+    try{uuids=qualificationSourceUuids(d,catalogue,{sourceMode});}
+    catch(error){if(historical)return null;throw error;}
+    // Never swallow a public-call failure or uncertain boot receipt as an
+    // ordinary historical provenance gap. Only local content checks may fail.
+    for(const u of uuids){
       const [,scope,pack,,id]=u.split(".");
       const s=await call("get_document",{type:"Item",pack:scope+"."+pack,id});
       if(s._id!==id)throw Error("Wrong canonical source");
       sources.set(u,s);
     }
-    return canonical(d,catalogue,sources,{sourceMode});
+    try{return canonical(d,catalogue,sources,{sourceMode});}
+    catch(error){if(historical)return null;throw error;}
   }
   async function capture(id,method){await identity();return page.evaluate(({id,method})=>({...globalThis.captureMcpCharacterOracle(id),method}),{id,method});}
   async function ui(actions){
@@ -146,7 +158,7 @@ try{
   for(const path of m.paths){
     const cls=CLASSES.includes(path.key);
     let target,reference,history,historyDocs;
-    if(!cls){history=await raw(path.history.actor_id);try{historyDocs=await evidence(history);}catch{historyDocs=null;}}
+    if(!cls){history=await raw(path.history.actor_id);historyDocs=await evidence(history,{historical:true});}
     for(const l of path.levels){
       active=cls?path.key+"-"+String(l.level).padStart(2,"0"):path.key;
       phase="ui";

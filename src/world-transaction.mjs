@@ -28,7 +28,7 @@ export async function withWorldTransaction(operation, { signal } = {}) {
       new Promise(resolve => { cancel = () => resolve("cancelled"); signal?.addEventListener("abort", cancel, { once: true }); })
     ]);
     if (turn !== "ready" || signal?.aborted) throw new Error("MCP transaction not started: " + (signal?.aborted ? "cancelled" : turn));
-    const state = { active: true, snapshots: [], acknowledged: false, uncertain: false, signal };
+    const state = { active: true, snapshots: [], acknowledged: false, uncertain: false, dispatchedLabels: [], signal };
     let result, failure;
     try { result = await scope.run(state, operation); }
     catch (error) { failure = error; }
@@ -58,7 +58,7 @@ export async function withWorldTransaction(operation, { signal } = {}) {
         try { await fsp.unlink(state.intent.file); await syncDir(state.intent.dir); }
         catch { warning = "Mutation receipt cleanup failed; inspect Foundry and receipt: " + state.intent.id; }
       }
-      const receipt = { id: state.intent.id, status: warning ? "uncertain" : status };
+      const receipt = { id: state.intent.id, status: warning ? "uncertain" : status, ...receiptScope(state) };
       if (Array.isArray(result?.content)) result = { ...result, _meta: { ...result._meta,
         "foundry/operation": receipt } };
       if (warning) {
@@ -149,13 +149,18 @@ async function createOperation(state, session, label) {
   await syncDir(receiptDir());
   state.operationRecord=op;
 }
+// An acknowledged cold-boot transport is not an acknowledged semantic write.
+// Derive scope from actual dispatched labels, never from caller metadata.
+function receiptScope(state){
+  return state.dispatchedLabels.length===1&&state.dispatchedLabels[0]==="native:boot"?{scope:"native_boot"}:{};
+}
 async function finishOperation(state,status) {
   const op=state.operationRecord;
   if (!op) return;
   const tmp=op.file+"."+randomUUID()+".tmp";
   try {
     const h=await fsp.open(tmp,"wx",0o600);
-    try { await h.writeFile(JSON.stringify({version:1,id:op.id,digest:op.digest,status,finished:new Date().toISOString()})); await h.sync(); }
+    try { await h.writeFile(JSON.stringify({version:1,id:op.id,digest:op.digest,status,...receiptScope(state),finished:new Date().toISOString()})); await h.sync(); }
     finally { await h.close(); }
     await fsp.rename(tmp,op.file);
     await syncDir(operationDir());
@@ -241,6 +246,7 @@ export function withMutationTransport(session, label, operation) {
       if (state.closing || state.signal?.aborted) throw notStarted("MCP operation cancelled or closed before transmission.");
       assertIdentity(state.binding, session);
       assertIdentity(state.intent?.identity, session);
+      state.dispatchedLabels.push(label);
       try {
         const result = await operation();
         state.acknowledged = true;

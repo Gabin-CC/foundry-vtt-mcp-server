@@ -310,3 +310,35 @@ test("cold read boot is journaled before initialization; lost boot reply quarant
     await rm(dir,{recursive:true,force:true});
   }
 });
+
+
+test("boot-only receipt scope is bound to the exact operation, never mixed transports",async()=>{
+  const {runNativeBootWithReceipt}=await import("../src/native-advancement.mjs");
+  const {bindOperation}=await import("../src/world-transaction.mjs");
+  const prior=process.env.SNAPSHOT_DIR,dir=await mkdtemp(join(tmpdir(),"native-boot-scope-"));
+  process.env.SNAPSHOT_DIR=dir;
+  const session={world:{id:"synthetic-boot-scope"},userId:"reader"};
+  const invoke=(id,work)=>withWorldTransaction(async()=>{
+    await bindOperation(session,id,{name:"actor_sheet",arguments:{actor:"fixture"}});
+    await work();return {content:[{type:"text",text:"{}"}]};
+  });
+  try{
+    const boot=await invoke("read-boot-001",()=>runNativeBootWithReceipt(session,false,async()=>({ready:true})));
+    assert.deepEqual(boot._meta["foundry/operation"],{id:"read-boot-001",status:"acknowledged",scope:"native_boot"});
+    const warm=await invoke("read-warm-001",async()=>{});assert.equal(warm._meta,undefined);
+    const mixed=await invoke("read-mixed-001",async()=>{
+      await runNativeBootWithReceipt(session,false,async()=>({ready:true}));
+      await withMutationTransport(session,"native:edit",async()=>({status:"committed"}));
+    });assert.deepEqual(mixed._meta["foundry/operation"],{id:"read-mixed-001",status:"acknowledged"});
+    const twice=await invoke("read-twice-001",async()=>{
+      await runNativeBootWithReceipt(session,false,async()=>({ready:true}));
+      await runNativeBootWithReceipt(session,false,async()=>({ready:true}));
+    });assert.equal(twice._meta["foundry/operation"].scope,undefined);
+    const {readFile}=await import("node:fs/promises");
+    const journal=await Promise.all((await readdir(join(dir,".operations"))).map(async f=>JSON.parse(await readFile(join(dir,".operations",f),"utf8"))));
+    assert.equal(journal.find(x=>x.id==="read-boot-001").scope,"native_boot");
+    assert.equal(journal.find(x=>x.id==="read-mixed-001").scope,undefined);
+    await assert.rejects(invoke("read-uncertain-001",()=>runNativeBootWithReceipt(session,false,async()=>{throw Error("lost");})),e=>e.operationReceipt?.scope==="native_boot"&&e.operationReceipt.status==="uncertain");
+    assert.equal((await readdir(dir)).filter(n=>n.endsWith(".pending")).length,1);
+  }finally{if(prior===undefined)delete process.env.SNAPSHOT_DIR;else process.env.SNAPSHOT_DIR=prior;await rm(dir,{recursive:true,force:true});}
+});

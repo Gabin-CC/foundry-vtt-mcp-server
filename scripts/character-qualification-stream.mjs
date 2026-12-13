@@ -2,6 +2,7 @@ import {CLASSES,ID,ABILITIES,SKILLS,checkRow,documents} from "./character-qualif
 import {createHash} from "node:crypto";
 import {isDeepStrictEqual as equal} from "node:util";
 import {comparePersistentCharacterEvidence} from "./character-qualification-persistent.mjs";
+import {mutationNeedsReconciliation} from "../src/mutation-outcome.mjs";
 export const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 export const keys=[...CLASSES,...Array.from({length:8},(_,i)=>"R"+String(i+1).padStart(2,"0"))];
 const obj=v=>v&&typeof v==="object"&&!Array.isArray(v);
@@ -75,9 +76,26 @@ export function validate(m){
 }
 export function assertReceipt(response,value,id){
   const receipt=response?._meta?.["foundry/operation"];
-  if(response?.isError||receipt?.id!==id||receipt.status!=="acknowledged"||value?.outcome==="uncertain"||
+  if(response?.isError||receipt?.id!==id||receipt.status!=="acknowledged"||Object.hasOwn(receipt,"scope")||mutationNeedsReconciliation(value)||
     value?.status!=="committed"||value?.actor?.partial||value?.native_completion?.requires_reconciliation!==false)
     throw Error("Mutation not proven acknowledged; stop and reconcile");
+}
+// Only native-capable reads and explicit previews can carry a boot-only receipt.
+// Warm reads may have no receipt. A parent-only give_loot preview is not native
+// readiness. A boot acknowledgement proves no absence of server writes.
+const nativeReadTools=new Set(["actor_sheet","validate_actor","compare_actors"]);
+const nativePreviewTools=new Set(["build_actor","progress_actor","complete_actor","edit_actor"]);
+export function assertReadReceipt(response,value,{tool,args,id}){
+  if(response?.isError||mutationNeedsReconciliation(value))throw Error("Read or preview outcome requires reconciliation");
+  const metadata=response?._meta;
+  if(!metadata||!Object.hasOwn(metadata,"foundry/operation"))return null;
+  const receipt=metadata["foundry/operation"];
+  const allowed=nativeReadTools.has(tool)||nativePreviewTools.has(tool)&&args?.apply===false;
+  if(!allowed||!obj(receipt)||Object.keys(receipt).length!==3||
+     receipt.scope!=="native_boot"||receipt.status!=="acknowledged"||receipt.id!==id||
+     typeof id!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_.-]{7,127}$/.test(id))
+    throw Error("Unexpected or uncertain read receipt; stop and reconcile");
+  return receipt;
 }
 const finite=x=>typeof x==="number"&&Number.isFinite(x);
 export function completePrepared(p){
