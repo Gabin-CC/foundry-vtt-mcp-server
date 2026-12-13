@@ -670,7 +670,7 @@ test("declared native registry discovery is exact, permission-scoped, and indepe
  const make=(key,identifier,book,pack="synthetic.items")=>{
   const id=key.repeat(16);
   return {uuid:"Compendium."+pack+".Item."+id,pack,id,type:"spell",system:{identifier,level:1},
-   _source:{_id:id,type:"spell",system:{source:{rules:"2024",book}}},testUserPermission:()=>true};
+   _source:{_id:id,type:"spell",system:{source:{rules:"2024",book},identifier,level:1}},testUserPermission:()=>true};
  };
  const a=make("A","allowed","XPHB"), b=make("B","blocked","FRAiF"), duplicate=make("C","allowed","AU"),
   unknown=make("D","allowed","unrecognized"), privateDoc=make("E","allowed","XPHB","hidden.items");
@@ -685,15 +685,20 @@ test("declared native registry discovery is exact, permission-scoped, and indepe
  result=await check([a,unknown],["allowed"]);assert.equal(result.unresolved,1);assert.equal(result.candidates.has("allowed"),false);
  result=await check([a],["wrong"]);assert.equal(result.disagreement,1);
  result=await check([a],["allowed","missing"]);assert.equal(result.unlinked,1);
- const high=make("F","high","unknown");high.system.level=9;rows.set(high.uuid,high);
+ const high=make("F","high","unknown");high.system.level=9;high._source.system.level=9;rows.set(high.uuid,high);
  const highDuplicate1=make("G","high-duplicate","XPHB"),highDuplicate2=make("H","high-duplicate","AU");
- highDuplicate1.system.level=9;highDuplicate2.system.level=9;
+ highDuplicate1.system.level=9;highDuplicate1._source.system.level=9;highDuplicate2.system.level=9;highDuplicate2._source.system.level=9;
  rows.set(highDuplicate1.uuid,highDuplicate1);rows.set(highDuplicate2.uuid,highDuplicate2);
  result=await check([a,high,highDuplicate1,highDuplicate2],["allowed","high","high-duplicate"]);
  assert.equal(result.candidates.get("allowed").uuid,a.uuid);
  assert.equal(spellDiscoveryIssues(result,{maxLevel:1}).blocking,false);
  assert.equal(spellDiscoveryIssues(result,{exhaustive:true,maxLevel:1}).blocking,false);
  assert.equal(spellDiscoveryIssues(result,{exhaustive:true,maxLevel:9}).blocking,true);
+ high._source.system.level=1;
+ const inconsistent=await check([a,high],["allowed","high"]);
+ assert.equal(inconsistent.disagreement,1);
+ assert.equal(spellDiscoveryIssues(inconsistent,{exhaustive:true,maxLevel:1}).blocking,true);
+ high._source.system.level=9;
  const plan={incomplete:[],required:[],errors:[]};
  const options=[...result.candidates.values()].map(d=>({identifier:d.system.identifier,uuid:d.uuid}));
  assert.deepEqual(exactSpellDecision(plan,{key:"wizard",count:1,options},["allowed"]),options);
@@ -872,4 +877,22 @@ test("completion rechecks pack visibility after asynchronous source proof",async
   visible=false;return {blocking:false};
  }});
  await assert.rejects(verify(),/Native completion source permission changed/);
+});
+
+
+test("native-declared spell spending state is separate from unchanged mechanics",()=>{
+ const a=structuredClone(raw),b=structuredClone(raw);
+ a.system.uses={max:"2",recovery:[{period:"lr",type:"recoverAll"}],spent:1};
+ b.system.uses={...structuredClone(a.system.uses),spent:0};
+ a.system.activities.abc.uses={max:"1",recovery:[],spent:1};
+ b.system.activities.abc.uses={max:"1",recovery:[],spent:0};
+ const item={_source:a},source={_source:b},options={typed:true,nativeSpent:true};
+ assert.equal(checkOwnedSpellMechanics(item,source,{typed:true}),false);
+ assert.equal(checkOwnedSpellMechanics(item,source,options),true);
+ a.system.uses.spent=-1;assert.equal(checkOwnedSpellMechanics(item,source,options),false);
+ a.system.uses.spent=1.5;assert.equal(checkOwnedSpellMechanics(item,source,options),false);
+ a.system.uses.spent=1;a.system.uses.max="3";assert.equal(checkOwnedSpellMechanics(item,source,options),false);
+ a.system.uses.max="2";a.system.uses.recovery[0].period="sr";assert.equal(checkOwnedSpellMechanics(item,source,options),false);
+ a.system.uses.recovery[0].period="lr";a.system.activities.abc.damage.parts[0].formula="2d4";
+ assert.equal(checkOwnedSpellMechanics(item,source,options),false);
 });

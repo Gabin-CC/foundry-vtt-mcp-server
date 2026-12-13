@@ -61,6 +61,7 @@ export async function collectSpellSourceOptions(list,{runtime=globalThis.game,re
     const id=ident(source);
     if(source.type!=="spell"||typeof id!=="string"||!id||!ids.has(id)||
        !Number.isInteger(source.system?.level)||source.system.level<0||source.system.level>9||
+       (!certified&&(source._source?.system?.level!==source.system.level||source._source?.system?.identifier!==id))||
        (certified&&(id!==ident(entry)||source.system.level!==entry.system?.level))){
       disagreement++;gaps.push({kind:"disagreement",level:null});continue;
     }

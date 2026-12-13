@@ -160,10 +160,29 @@ export function exactOwnedRef(item){
  const refs=[...new Set([item?._stats?.compendiumSource,item?.flags?.dnd5e?.sourceId].filter(Boolean))];
  return refs.length===1&&UUID.test(refs[0])?refs[0]:null;
 }
-// Explicitly allowed class-spell acquisition state from spellbook.mjs. Everything else in
-// raw system, effects and flags is checked. No activity/effect/description normalization.
-function spellMechanics(raw){
- const system={...raw?.system};
+// D&D5e 6.1.0 UsesField stores spent separately from the formula max and
+// recovery. ActivitiesTemplate._resetData explicitly resets these two paths.
+// Native spending/recovery is state, not publisher mechanics or a claim that
+// a particular historical expenditure occurred. Never omit max/recovery,
+// consumption targets, formulas, IDs, effects or arbitrary nested fields.
+function mutableSpellSystem(rawSystem){
+ const system={...rawSystem};
+ const usesState=uses=>{
+   if(!uses||typeof uses!=="object"||Array.isArray(uses)||!Object.hasOwn(uses,"spent"))return uses;
+   if(!Number.isInteger(uses.spent)||uses.spent<0)throw Error("Invalid native spent state");
+   const {spent,...mechanics}=uses;return mechanics;
+ };
+ if(Object.hasOwn(system,"uses"))system.uses=usesState(system.uses);
+ if(system.activities&&typeof system.activities==="object"&&!Array.isArray(system.activities)){
+   system.activities=Object.fromEntries(Object.entries(system.activities).map(([id,a])=>
+     [id,a&&typeof a==="object"&&Object.hasOwn(a,"uses")?{...a,uses:usesState(a.uses)}:a]));
+ }
+ return system;
+}
+// Explicit class-spell acquisition state from spellbook.mjs. Preserve the
+// raw mechanics and effects; only native-declared 6.1.0 spending state differs.
+function spellMechanics(raw,{nativeSpent=false}={}){
+ const system=nativeSpent?mutableSpellSystem(raw?.system):{...raw?.system};
  for(const k of ["sourceItem","method","prepared"])delete system[k];
  const flags={...raw?.flags};
  if(flags.dnd5e){
@@ -173,7 +192,7 @@ function spellMechanics(raw){
  }
  return {type:raw?.type,system,effects:raw?.effects??[],flags};
 }
-export function checkOwnedSpellMechanics(item,source,{typed=false}={}){
+export function checkOwnedSpellMechanics(item,source,{typed=false,nativeSpent=false}={}){
  try{
    if(typed){nativeValueDigest(item._source);nativeValueDigest(source._source);}
    const a=item._source.system,b=source._source.system;
@@ -187,7 +206,7 @@ export function checkOwnedSpellMechanics(item,source,{typed=false}={}){
    }
    if(a.prepared!==b.prepared&&!Object.values(globalThis.CONFIG?.DND5E?.spellPreparationStates??{}).some(s=>s.value===a.prepared))return false;
    const digest=typed?nativeValueDigest:rawItemDigest;
-   return digest(spellMechanics(item._source))===digest(spellMechanics(source._source));
+   return digest(spellMechanics(item._source,{nativeSpent}))===digest(spellMechanics(source._source,{nativeSpent}));
  }
  catch{return false;}
 }
@@ -203,7 +222,7 @@ export async function checkRuntimeOwned(item,user,resolve,domain="sources",{spel
  if(d.blocking)return d;
  if(!stillOwned())return diagnostic("embedded_source_or_permission_changed");
  if(item.system?.identifier!==doc.system?.identifier||
-    (item.type==="spell"&&(item.system?.level!==doc.system?.level||(spellMechanicsRequired&&!checkOwnedSpellMechanics(item,doc,{typed:sourceMode==="native-declared"||approved.get(uuid)?.nativeProjection?.valueFormat===NATIVE_VALUE_FORMAT})))))
+    (item.type==="spell"&&(item.system?.level!==doc.system?.level||(spellMechanicsRequired&&!checkOwnedSpellMechanics(item,doc,{typed:sourceMode==="native-declared"||approved.get(uuid)?.nativeProjection?.valueFormat===NATIVE_VALUE_FORMAT,nativeSpent:sourceMode==="native-declared"&&globalThis.game?.system?.version==="6.1.0"})))))
    return diagnostic("embedded_mechanics_unverified",STATUS.UNKNOWN);
  return d;
 }
