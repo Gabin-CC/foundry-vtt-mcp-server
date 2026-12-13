@@ -780,9 +780,28 @@ const preparationOf = actor => Object.entries(actor.spellcastingClasses ?? {}).m
  * document lifecycle runs. The preview applies the same changes to an in-memory actor clone and reads dnd5e's
  * prepared-spell counts from it; a change that raises a class above dnd5e's preparation maximum is refused.
  */
+// Validate the observed edit basis after asynchronous source/permission checks.
+// This catches local drift; it is not a Foundry database CAS or server lock.
+export function assertNativeEditBasis({runtime,actor,principal,observed}) {
+  const user=runtime.user;
+  if(!user||user.id!==principal.id||user.role!==principal.role||
+     user.isGM!==principal.isGM||runtime.actors.get(actor.id)!==actor||
+     !actor.isOwner||!actor.canUserModify(user,"update"))
+    throw new ActionError("Actor identity or permission changed during native edit");
+  for(const entry of observed){
+    const current=actor.items.get(entry.item.id);
+    if(current!==entry.item||!current.isOwner||current.type!==entry.type||
+       current.system?.[entry.field]!==entry.rawBefore)
+      throw new ActionError("Item state or ownership changed during native edit");
+  }
+}
+
 async function editItems({ actorId, equipment = {}, prepared = {}, quantities = {}, apply = false }, { fail }) {
   const actor = ownedActor(actorId);
-  const updates = new Map(), changes = [];
+  const principal={id:game.user.id,role:game.user.role,isGM:game.user.isGM};
+  const updates = new Map(), changes = [], observed=[];
+  const observe=(item,field)=>observed.push({item,type:item.type,field,rawBefore:item.system[field]});
+  const assertBasis=()=>assertNativeEditBasis({runtime:game,actor,principal,observed});
   const set = (item, field, before, after) => {
     if (before === after) return;
     updates.set(item.id, { ...(updates.get(item.id) ?? { _id: item.id }), [`system.${field}`]: after });
@@ -792,19 +811,23 @@ async function editItems({ actorId, equipment = {}, prepared = {}, quantities = 
   for (const [id, on] of Object.entries(equipment)) {
     const item = get(id);
     if (!("equipped" in (item.system ?? {}))) fail(`${item.name} cannot be equipped`);
+    observe(item,"equipped");
     set(item, "equipped", Boolean(item.system.equipped), on);
   }
   for (const [id, quantity] of Object.entries(quantities)) {
     const item = get(id);
     if (!("quantity" in (item.system ?? {}))) fail(`${item.name} has no quantity`);
     if (quantity > item.system.quantity && !game.user.isGM) fail(`Only a Gamemaster may increase the quantity of ${item.name}`);
+    observe(item,"quantity");
     set(item, "quantity", item.system.quantity, quantity);
   }
   const ALWAYS = CONFIG.DND5E.spellPreparationStates?.always?.value ?? 2;
   for (const [id, on] of Object.entries(prepared)) {
     const item = get(id);
     if (item.type !== "spell") fail(`${item.name} is not a spell`);
+    observe(item,"prepared");
     const proof=await checkRuntimeOwned(item,game.user,fromUuid,"spells");if(proof.blocking)fail(proof.code);
+    assertBasis();
     if (item.system.prepared === ALWAYS) fail(`${item.name} is always prepared`);
     if (!(item.system.level > 0) || !CONFIG.DND5E.spellcasting?.[item.system.method]?.prepares) {
       fail(`${item.name} is not prepared through its spellcasting method`);
@@ -812,7 +835,18 @@ async function editItems({ actorId, equipment = {}, prepared = {}, quantities = 
     set(item, "prepared", Number(item.system.prepared) || 0, on ? 1 : 0);
   }
   const list = [...updates.values()];
+  assertBasis();
   if (!list.length) return { status: "no_change", changes, preparation: preparationOf(actor) };
+  // Preview and commit use the same exact admission checks. After every
+  // await, detect drift in all touched values, not just the current item.
+  for(const u of list){
+    const current=actor.items.get(u._id);
+    const domain=current?.type==="spell"?"spells":"equipment";
+    const proof=await checkRuntimeOwned(current,game.user,fromUuid,domain);
+    if(proof.blocking)fail(proof.code);
+    assertBasis();
+  }
+  // Compute preparation on the current native clone after the last await.
   const clone = actor.clone({}, { keepId: true });
   for (const { _id, ...data } of list) clone.items.get(_id).updateSource(data);
   clone.reset();
@@ -822,8 +856,7 @@ async function editItems({ actorId, equipment = {}, prepared = {}, quantities = 
   const context=preparationContext({changes:changes.some(c=>c.field==="prepared")});
   if(apply&&context.blocking)return refusal(report([context]));
   if (!apply) return { status: "preview", changes, preparation: after, compliance:report([context]) };
-  for(const u of list){const current=actor.items.get(u._id);const domain=current?.type==="spell"?"spells":"equipment";const proof=await checkRuntimeOwned(current,game.user,fromUuid,domain);if(proof.blocking)fail(proof.code);}
-  if(!actor.canUserModify(game.user,"update"))fail("Actor permission changed");
+  assertBasis();
   await actor.updateEmbeddedDocuments("Item", list);
   return { status: "committed", changes, preparation: preparationOf(actor) };
 }
