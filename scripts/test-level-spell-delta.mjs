@@ -84,3 +84,22 @@ test("raw/prepared identity, native class facts, grants and actual actor permiss
  f=fixture("bard",{target:10});await assert.rejects(f.plan(good)); // Magical Secrets not inferred
  f=fixture("wizard");await assert.rejects(f.plan(good));
 });
+
+test("replacement menu omits an unverified owned target without blocking new acquisition",async()=>{
+ const f=fixture();
+ f.deps.checkOwned=async item=>({blocking:item.id==="old"});
+ const p=await f.plan();
+ assert.equal(p.status,"decision_required");assert.equal(p.replaceable.length,0);
+ assert.equal((await f.plan({add:[refs[1]],replace:null})).status,"preview");
+ await assert.rejects(f.plan({add:[refs[1]],replace:{item:"old",uuid:refs[2]}}));
+});
+test("selected removal identity and raw state survive the last source await",async()=>{
+ for(const mutate of [
+   f=>{const old=f.actor.items.get("old"),copy={...old};f.actor.items.set("old",copy);f.actor.itemTypes.spell[0]=copy;},
+   f=>{f.actor.items.get("old").isOwner=false;},
+   f=>{f.actor.items.get("old")._source.system.extra="changed";}
+ ]){
+   const f=fixture();f.deps.checkSource=async doc=>{if(doc.uuid===refs[2])mutate(f);return {blocking:false};};
+   await assert.rejects(f.plan({add:[refs[1]],replace:{item:"old",uuid:refs[2]}}));
+ }
+});

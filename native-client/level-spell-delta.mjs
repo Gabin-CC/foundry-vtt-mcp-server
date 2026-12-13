@@ -101,7 +101,11 @@ export async function planNativeLevelSpellDelta(actor,clone,classItemId,targetLe
     next.prepared.length!==after.value||after.value!==before.value||after.max<before.max)fail();
  const count=after.max-before.max,deficit=before.max-before.value;
  const admitted=[];
- const current=()=>permitted()&&classFacts(actor,targetLevel-1).cls===before.cls&&
+ let removedItem=null,removedRaw=null;
+ const removalCurrent=()=>!removedItem||(actor.items.get(removedItem.id)===removedItem&&
+   removedItem.parent===actor&&removedItem.isOwner&&removedItem.testUserPermission?.(user,"OWNER")&&
+   nativeValueDigest(removedItem._source)===removedRaw);
+ const current=()=>removalCurrent()&&permitted()&&classFacts(actor,targetLevel-1).cls===before.cls&&
    before.cls.isOwner&&before.cls.testUserPermission(user,"OWNER")&&
    classFacts(actor,targetLevel-1).digest===before.digest&&classFacts(clone,targetLevel).cls===after.cls&&
    classFacts(clone,targetLevel).digest===after.digest&&nativeValueDigest(inventory(actor))===oldDigest&&
@@ -120,8 +124,28 @@ export async function planNativeLevelSpellDelta(actor,clone,classItemId,targetLe
    !old.rows.some(row=>row.uuid===doc.uuid||row.identifier===doc.system.identifier))
    .map(doc=>({uuid:doc.uuid,identifier:doc.system.identifier,level:doc.system.level,name:doc.name}))
    .sort((a,b)=>a.level-b.level||a.identifier.localeCompare(b.identifier));
- const replaceable=old.prepared.filter(row=>!checkClassSpell({uuid:row.uuid,level:row.level,
+ const replacementCandidates=old.prepared.filter(row=>!checkClassSpell({uuid:row.uuid,level:row.level,
    list:before.fact.list,maxLevel:before.fact.maxLevel}).blocking);
+ const replacementBasis=row=>{
+   const item=actor.items.get(row.id);
+   return item?.parent===actor&&item.isOwner&&item.testUserPermission?.(user,"OWNER")?
+     {item,raw:nativeValueDigest(item._source)}:null;
+ };
+ const sameReplacement=basis=>basis&&actor.items.get(basis.item.id)===basis.item&&
+   basis.item.parent===actor&&basis.item.isOwner&&basis.item.testUserPermission?.(user,"OWNER")&&
+   nativeValueDigest(basis.item._source)===basis.raw;
+ // Only verify the requested removal on an explicit plan; menu discovery
+ // may omit unrelated unverified removal candidates without blocking learning.
+ const offered=[];
+ if(choices===undefined)for(const row of replacementCandidates){
+   const basis=replacementBasis(row);
+   if(!basis)continue;
+   const proof=await checkOwned(basis.item,user,resolve,"spells");
+   if(!current())fail();
+   if(!proof.blocking&&sameReplacement(basis))offered.push({row,basis});
+ }
+ const replaceable=offered.filter(x=>sameReplacement(x.basis)).map(x=>x.row);
+ if(!current())fail();
  const summary={class:kind,method,level:targetLevel,max_spell_level:after.fact.maxLevel,
    native_preparation:{before:before.max,after:after.max,existing:before.value,
      historical_deficit: deficit,expected_after:before.value+count},
@@ -134,14 +158,14 @@ export async function planNativeLevelSpellDelta(actor,clone,classItemId,targetLe
  if(options.length<count||picked.add.some(uuid=>!options.some(o=>o.uuid===uuid)))fail();
  let remove=null;
  if(picked.replace){
-   remove=replaceable.find(row=>row.id===picked.replace.item);
+   remove=replacementCandidates.find(row=>row.id===picked.replace.item);
    if(!remove||!options.some(o=>o.uuid===picked.replace.uuid))fail();
-   const item=actor.items.get(remove.id),raw=nativeValueDigest(item._source);
-   if(!item.isOwner||!item.testUserPermission?.(user,"OWNER"))fail();
-   const proof=await checkOwned(item,user,resolve,"spells");
-   if(proof.blocking||!current()||actor.items.get(remove.id)!==item||!item.isOwner||
-      !item.testUserPermission(user,"OWNER")||nativeValueDigest(item._source)!==raw)fail();
-   remove={...remove,raw};
+   const basis=replacementBasis(remove);
+   if(!basis)fail();
+   removedItem=basis.item;removedRaw=basis.raw;
+   const proof=await checkOwned(removedItem,user,resolve,"spells");
+   if(proof.blocking||!current())fail();
+   remove={...remove,raw:removedRaw};
  }
  const add=[];
  for(const uuid of [...picked.add,...(picked.replace?[picked.replace.uuid]:[])]){
@@ -155,10 +179,6 @@ export async function planNativeLevelSpellDelta(actor,clone,classItemId,targetLe
    const proof=await checkSource(doc,uuid,user,"spells","spell");
    if(proof.blocking||!current())fail();
    add.push({uuid,identifier:option.identifier,level:option.level,kind:picked.replace?.uuid===uuid?"replacement":"increase"});
- }
- if(remove){
-   const item=actor.items.get(remove.id);
-   if(!item?.isOwner||!item.testUserPermission?.(user,"OWNER")||nativeValueDigest(item._source)!==remove.raw)fail();
  }
  if(!current())fail();
  return {...summary,status:"preview",add,remove:remove?{id:remove.id,uuid:remove.uuid,identifier:remove.identifier}:null,
