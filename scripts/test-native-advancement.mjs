@@ -140,3 +140,45 @@ test("Trait replay interruption stops further native selections on the manager c
   await assert.rejects(f.adv.apply(1,answer,{automatic:true}),/context changed/);
   assert.equal(failed,1);assert.deepEqual([...f.adv.value.chosen],["forced","a"]);
 });
+
+
+import {exactBuildItem,exactBuildClass,synchronizeBuildOrigin,requireBuildManagerSteps} from "../native-client/build-native-links.mjs";
+function buildLinkFixture(type="race",sourceLetter="A"){
+  const field=type==="race"?"race":"background",id="I".repeat(16),uuid="Compendium.synthetic.origins.Item."+sourceLetter.repeat(16);
+  const source={type,uuid},user={id:"builder",role:4},calls=[];
+  const actor={id:"X".repeat(16),items:new Map(),itemTypes:{race:[],background:[],class:[]},_source:{system:{details:{}}},system:{details:{}},canUserModify:()=>true};
+  const item={id,type,actor,_stats:{compendiumSource:uuid},_source:{type,system:{levels:1}},system:{levels:1,identifier:"same-name"}};
+  actor.items.set(id,item);actor.itemTypes[type].push(item);
+  const write=patch=>{actor._source.system.details[field]=patch["system.details."+field];actor.system.details[field]=item;};
+  actor.updateSource=patch=>{calls.push("source");write(patch);};actor.reset=()=>calls.push("reset");actor.update=async patch=>{calls.push("update");write(patch);return actor;};
+  const actors=new Map([[actor.id,actor]]);
+  return {actor,item,source,user,actors,field,calls};
+}
+test("build native origin link uses exact owned Item even when prepared fallback already resolves it",async()=>{
+  for(const type of ["race","background"]){
+    const f=buildLinkFixture(type);f.actor.system.details[f.field]=f.item;
+    assert.deepEqual(await synchronizeBuildOrigin(f.actor,f.source),{type,source:f.source.uuid,field:f.field});
+    assert.deepEqual(f.calls,["source","reset"]);assert.equal(f.actor._source.system.details[f.field],f.item.id);
+    await synchronizeBuildOrigin(f.actor,f.source);assert.deepEqual(f.calls,["source","reset"]);
+    const g=buildLinkFixture(type);await synchronizeBuildOrigin(g.actor,g.source,{persisted:true,user:g.user,actors:g.actors});
+    assert.deepEqual(g.calls,["update"]);await synchronizeBuildOrigin(g.actor,g.source,{persisted:true,user:g.user,actors:g.actors});assert.deepEqual(g.calls,["update"]);
+  }
+});
+test("build origin link refuses other source, ambiguous Items, wrong raw pointer and missing acknowledgement",async()=>{
+  const f=buildLinkFixture();await assert.rejects(synchronizeBuildOrigin(f.actor,{...f.source,uuid:"Compendium.synthetic.origins.Item."+"B".repeat(16)}),/exact owned/);
+  f.actor._source.system.details.race="Z".repeat(16);await assert.rejects(synchronizeBuildOrigin(f.actor,f.source),/conflicts/);assert.deepEqual(f.calls,[]);
+  const g=buildLinkFixture("background");g.actor.update=async()=>null;
+  await assert.rejects(synchronizeBuildOrigin(g.actor,g.source,{persisted:true,user:g.user,actors:g.actors}),/acknowledged/);
+  const h=buildLinkFixture();h.actors.delete(h.actor.id);await assert.rejects(synchronizeBuildOrigin(h.actor,h.source,{persisted:true,user:h.user,actors:h.actors}),/ownership/);assert.deepEqual(h.calls,[]);
+  const j=buildLinkFixture();j.actor.itemTypes.race.push(j.item);assert.throws(()=>exactBuildItem(j.actor,j.source),/ambiguous/);
+});
+test("build class selection binds exact UUID and raw/native class level instead of shared identifier",()=>{
+  const f=buildLinkFixture("class");assert.equal(exactBuildClass(f.actor,f.source,1),f.item);
+  assert.throws(()=>exactBuildClass(f.actor,{...f.source,uuid:"Compendium.synthetic.origins.Item."+"B".repeat(16)},1),/exact owned/);
+  f.item._source.system.levels=2;assert.throws(()=>exactBuildClass(f.actor,f.source,1),/level mismatch/);
+});
+test("empty native manager is closed and refused, never rendered or direct-dropped",async()=>{
+  let closed=0;const m={steps:[],close:async opts=>{assert.equal(opts.skipConfirmation,true);closed++;},render:()=>assert.fail("render")};
+  await assert.rejects(requireBuildManagerSteps(m,"background"),e=>e.buildCode==="native_direct_drop_path_not_qualified"&&e.buildStage==="background");assert.equal(closed,1);
+  const n={steps:[{}]};assert.equal(await requireBuildManagerSteps(n,"class 1"),n);
+});
