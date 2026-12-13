@@ -80,3 +80,36 @@ export async function acquireInventory(fs,actor,entries,{apply=false,readActor}=
     return {erreur:e.message,a:actor.name,instantane:snapshot,restauration_disponible:false,outcome:"uncertain",snapshot_status:finalized?"observed":"not_finalized"};
   }
 }
+
+// Parent-only preflight for the staged native route. No translated/sanitized
+// creation payload, no legacy book whitelist for declared non-spell gear.
+// The native worker must still re-resolve and authorize the exact document,
+// including any linked spell, against the server-selected source policy.
+export async function planNativeInventoryCandidate(fs,actor,entries) {
+  const mode=process.env.FOUNDRY_NATIVE_SOURCE_MODE??"certified";
+  if(!["certified","native-declared"].includes(mode))throw new Error("Invalid server native source mode");
+  if(Number(fs.user?.role)!==4||actor?.type!=="character"||isStub(actor))
+    throw new Error("Full GM and existing character required for native staging.");
+  if(!Array.isArray(entries)||entries.length!==1)throw new Error("Native staging accepts exactly one approved item with quantity 1");
+  const entry=entries[0];
+  if(!plain(entry)||Object.keys(entry).some(k=>!["uuid","quantity"].includes(k))||
+     (entry.quantity!==undefined&&entry.quantity!==1))
+    throw new Error("Native staging accepts exactly one approved item with quantity 1");
+  const m=typeof entry.uuid==="string"&&UUID.exec(entry.uuid);
+  if(!m)throw new Error("Exact compendium Item UUID required.");
+  const [,pack,id]=m;
+  if(["dnd5e.items","dnd5e.classes","dnd5e.subclasses","dnd5e.races","dnd5e.backgrounds","dnd5e.classfeatures","dnd5e.spells","dnd5e.monsterfeatures"].includes(pack))
+    throw new Error("Legacy source pack refused.");
+  const packs=(await fs.worldData()).packs||[];
+  if(!packs.some(p=>p.id===pack&&p.type==="Item"))throw new Error("Exact source pack is unavailable.");
+  const raw=(await fs.doc("get","Item",{pack,query:{_id:id}})).find(d=>d._id===id);
+  if(!raw||isStub(raw)||!GEAR.has(raw.type)||raw.type==="backpack"||!plain(raw.system)||raw.system.source?.rules!=="2024")
+    throw new Error("Exact source is not an accessible D&D 2024 inventory item.");
+  if((raw.items||[]).length||Object.keys(raw.system.advancement||{}).length||raw.system.container)
+    throw new Error("Bundled items, container links or inventory advancement require a separate native workflow.");
+  const evidence=mode==="certified"?(publisher(pack)?{ok:true,book:"2024 publisher pack"}:book2024(raw)):
+    {ok:true,book:typeof raw.system.source.book==="string"?raw.system.source.book:null};
+  if(!evidence.ok)throw new Error("Source book is unverified: "+evidence.reason);
+  return {source:entry.uuid,quantity:1,name:raw.name,type:raw.type,book:evidence.book,
+    source_scope:"parent_metadata_only_native_admission_required"};
+}
