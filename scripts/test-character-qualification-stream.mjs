@@ -100,6 +100,10 @@ test("missing effect observations and ambiguous container identities never count
   const b=persistentFixture("b");delete b.items[0].effects;assert.throws(()=>persistentCharacterEvidence(b),/incomplete/);
   const c=persistentFixture("b");c.items.push({...structuredClone(c.items[0]),_id:"D".repeat(16)});assert.throws(()=>persistentCharacterEvidence(c),/ambiguous/);
   const d=persistentFixture("b");d.items[1].system.container="Z".repeat(16);assert.throws(()=>persistentCharacterEvidence(d),/incomplete/);
+  const e=persistentFixture("b");e.items[0].system.container=e.items[0]._id;assert.throws(()=>persistentCharacterEvidence(e),/incomplete/);
+  const f=persistentFixture("b");f.items[1].system.container=f.items[2]._id;assert.throws(()=>persistentCharacterEvidence(f),/incomplete/);
+  for(const k of ["currency","resources","spells"]){const raw=persistentFixture("a");delete raw.system[k];assert.throws(()=>persistentCharacterEvidence(raw),/incomplete/);}
+  const g=persistentFixture("b");delete g.system.attributes.hp.value;assert.throws(()=>persistentCharacterEvidence(g),/incomplete/);
   assert.equal(comparePersistentCharacterEvidence({},{}).status,"BLOCKED");
 });
 

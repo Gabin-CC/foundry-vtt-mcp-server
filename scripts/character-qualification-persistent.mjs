@@ -14,11 +14,25 @@ const sorted=rows=>rows.map(canonical).sort((a,b)=>JSON.stringify(a).localeCompa
 export function persistentCharacterEvidence(raw){
   if(raw?.type!=="character"||!ID.test(raw._id??"")||!Array.isArray(raw.items)||
      !Array.isArray(raw.effects)||!obj(raw.system))fail();
-  const byId=new Map(), counts=new Map();
+  // These are mandatory persistent character observations, not default values.
+  const hp=raw.system.attributes?.hp;
+  if(!obj(hp)||!Number.isFinite(hp.value)||!obj(raw.system.currency)||!Object.keys(raw.system.currency).length||
+     !obj(raw.system.spells)||!obj(raw.system.resources))fail();
+  const byId=new Map(), counts=new Map(), byItem=new Map();
   for(const item of raw.items){
     const ref=exactOwnedRef(item);
     if(!ref||!ID.test(item._id??"")||byId.has(item._id)||!obj(item.system)||!Array.isArray(item.effects))fail();
-    byId.set(item._id,ref);counts.set(ref,(counts.get(ref)??0)+1);
+    byId.set(item._id,ref);byItem.set(item._id,item);counts.set(ref,(counts.get(ref)??0)+1);
+  }
+  // A dangling or cyclic container relationship cannot count as valid evidence.
+  for(const item of raw.items){
+    const chain=new Set([item._id]);
+    let parent=item.system.container;
+    while(parent!=null){
+      const container=byItem.get(parent);
+      if(!ID.test(parent)||!container||container.type!=="container"||chain.has(parent))fail();
+      chain.add(parent);parent=container.system.container;
+    }
   }
   function itemRef(id){
     const ref=byId.get(id);
