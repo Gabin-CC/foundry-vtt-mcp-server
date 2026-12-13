@@ -399,3 +399,29 @@ test("raw document acknowledgements require exact explicit IDs, not just matchin
   }
   assert.equal((await receipts(dir)).length,4);
 }));
+
+test("falsy and non-Error transaction rejections never retire a possible write",async()=>withReceiptDir(async dir=>{
+  const {bindOperation}=await import("../src/world-transaction.mjs");
+  const values=[undefined,null,false,0,"","opaque rejection"];
+  for(const [i,value] of values.entries()){
+    await assert.rejects(withWorldTransaction(async()=>{throw value;}),/transaction callback rejected/);
+    for(const phase of ["after","during"]){
+      const session={world:{id:"falsy-"+phase+"-"+i},userId:"owner",session:"cookie",user:{role:4}};
+      const id="falsy-"+phase+"-"+i;
+      let writes=0;
+      await assert.rejects(withWorldTransaction(async()=>{
+        await bindOperation(session,id,{name:"fixture"});
+        await withMutationTransport(session,"write",async()=>{
+          writes++;
+          if(phase==="during")throw value;
+          return {status:"committed"};
+        });
+        throw value;
+      }),error=>error.outcome==="uncertain"&&error.operationReceipt?.id===id&&
+        error.operationReceipt?.status==="uncertain"&&/reconciliation/.test(error.message));
+      await assert.rejects(withWorldTransaction(()=>withMutationTransport(session,"retry",async()=>{writes++;})),/Unresolved MCP mutation receipt/);
+      assert.equal(writes,1);
+    }
+  }
+  assert.equal((await receipts(dir)).length,values.length*2);
+}));
