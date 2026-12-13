@@ -9,6 +9,7 @@ import {loadNativeCatalogue} from "./native-catalogue.mjs";
 import { saveSnapshot, finalizeActorSnapshot } from "./snapshots.mjs";
 import { captureActorState, sameActorState } from "./actor-progress.mjs";
 import { levelFor, LEVEL, isStub } from "./access.mjs";
+import { mutationNeedsReconciliation } from "./mutation-outcome.mjs";
 import { withWorldTransaction, withMutationTransport, nativeRequestMayWrite, notStarted, markTransactionUncertain } from "./world-transaction.mjs";
 
 // A booted headless client costs ~15 s and ~0.7–0.8 GB: keep at most one, for one Foundry user, while it is
@@ -315,8 +316,7 @@ async function runNativeNow(session, request) {
       throw nativeFailure({ ...message, error: message.error ?? "Missing native result." }, "execute", mayWrite);
     if(message.completion?.requires_reconciliation)markTransactionUncertain();
     if(message.completion)message.result={...message.result,native_completion:message.completion};
-    if (nativeRequestMayWrite(request) && (message.result.status === "error" || message.result.actor?.partial ||
-        (Array.isArray(message.result.applied) && message.result.applied.some(row => row.error))))
+    if (nativeRequestMayWrite(request) && mutationNeedsReconciliation(message.result))
       markTransactionUncertain();
     return message.result;
   } finally {
@@ -370,8 +370,10 @@ export async function withActorSnapshot(fs, actor, tool, apply, operation) {
     let result;
     try {
       result = await operation();
-      if(result?.native_completion?.requires_reconciliation)
+      if(mutationNeedsReconciliation(result)) {
+        markTransactionUncertain();
         return {...result,snapshot,snapshot_status:"not_finalized",automatic_restore:false,outcome:"uncertain"};
+      }
       const after = captureActorState(await read());
       if (["preview", "decision_required", "invalid_decision", "no_change"].includes(result?.status)) {
         if (!sameActorState(before, after)) throw new Error("Non-commit result but actor changed; inspect actor.");
