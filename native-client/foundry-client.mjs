@@ -6,7 +6,7 @@ import { createBrowserEnvironment, installBrowserFetch, installQualificationWebA
 import { assertRuntimeCompatibility } from "./runtime-compatibility.mjs";
 import { waitForBabele } from "./babele-readiness.mjs";
 
-export async function bootFoundryClient({ url, session, userId, skipPackages = [], allowModules = null, timeoutMs = 180000, log = () => {}, qualification = null, coreVersion, onPhase = () => {}, onFatal = () => {} }) {
+export async function bootFoundryClient({ url, session, userId, skipPackages = [], allowModules = null, timeoutMs = 180000, log = () => {}, qualification = null, coreVersion, onPhase = () => {}, onFatal = () => {}, onBabeleStage = () => {} }) {
   const metrics = { start: performance.now() };
   onPhase("login");
   const jar = new Map();
@@ -73,7 +73,7 @@ export async function bootFoundryClient({ url, session, userId, skipPackages = [
   Hooks.on("error", onHookError);
   const ready = new Promise(resolve => Hooks.once("ready", resolve));
   const babele = loaded.some(src => /^\/modules\/babele\/script\/babele\.js(?:\?|$)/.test(src))
-    ? waitForBabele(Hooks) : null;
+    ? waitForBabele(Hooks, () => globalThis.game, onBabeleStage) : null;
   let timer;
   const adapters = [];
   try {

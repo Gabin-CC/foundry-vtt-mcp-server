@@ -39,7 +39,7 @@ let busy = false;
 process.on("message", async ({ id, connection, request, bootOnly, probeOnly, shutdownOnly, qualificationNetwork }) => {
   if (busy) process.exit(1);
   busy = true;
-  let response, started = false, phase = "startup";
+  let response, started = false, phase = "startup", babeleStage = null;
   try {
     if(shutdownOnly!==undefined&&(shutdownOnly!==true||!booted||!qualification||!connection?.qualification||
        request!==undefined||bootOnly||probeOnly||connection.projectionCapture))throw Error("Invalid qualification shutdown request");
@@ -80,7 +80,7 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, shu
         const fatal = new Promise((_, reject) => { rejectBoot = reject; });
         try {
           booted = await Promise.race([bootFoundryClient({ ...connection, allowModules: new Set(connection.modules ?? []),
-            onPhase: value => { phase = value; }, onFatal: () => {
+            onPhase: value => { phase = value; }, onBabeleStage: value => { babeleStage = value; }, onFatal: () => {
               if (booting && rejectBoot) rejectBoot(new Error("Fatal browser initialization error"));
               else process.exit(1);
             } }), fatal]);
@@ -143,7 +143,7 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, shu
     try{qualificationFence?.scope(null);}catch{}
     // recycle: an action stopped by its headless guard (a window waiting for a user, a timeout) may have left dnd5e
     // waiting; the parent stops this client after answering, without retrying the operation.
-    response = { id, error: bootOnly ? (error?.code === "native_runtime_incompatible" ? error.message : "Native initialization failed at " + phase + " (" + (error instanceof TypeError ? "TypeError" : error instanceof SyntaxError ? "SyntaxError" : "error") + ")") : String(error?.message ?? "Native operation failed"), restart: !started && (Boolean(error?.restart) || !globalThis.game?.ready), notStarted: !started, recycle: started || Boolean(error?.recycle) };
+    response = { id, error: bootOnly ? (error?.code === "native_runtime_incompatible" ? error.message : "Native initialization failed at " + phase + " (" + (error instanceof TypeError ? "TypeError" : error instanceof SyntaxError ? "SyntaxError" : "error") + ")" + (babeleStage ? " [babele:" + babeleStage + "]" : "")) : String(error?.message ?? "Native operation failed"), restart: !started && (Boolean(error?.restart) || !globalThis.game?.ready), notStarted: !started, recycle: started || Boolean(error?.recycle) };
   }
   response.memory = process.memoryUsage();
   if (!process.connected) process.exit(1);

@@ -182,6 +182,29 @@ test("Babele native failure is not readiness and the error propagates",async()=>
   gate.close();
 });
 
+test("Babele exposes only fixed markers when native init returns false",async()=>{
+  for(const afterData of [false,true]) {
+    const f=babeleFixture(), stages=[];
+    f.babele.init=async()=>{if(afterData)f.hooks.emit("babele.dataLoaded");return false;};
+    const gate=waitForBabele(f.hooks,()=>f.game,value=>stages.push(value));
+    f.hooks.emit("babele.init",f.babele);
+    assert.equal(await f.babele.init(),false);
+    await assert.rejects(gate.ready,/native init returned false/);
+    assert.equal(stages.at(-1),afterData?"init_false_after_data":"init_false_before_data");
+    gate.close();
+  }
+});
+test("Babele observes application failure without leaking native error text",async()=>{
+  const f=babeleFixture({reject:true}), stages=[];
+  const gate=waitForBabele(f.hooks,()=>f.game,value=>stages.push(value));
+  f.hooks.emit("babele.init",f.babele);
+  f.hooks.emit("babele.dataLoaded");
+  await assert.rejects(f.babele.applyRuntimeTranslations({shareSources:true}),/synthetic Babele failure/);
+  await assert.rejects(gate.ready,/synthetic Babele failure/);
+  assert.deepEqual(stages,["waiting_init","init_seen","data_loaded","application_entered","application_rejected"]);
+  gate.close();
+});
+
 test("restricted worker waits for Babele native application before acknowledging boot", {timeout:30000}, async t=>{
   if(!runtimeCompatibility("14.371").compatible)return t.skip("Foundry 14 features unavailable");
   let mode="success", settingsWrites=0;
@@ -197,6 +220,11 @@ test("restricted worker waits for Babele native application before acknowledging
   </script><script src="/modules/babele/script/babele.js"></script>`;
   const script=()=>`
     class Facade{
+      async init(callback){
+        if(${JSON.stringify(mode)}==="load-failure")return false;
+        Hooks.callAll("babele.dataLoaded");
+        try{await callback(this);return true;}catch{return false;}
+      }
       async applyRuntimeTranslations(options){
         if(options.shareSources)await fetch("/synthetic-setting",{method:"POST"});
         await new Promise(resolve=>setTimeout(resolve,60));
@@ -206,8 +234,7 @@ test("restricted worker waits for Babele native application before acknowledging
     }
     Hooks.once("init",()=>{game.babele=new Facade();Hooks.callAll("babele.init",game.babele);});
     Hooks.once("ready",async()=>{
-      try{await game.babele.applyRuntimeTranslations({shareSources:true});Hooks.callAll("babele.ready");}
-      catch{/* mirror native Babele handling */}
+      if(await game.babele.init(babele=>babele.applyRuntimeTranslations({shareSources:true})))Hooks.callAll("babele.ready");
     });
     document.addEventListener("DOMContentLoaded",()=>{
       globalThis.game={user:{id:"synthetic",role:4},world:{id:"synthetic"},socket:{connected:true},modules:new Map([["babele",{version:"2.9.1"}]])};
@@ -244,7 +271,12 @@ test("restricted worker waits for Babele native application before acknowledging
     mode="failure";
     const failed=await request();
     assert.equal(failed.result,undefined);
-    assert.match(failed.error,/initialization failed at babele_ready/);
+    assert.match(failed.error,/initialization failed at babele_ready.*babele:application_rejected/);
+    assert.doesNotMatch(failed.error,/synthetic Babele application failure/);
+    mode="load-failure";
+    const loadFailed=await request();
+    assert.equal(loadFailed.result,undefined);
+    assert.match(loadFailed.error,/babele:init_false_before_data/);
     assert.equal(settingsWrites,0);
     assert.equal(applications,1);
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
