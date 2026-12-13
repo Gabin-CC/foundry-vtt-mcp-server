@@ -4,7 +4,7 @@
 export function mutationNeedsReconciliation(result) {
   return result?.outcome === "uncertain" || result?.outcome === "partial" ||
     result?.status === "error" || result?.status === "partial" ||
-    result?.actor?.partial === true || Boolean(result?.acteur_partiel) || Boolean(result?.erreur) ||
+    Boolean(result?.actor?.partial) || Boolean(result?.acteur_partiel) || Boolean(result?.erreur) ||
     result?.native_completion?.requires_reconciliation === true ||
     result?.completion?.requires_reconciliation === true ||
     (Array.isArray(result?.applied) && result.applied.some(row => Boolean(row?.error)));
