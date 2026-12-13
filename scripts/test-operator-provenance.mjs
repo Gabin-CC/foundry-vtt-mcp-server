@@ -938,3 +938,58 @@ test("ordinary Cast cache requires the exact native parent and generated mechani
  assert.equal((await check()).code,"spell_book_not_allowed");spellRaw.system.source.book="XPHB";server.set(uuid,structuredClone(spellRaw));
  setNativeCatalogue(null,"world",identity,"certified");assert.equal((await check()).blocking,true);
 });
+
+
+test("native grant projection uses exact current parent config and native spell transformation",async t=>{
+ const user={id:"u",role:1},pack={documentName:"Item",testUserPermission:()=>true};
+ const runtime={user,world:{id:"world"},system:{version:"6.1.0"},packs:new Map([["synthetic.items",pack]])};
+ const identity={userId:"u",role:1,worldId:"world",profileDigest:"a".repeat(64)};
+ const attackId="AAAAAAAAAAAAAAAA",generatedId="GGGGGGGGGGGGGGGG",ownedForwardId="HHHHHHHHHHHHHHHH";
+ const spellRaw={_id:id,type:"spell",system:{source:{rules:"2024",book:"XPHB"},identifier:"synthetic",level:1,method:"spell",prepared:0,activities:{[attackId]:{_id:attackId,type:"attack",damage:{formula:"1d4"}}}},effects:[],flags:{}};
+ const spell={uuid,id,type:"spell",pack:"synthetic.items",_source:spellRaw,system:spellRaw.system,testUserPermission:()=>true,
+  clone(changes){const raw=structuredClone(this._source);raw._id=changes._id;raw._stats=structuredClone(changes._stats);raw.flags.dnd5e={sourceId:changes["flags.dnd5e.sourceId"],advancementOrigin:changes["flags.dnd5e.advancementOrigin"],advancementRoot:changes["flags.dnd5e.advancementRoot"]};return {toObject:()=>raw};}};
+ const featId="FFFFFFFFFFFFFFFF",featUuid="Compendium.synthetic.items.Item."+featId;
+ const featRaw={_id:featId,type:"feat",system:{identifier:"synthetic-feat",source:{rules:"2024",book:"WoW"}}};
+ const configRaw={items:[{uuid}],spell:{ability:["int"],method:"innate",prepared:2}};
+ const actor={items:new Map()};
+ const parent={id:"parent",type:"feat",isOwner:true,parent:actor,_stats:{compendiumSource:featUuid},_source:structuredClone(featRaw),system:{identifier:"synthetic-feat",advancement:new Map()}};
+ const origin="parent.grant",ownedId="owned";
+ const value={added:{[ownedId]:uuid},ability:"int"};
+ let calls=0;
+ const transform=(data,{ability})=>{calls++;data.system.ability=ability;data.system.method="innate";data.system.prepared=2;data.system.sourceItem="feat:synthetic-feat";data.system.uses={max:"1",spent:0,recovery:[{period:"lr",type:"recoverAll"}]};data.system.activities[generatedId]={_id:generatedId,type:"forward",activity:{id:attackId},consumption:{targets:[{type:"itemUses",value:"1"}]}};};
+ const spellConfig={item:parent,ability:new Set(["int"]),applySpellChanges:transform};
+ const adv={id:"grant",item:parent,constructor:{typeName:"ItemGrant"},configuration:{items:[{uuid}],spell:spellConfig},value,toObject:()=>({configuration:structuredClone(configRaw),value:structuredClone(value)})};
+ parent.system.advancement.set("grant",adv);actor.items.set(parent.id,parent);
+ const sourceConfig=structuredClone(configRaw);
+ const feat={uuid:featUuid,id:featId,type:"feat",pack:"synthetic.items",_source:featRaw,system:{...featRaw.system,advancement:new Map([["grant",{constructor:{typeName:"ItemGrant"},toObject:()=>({configuration:structuredClone(sourceConfig)})}]])},testUserPermission:()=>true};
+ const docs=new Map([[uuid,spell],[featUuid,feat]]),resolve=async ref=>docs.get(ref);
+ const server=attachSyntheticSocket(runtime,[spell,feat]);
+ runtime.items={fromCompendium:doc=>({_stats:{compendiumSource:doc.uuid}})};
+ const previous=globalThis.game,previousConfig=globalThis.CONFIG;globalThis.game=runtime;
+ globalThis.CONFIG={Item:{documentClass:class {constructor(raw){this._source=structuredClone(raw);this.id=raw._id;this.type=raw.type;}}}};
+ setNativeCatalogue(null,"world",identity,"native-declared");t.after(()=>{globalThis.game=previous;globalThis.CONFIG=previousConfig;setNativeCatalogue(null,"world");});
+ const raw=spell.clone({_id:ownedId,_stats:{compendiumSource:uuid},"flags.dnd5e.sourceId":uuid,"flags.dnd5e.advancementOrigin":origin,"flags.dnd5e.advancementRoot":origin}).toObject();
+ transform(raw,{ability:"int"});raw.system.activities[ownedForwardId]={...raw.system.activities[generatedId],_id:ownedForwardId};delete raw.system.activities[generatedId];
+ raw.system.uses.spent=1;
+ const owned={id:ownedId,parent:actor,type:"spell",isOwner:true,_stats:{compendiumSource:uuid},flags:structuredClone(raw.flags),_source:raw,system:{identifier:"synthetic",level:1}};
+ actor.items.set(ownedId,owned);
+ const check=()=>checkRuntimeOwned(owned,user,resolve,"spells");
+ const proof=await check();assert.equal(proof.blocking,false);assert.equal(proof.scope,"current_native_grant_projection_observed_not_historical_or_cas");assert.equal(proof.certified,false);
+ assert.equal(raw.system.activities[ownedForwardId]._id,ownedForwardId);assert.equal(raw.system.uses.spent,1);
+ raw.system.activities[ownedForwardId].consumption.targets[0].value="0";assert.equal((await check()).blocking,true);raw.system.activities[ownedForwardId].consumption.targets[0].value="1";
+ raw.system.activities[attackId].damage.formula="9d4";assert.equal((await check()).blocking,true);raw.system.activities[attackId].damage.formula="1d4";
+ const extra="IIIIIIIIIIIIIIII";raw.system.activities[extra]={...structuredClone(raw.system.activities[ownedForwardId]),_id:extra};assert.equal((await check()).blocking,true);delete raw.system.activities[extra];
+ value.added[ownedId]=featUuid;assert.equal((await check()).code,"embedded_grant_context_unverified");value.added[ownedId]=uuid;
+ value.ability="cha";assert.equal((await check()).blocking,true);value.ability="int";
+ sourceConfig.spell.method="pact";assert.equal((await check()).code,"embedded_grant_configuration_unverified");sourceConfig.spell.method="innate";
+ parent.isOwner=false;assert.equal((await check()).blocking,true);parent.isOwner=true;
+ const before=calls;spellRaw.system.source.book="WoW";server.set(uuid,structuredClone(spellRaw));assert.equal((await check()).code,"spell_book_not_allowed");assert.equal(calls,before);spellRaw.system.source.book="XPHB";server.set(uuid,structuredClone(spellRaw));
+ spellConfig.applySpellChanges=(data,options)=>{transform(data,options);parent.isOwner=false;};assert.equal((await check()).blocking,true);parent.isOwner=true;spellConfig.applySpellChanges=transform;
+ // Native ItemChoice uses its level-keyed record and native type restriction.
+ adv.constructor={typeName:"ItemChoice"};feat.system.advancement.get("grant").constructor={typeName:"ItemChoice"};
+ delete value.added[ownedId];value.added["1"]={[ownedId]:uuid};adv._validateItemType=()=>true;
+ assert.equal((await check()).blocking,false);
+ adv._validateItemType=()=>false;assert.equal((await check()).code,"embedded_grant_choice_unverified");
+ adv._validateItemType=()=>true;value.added["2"]={[ownedId]:uuid};assert.equal((await check()).blocking,true);delete value.added["2"];
+ setNativeCatalogue(null,"world",identity,"certified");assert.equal((await check()).blocking,true);
+});
