@@ -243,6 +243,18 @@ test("Wizard level learning only adds two unprepared exact spells after the same
  grant._source.system.sourceItem="class:wizard";grant._source.flags.dnd5e.advancementOrigin="wrong.grant";await assert.rejects(f.context().plan(f.clone));
  f=fixture();f.actor.itemTypes.spell[0]._source._stats.compendiumSource=refs[3];
  assert.throws(()=>f.context(),/unverified/);
+ // Final class/registry identity must survive the LAST post-create proof.
+ for(const mutate of [
+   f=>f.membership.delete(refs[3]),
+   f=>{const cls=f.actor.items.get(classId);cls.isOwner=false;},
+   f=>{const cls=f.actor.items.get(classId),replacement={...cls};f.actor.items.set(classId,replacement);f.actor.spellcastingClasses.wizard=replacement;},
+   f=>{const cls=f.actor.items.get(classId);cls.system.levels=4;cls._source.system.levels=4;},
+   f=>{f.actor.items.get(classId)._source.system.extra="changed";}
+ ]){
+   f=fixture();f.deps.checkOwned=async item=>{if(item.id==="new-1")mutate(f);return {blocking:false};};
+   ctx=f.context();const planned=await ctx.plan(f.clone);f.gain();
+   await assert.rejects(ctx.applyAfterCompletion(planned.fingerprint));assert.equal(f.writes(),1);
+ }
 });
 
 

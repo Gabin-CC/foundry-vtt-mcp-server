@@ -137,7 +137,8 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
    const result={rows,sources,current:unchanged,fingerprint:nativeValueDigest({classUuid,level,
      facts:state.fingerprint,initial,rows,sourceDigests:sources.map(s=>s.digest)}),maxLevel:state.fact.maxLevel};
    if(!after)previewed=result.fingerprint;
-   return result;
+   return {...result,classItem:state.cls,classFacts:state.fingerprint,
+     classDigest:nativeValueDigest(state.cls._source)};
  }
  async function applyAfterCompletion(expected){
    // No externally supplied event or token. Called only by the advancement
@@ -145,15 +146,21 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
    if(used||selected.length!==2||typeof expected!=="string"||!expected||previewed!==expected)fail();used=true;
    const post=await plan(actor,{after:true});
    if(post.fingerprint!==expected||!post.current())fail();
+   const finalClassCurrent=()=>{
+     const state=facts(actor);
+     return permitted()&&state.cls===post.classItem&&state.cls.isOwner&&
+       state.cls.testUserPermission?.(user,"OWNER")&&state.fingerprint===post.classFacts&&
+       nativeValueDigest(state.cls._source)===post.classDigest;
+   };
    const data=post.sources.map(({doc,uuid})=>{
      const raw=runtime.items.fromCompendium(doc);
      if(raw?.type!=="spell"||raw._stats?.compendiumSource!==uuid)fail();
      raw.system={...raw.system,sourceItem:"class:wizard",method:"spell",prepared:unprepared};
      return raw;
    });
-   if(!post.current())fail();
+   if(!post.current()||!finalClassCurrent())fail();
    const docs=await actor.createEmbeddedDocuments("Item",data);
-   if(!permitted()||!Array.isArray(docs)||docs.length!==2||new Set(docs.map(i=>i.id)).size!==2||
+   if(!finalClassCurrent()||!Array.isArray(docs)||docs.length!==2||new Set(docs.map(i=>i.id)).size!==2||
       docs.some(i=>initial.some(r=>r.id===i.id)))fail();
    const verifyCreated=row=>{
      const found=docs.filter(i=>exactLineage(i)===row.uuid);
@@ -168,7 +175,7 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
    const observedRaw=new Map(post.rows.map(row=>{
      const item=verifyCreated(row);return [item.id,nativeValueDigest(item._source)];
    }));
-   const createdUnchanged=()=>permitted()&&post.rows.every(row=>{
+   const createdUnchanged=()=>finalClassCurrent()&&post.rows.every(row=>{
      const item=verifyCreated(row);return observedRaw.get(item.id)===nativeValueDigest(item._source);
    });
    for(const row of post.rows){
@@ -180,7 +187,7 @@ export function createWizardLearningContext(actor,itemId,level,choices,{runtime=
    const observed=inventory(actor);
    if(observed.length!==initial.length+2||!initial.every(row=>observed.some(now=>nativeValueDigest(now)===nativeValueDigest(row)))||
       !post.rows.every(row=>observed.some(now=>now.uuid===row.uuid&&now.identifier===row.identifier&&now.level===row.level))||
-      exactLineage(classAt(actor,level))!==classUuid)fail();
+      !finalClassCurrent())fail();
    return {status:"committed",class:"wizard",level,learned:post.rows,prepared:false};
  }
  return {plan,applyAfterCompletion};
