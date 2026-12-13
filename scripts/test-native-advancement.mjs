@@ -125,3 +125,18 @@ test("Trait replay refuses clone identity or native result drift, never authoriz
   installNativeTraitReplay({...args,manager:g.manager,step:g.step,expected:plan,canContinue:()=>false});
   await assert.rejects(g.adv.apply(1,answer,{automatic:true}),/context changed/);assert.deepEqual([...g.adv.value.chosen],[]);
 });
+
+
+test("partial Trait prefix exposes newly offered native options but is not a replay authorization",async()=>{
+  const f=traitFixture(),answer={chosen:["a"]};
+  const plan=await previewNativeTrait(f.flow,answer,"6.1.0",{allowIncomplete:true});
+  assert.deepEqual(plan.pending,{keys:["c"],label:"native label"});assert.deepEqual(plan.manual,["a"]);assert.deepEqual([...f.adv.value.chosen],[]);
+  assert.throws(()=>installNativeTraitReplay({manager:f.manager,step:f.step,answer,expected:plan,version:"6.1.0",canContinue:()=>true,onObserved:()=>{},onFailure:()=>{}}),/Incomplete/);
+  assert.equal(Object.hasOwn(f.adv,"apply"),false);
+});
+test("Trait replay interruption stops further native selections on the manager clone",async()=>{
+  const f=traitFixture(),answer={chosen:["a","c"]},expected=await previewNativeTrait(f.flow,answer,"6.1.0");let failed=0;
+  installNativeTraitReplay({manager:f.manager,step:f.step,answer,expected,version:"6.1.0",canContinue:()=>!f.calls.some(c=>c.actor===f.adv.actor&&c.data.key==="a"),onObserved:()=>assert.fail("completion"),onFailure:()=>failed++});
+  await assert.rejects(f.adv.apply(1,answer,{automatic:true}),/context changed/);
+  assert.equal(failed,1);assert.deepEqual([...f.adv.value.chosen],["forced","a"]);
+});

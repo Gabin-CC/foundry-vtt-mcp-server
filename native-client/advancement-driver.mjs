@@ -172,12 +172,24 @@ export class AdvancementSession {
     const flow = step.flow;
     const key = stepKey(step, this.keys);
     const hasDecision = this.decisions.has(key);
-    let value, recoveryHistory, source = hasDecision ? "decision" : "dnd5e-automatic";
+    let value, recoveryHistory, traitPreview, source = hasDecision ? "decision" : "dnd5e-automatic";
     if (hasDecision) {
       value = this.decisions.get(key);
       const description = { ...(await describeStep(step)), key };
       let errors;
-      if (description.type === "ItemChoice" && value?.replace !== undefined && value.replace !== null) {
+      if(description.type==="Trait"&&!description.describe_error&&value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===1&&Array.isArray(value.chosen)){
+        try{
+          traitPreview=await previewNativeTrait(flow,value,game.system.version,{allowIncomplete:true});
+          if(traitPreview.pending){
+            const pending=traitPreview.pending;
+            const next={...description,native_decision_prefix:[...value.chosen],native_choice_label:pending.label,
+              choices:[{kind:"native_next",count:null,options:pending.keys.map(k=>({key:k,label:traitLabel(k,flow.advancement.toObject().configuration.type)}))}],
+              decision:{chosen:"resubmit the whole ordered prefix with the next explicitly selected key"}};
+            this.resolve({status:"decision_required",step:next,applied:this.applied});return;
+          }
+          errors=[];
+        }catch(error){errors=[error.message];}
+      } else if (description.type === "ItemChoice" && value?.replace !== undefined && value.replace !== null) {
         try {
           if (game.system.version !== "6.1.0" || !description.replacement_allowed ||
               flow.advancement.getCounts(flow.level).replacement || flow.advancement.getCounts(flow.level).current)
@@ -262,7 +274,7 @@ export class AdvancementSession {
     let nativeTrait;
     if(type==="Trait"&&source!=="dnd5e-automatic"){
       try{
-        nativeTrait=await previewNativeTrait(flow,value,game.system.version);
+        nativeTrait=traitPreview??await previewNativeTrait(flow,value,game.system.version);
         if(this.closed||this.failed)return;
         let restore;
         restore=installNativeTraitReplay({manager,step,answer:value,expected:nativeTrait,version:game.system.version,

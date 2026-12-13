@@ -62,10 +62,13 @@ export async function inspectNativeTrait(flow,version){
     count:next.keys.length===0?0:counts.length&&counts.every(n=>n>0)?counts.length:null,
     remaining_slots:counts.length};
 }
-export async function replayNativeTrait(adv,level,answer,apply=adv.apply.bind(adv)){
+export async function replayNativeTrait(adv,level,answer,apply=adv.apply.bind(adv),{allowIncomplete=false,canContinue=()=>true}={}){
   if(!answer||!Array.isArray(answer.chosen))fail("chosen must be an array of native option keys");
   const requested=keys(answer.chosen);
+  const check=()=>{if(!canContinue())fail("Native Trait replay context changed");};
+  check();
   const {before,initial}=await initialize(adv,level,apply);
+  check();
   const manual=[],observed=[];
   for(const key of requested){
     if(before.includes(key))fail("A prior Trait choice cannot be selected again");
@@ -73,21 +76,25 @@ export async function replayNativeTrait(adv,level,answer,apply=adv.apply.bind(ad
     // initializer. Acknowledge only exact observed initial choices.
     if(initial.includes(key))continue;
     const next=await offered(adv);
+    check();
     if(!next.keys.includes(key))fail("Trait key is not offered by the current native flow: "+key);
     const prior=chosen(adv);
     // Same call as TraitFlow._handleForm. Do not send a batched chosen array:
     // subsequent native options can differ after the actor's state changes.
     await apply(level,{key});
+    check();
     const after=chosen(adv);
     if(!identical(sorted(after),sorted([...prior,key])))fail("Native Trait did not retain the exact selection");
     manual.push(key);observed.push({key,options:next.keys});
   }
-  if((await offered(adv)).keys.length)fail("Native Trait choices remain; explicit selection required");
-  return {before,initial,manual,observed,final:sorted(chosen(adv))};
+  const next=await offered(adv);
+  check();
+  if(next.keys.length&&!allowIncomplete)fail("Native Trait choices remain; explicit selection required");
+  return {before,initial,manual,observed,final:sorted(chosen(adv)),...(next.keys.length?{pending:next}:{})};
 }
-export async function previewNativeTrait(flow,answer,version){
+export async function previewNativeTrait(flow,answer,version,options){
   const adv=copyOf(flow,version);
-  return replayNativeTrait(adv,flow.level,answer);
+  return replayNativeTrait(adv,flow.level,answer,adv.apply.bind(adv),options);
 }
 // Install a single-use adapter only on the manager clone's advancement. Its
 // native #forward captures the before-Item state before invoking this function.
@@ -97,6 +104,7 @@ export function installNativeTraitReplay({manager,step,answer,expected,version,c
   if(manager.actor===manager.clone||adv.actor!==manager.clone||manager.step!==step||
      manager.clone.items.get(flow.item.id)!==flow.item||
      flow.item.system.advancement.get(adv.id)!==adv)fail("Native Trait manager clone identity unavailable");
+  if(expected?.pending)fail("Incomplete native Trait replay cannot be installed");
   const original=adv.apply,descriptor=Object.getOwnPropertyDescriptor(adv,"apply");
   const restore=()=>descriptor?Object.defineProperty(adv,"apply",descriptor):delete adv.apply;
   Object.defineProperty(adv,"apply",{configurable:true,writable:true,value:async (level,data,options)=>{
@@ -104,7 +112,7 @@ export function installNativeTraitReplay({manager,step,answer,expected,version,c
     try{
       if(!canContinue()||manager.step!==step||adv.actor!==manager.clone||level!==flow.level||
          options?.automatic!==true||!identical(data,answer))fail("Native Trait replay context changed");
-      const actual=await replayNativeTrait(adv,level,answer,original.bind(adv));
+      const actual=await replayNativeTrait(adv,level,answer,original.bind(adv),{canContinue:()=>canContinue()&&manager.step===step&&adv.actor===manager.clone});
       if(!canContinue()||!identical(actual,expected))fail("Native Trait options or decisions changed since detached preview");
       onObserved();
     }catch(error){
