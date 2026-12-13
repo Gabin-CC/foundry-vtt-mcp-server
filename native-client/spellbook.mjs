@@ -1,4 +1,5 @@
 import {refusal} from "./rules-admission.mjs";
+import {nativeValueDigest} from "./native-projection-values.mjs";
 import {spellPlanAdmission,preparationContext,nativeSpellClassFacts,checkWizardAcquisition} from "./rules-spells.mjs";
 import {report,STATUS} from "./rules-compliance.mjs";
 // Class spellbook completion with dnd5e's own data: the registered class spell lists, the spellcasting model's slot
@@ -176,18 +177,36 @@ async function planClass(actor, identifier, cls, choices) {
   return plan;
 }
 
+// Exact semantic plan, independent of newly generated embedded IDs or native
+// registry ordering. This is a replay guard, not content certification.
+export function spellPlanFingerprint(actor, plans) {
+  const reference = (row, preparation=false) => {
+    const uuid=row.item?exactOwnedRef(actor.items.get(row.item)):row.uuid;
+    if(!uuid||typeof row.identifier!=="string"||!Number.isInteger(row.level))
+      throw new Error("Native spell plan lacks an exact source");
+    return {uuid,identifier:row.identifier,level:row.level,...(preparation?{owned:!!row.item}:{})};
+  };
+  const ordered = rows => rows.sort((a,b)=>a.uuid.localeCompare(b.uuid)||a.identifier.localeCompare(b.identifier)||a.level-b.level);
+  return nativeValueDigest(plans.map(p=>({class:p.class,subclass:p.subclass??null,type:p.type??null,max:p.max_spell_level,
+    add:ordered(p.add.map(s=>reference(s))),prepare:ordered(p.prepare.map(s=>reference(s,true)))
+  })).sort((a,b)=>a.class.localeCompare(b.class)));
+}
+
 export async function runSpellbook({ actorId, choices = {}, apply = false, recover }) {
   const actor = game.actors.get(actorId);
   if (!actor || !actor.canUserModify(game.user, "update")) throw new Error("Actor ownership required");
   if (recover === actorId) throw new Error("choices_from must be another character");
-  return spellbookFor(actor, choices, apply, recoverySource(recover));
+  const preview=await spellbookFor(actor,choices,false,recoverySource(recover));
+  if(!apply||preview.status!=="preview")return preview;
+  if(preview.compliance?.blocking)return {...refusal(preview.compliance),plan:preview.plan,apply_possible:false};
+  return spellbookFor(actor,choices,true,null,{expectedPlan:preview.plan_fingerprint});
 }
 
 /**
  * Spellbook for an actor document: a persisted actor, or an in-memory clone for a preview (never applied).
  * record: another character's recorded spells (native-client/recovery.mjs) answering the decisions it designates.
  */
-export async function spellbookFor(actor, choices = {}, apply = false, record = null, {initialBuild=false,wizardCeilings=null}={}) {
+export async function spellbookFor(actor, choices = {}, apply = false, record = null, {initialBuild=false,wizardCeilings=null,expectedPlan=null}={}) {
   if (actor.type !== "character") throw new Error("The native spellbook applies to characters");
   await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
   if(Object.keys(actor.spellcastingClasses).length&&spellCatalogueRequired()&&!nativeCatalogueRevision())return sourceRefusal({code:"approved_spell_catalogue_missing",status:"NON_VERIFIABLE",blocking:true});
@@ -227,9 +246,14 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   if(initialBuild){const wizard=plans.find(p=>p.class==="wizard");if(wizard){const existing=Array.from(actor.itemTypes.spell??[]).filter(s=>s.system.sourceItem==="class:wizard"&&s.system.level>0&&!s.flags?.dnd5e?.advancementOrigin).map(s=>s.system.level);const check=checkWizardAcquisition({levels:[...existing,...wizard.add.filter(s=>s.level>0).map(s=>s.level)],ceilings:wizardCeilings});if(check.blocking)return {...refusal(check),plan:summary,...extra};}}
   const selective=plans.some(p=>p.prepare.length||p.add.some(s=>s.level===0||!FULL_LIST.has(p.class)));
   const context=preparationContext({changes:selective,initialBuild});
-  if(apply&&context.blocking)return {...refusal(report([context])),plan:summary,...extra};
+  if(apply&&context.blocking)return {...refusal(report([context])),plan:summary,apply_possible:false,...extra};
+  let fingerprint;
+  try { fingerprint=spellPlanFingerprint(actor,plans); }
+  catch { return {status:"invalid_decision",errors:["native_spell_plan_exact_source_unavailable"],plan:summary,...extra}; }
+  if(expectedPlan!==null&&fingerprint!==expectedPlan)
+    return {status:"invalid_decision",errors:["native_spell_plan_changed_since_preview"],plan:summary,...extra};
   for(const p of plans)for(const e of p.add){const evidence=await checkReviewedSpell(checked.sources.get(e.uuid),e.uuid,game.user);if(evidence.blocking)return sourceRefusal(evidence);}
-  if (!apply) return { status: "preview", compliance:report([context]), plan: plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level,
+  if (!apply) return { status: "preview", compliance:report([context]), apply_possible:!context.blocking,plan_fingerprint:fingerprint, plan: plans.map(p => ({ class: p.class, max_spell_level: p.max_spell_level,
     add: p.add.map(s => `${s.name} (${s.level})`), prepare: p.prepare.map(s => s.name), notes: p.notes })), ...extra };
 
   // Commit with dnd5e's own document workflow.

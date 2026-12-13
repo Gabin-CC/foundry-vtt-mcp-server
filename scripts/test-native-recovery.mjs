@@ -292,7 +292,8 @@ test("exact item choice requires matching embedded source and recorded UUID; ali
 test("a sheet-only recovered feat is only a suggested legal reconstruction",async()=>{
   const {recoveryAssessment}=await import("../native-client/recovery.mjs");
   const step=classStep("fighter",{type:"AbilityScoreImprovement",level:8,allow_feat:true,feats:[{uuid:"C.tough",name:"Robuste"}]});
-  const result=recoveryAssessment(step,record);
+  const featRecord=recordFrom(sourceActor([item("feat","feat","Robuste",{identifier:"tough",type:{value:"feat"}})]));
+  const result=recoveryAssessment(step,featRecord);
   assert.equal(result.auto,false);assert.equal(result.history.provenance,"INFERRED");
   assert.deepEqual(result.value,{type:"feat",uuid:"C.tough"});
 });

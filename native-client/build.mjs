@@ -163,7 +163,7 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     }
   }
   commitStage="spellbook";
-  const committedBook = await spellbookFor(created, spellChoices, true,null,{initialBuild:true,wizardCeilings:committedWizardCeilings});
+  const committedBook = await spellbookFor(created, spellChoices, true,null,{initialBuild:true,wizardCeilings:committedWizardCeilings,expectedPlan:book.plan_fingerprint});
   if (committedBook.status !== "committed") {
     return withRecovered({ status: "error", stage: "spellbook", error: committedBook.status,
       ...(committedBook.errors ? { errors: committedBook.errors } : {}),

@@ -261,3 +261,21 @@ test("standalone advancement never retries an uncertain commit or runs commit fo
   assert.equal((await replayNativeAdvancement({apply:false},async args=>{calls++;assert.equal(args.apply,false);return {status:"preview"};})).status,"preview");
   assert.equal(calls,1);
 });
+
+test("spell plan replay fingerprint detects exact UUID drift and preparation changes, not generated IDs",async()=>{
+  const {spellPlanFingerprint}=await import("../native-client/spellbook.mjs");
+  const source="Compendium.synthetic.spells.Item.AAAAAAAAAAAAAAAA";
+  const other="Compendium.synthetic.spells.Item.BBBBBBBBBBBBBBBB";
+  const owned=id=>({id,_stats:{compendiumSource:source}});
+  const actor=id=>({items:new Map([[id,owned(id)]])});
+  const plan=id=>[{class:"wizard",type:"spell",max_spell_level:1,
+    add:[{uuid:other,identifier:"spell-b",level:1}],
+    prepare:[{item:id,identifier:"spell-a",level:1}]}];
+  const fingerprint=spellPlanFingerprint(actor("preview"),plan("preview"));
+  assert.equal(fingerprint,spellPlanFingerprint(actor("commit"),plan("commit")));
+  const changed=plan("commit");changed[0].add[0].uuid=source;
+  assert.notEqual(fingerprint,spellPlanFingerprint(actor("commit"),changed));
+  const unprepared=plan("commit");unprepared[0].prepare=[];
+  assert.notEqual(fingerprint,spellPlanFingerprint(actor("commit"),unprepared));
+  assert.throws(()=>spellPlanFingerprint({items:new Map()},plan("commit")),/exact source/);
+});
