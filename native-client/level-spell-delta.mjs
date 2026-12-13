@@ -87,7 +87,9 @@ export async function planNativeLevelSpellDelta(actor,clone,classItemId,targetLe
         s.countsPrepared!==(s.level>0&&s.prepared===prepared))fail();
      const row={id:item.id,uuid:exact(item),identifier:s.identifier,level:s.level,prepared:s.prepared};
      rows.push(row);
-     if(s.countsPrepared)preparedRows.push(row);
+     // The lossless native digest deliberately rejects shared object
+     // references. Represent the prepared subset by independent plain rows.
+     if(s.countsPrepared)preparedRows.push({...row});
    }
    for(const key of ["id","uuid","identifier"])if(new Set(rows.map(r=>r[key])).size!==rows.length)fail();
    return {rows:sorted(rows),prepared:sorted(preparedRows)};
