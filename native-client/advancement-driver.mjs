@@ -136,13 +136,34 @@ export function advancementTranscript(applied) {
   })));
 }
 
+// A companion preflight (e.g. a class-level learning plan) is bound to the
+// first native completion database boundary, not a second advancement engine.
+// The original actor may change after the first native write. Retain the
+// existing item verifier for subsequent boundaries and never retry a failure.
+export function withFinalCloneCompanionCheck(verifyItems,verifyCompanion,clone){
+ let first=true,failed=false,checking=false;
+ return async()=>{
+   if(failed||checking){failed=true;throw Error("Native companion verification unavailable");}
+   checking=true;
+   try{
+     const guard=first?await verifyCompanion(clone):null;
+     if(failed)throw Error("Native companion verification unavailable");
+     await verifyItems();
+     if(failed)throw Error("Native companion verification unavailable");
+     if(first&&(typeof guard!=="function"||!guard()))throw Error("Native companion plan changed");
+     first=false;
+   }catch(error){failed=true;throw error;}
+   finally{checking=false;}
+ };
+}
+
 export class AdvancementSession {
   // allowUnused: decisions may target other steps of a chained build (checked once for the whole build).
   // recover: optional answer for a step that dnd5e asks and the caller did not decide (recorded choices of another
   // character, native-client/recovery.mjs). Checked by the same validators as a decision; refused answers leave the
   // step to the player.
-  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false, recover = null, keys = new Map(), expectedTranscript = null }) {
-    Object.assign(this, { actor, commit, timeoutMs, allowUnused, recover, keys, expectedTranscript });
+  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false, recover = null, keys = new Map(), expectedTranscript = null, verifyFinalClone = null }) {
+    Object.assign(this, { actor, commit, timeoutMs, allowUnused, recover, keys, expectedTranscript, verifyFinalClone });
     this.decisions = new Map(Object.entries(decisions));
     this.manager = null;
     this.allowed = new WeakSet();
@@ -317,6 +338,10 @@ export class AdvancementSession {
       verify=prepareCompletionItemChecks({actor:this.actor,clone,changes,
         ordinary:nativeSourcePolicyMetadata().mode==="native-declared",user:game.user,
         canContinue:()=>manager.clone===clone&&!this.closed&&!this.failed&&(!this.commit||this.actor.canUserModify(game.user,"update"))});
+      // Optional internal companion validation before the FIRST persistent
+      // native completion write. Later native writes retain the existing
+      // completion proof; the original actor may already have changed.
+      if(this.verifyFinalClone)verify=withFinalCloneCompanionCheck(verify,this.verifyFinalClone,clone);
     } catch (error) {
       this.failed=true;
       this.resolve({status:"invalid_decision",errors:[

@@ -778,8 +778,15 @@ test("declared import and scroll adapters enforce spell-only books before native
  };
  const docs=[make("A","spell","XPHB"),make("B","spell","FRAiF"),make("C","spell","WoW"),
   make("D","weapon","WoW"),make("E","equipment","FRAiF"),make("F","feat","other non-spell source")];
- const byUuid=new Map(docs.map(d=>[d.uuid,d]));
- attachSyntheticSocket(runtime,docs);
+ const template=make("G","consumable","WoW");
+ template.system={identifier:"spell-scroll",source:{rules:"2024"},type:{value:"scroll"},quantity:1,activities:new Map()};
+ template._source.system={identifier:"spell-scroll",source:{rules:"2024",book:"WoW"},type:{value:"scroll"},
+   quantity:1,uses:{max:"1",spent:0,recovery:[],autoDestroy:true},activities:{}};
+ template._source.flags={dnd5e:{spellLevel:{base:1,value:1}}};
+ template.flags=structuredClone(template._source.flags);
+ runtime.system={version:"6.1.0"};
+ const byUuid=new Map([...docs,template].map(d=>[d.uuid,d]));
+ attachSyntheticSocket(runtime,[...docs,template]);
  setNativeCatalogue(null,"world",identity,"native-declared");t.after(()=>setNativeCatalogue(null,"world"));
  const {nativeSourcePolicyMetadata}=await import("../native-client/source-policy.mjs");
  assert.deepEqual(nativeSourcePolicyMetadata(),{mode:"native-declared",spell_policy:"native-declared",
@@ -788,8 +795,16 @@ test("declared import and scroll adapters enforce spell-only books before native
  const {prepareNativeItem,prepareNativeScroll}=await import("../native-client/document-imports.mjs");
  let converted=0,scrolls=0;
  runtime.items={fromCompendium:item=>{converted++;return {type:item.type};}};
- const env={runtime,resolve:async uuid=>byUuid.get(uuid),config:{Item:{documentClass:{createScrollFromCompendiumSpell:async()=>{
-  scrolls++;return {type:"consumable",toObject:()=>({type:"consumable"})};
+ const env={runtime,resolve:async uuid=>byUuid.get(uuid),config:{DND5E:{spellScrollIds:{1:template.uuid}},
+  Item:{documentClass:{createScrollFromCompendiumSpell:async()=>{
+    scrolls++;const castId="H".repeat(16);
+    const activity={_id:castId,type:"cast",spell:{uuid:docs[0].uuid,level:1,challenge:{override:true}},
+      consumption:{targets:[{type:"itemUses",value:"1"}]}};
+    const raw={type:"consumable",_stats:{compendiumSource:template.uuid},flags:{dnd5e:{spellLevel:{base:1,value:1}}},
+      system:{identifier:"spell-scroll",type:{value:"scroll"},source:{rules:"2024"},quantity:1,
+        uses:structuredClone(template._source.system.uses),activities:{[castId]:activity}}};
+    return {type:raw.type,_stats:raw._stats,flags:raw.flags,system:{...raw.system,activities:new Map([[castId,{...activity,id:castId}]])},
+      toObject:()=>raw};
  }}}}};
  for(const d of [docs[0],...docs.slice(3)])assert.equal((await prepareNativeItem({sourceUuid:d.uuid},env)).type,d.type);
  for(const d of docs.slice(1,3)){

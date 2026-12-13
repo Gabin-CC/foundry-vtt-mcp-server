@@ -437,3 +437,134 @@ test("native rest observes matching completion and vetoed previews, never a retu
   await assert.rejects(observeNativeRest(actor, "long", false, {}, hooks), /unverified/);
   assert.equal(handlers.size, 0);
 });
+
+test("native edit rejects local quantity, ownership, identity and preparation drift after observation",async()=>{
+ const {assertNativeEditBasis}=await import("../native-client/actions.mjs");
+ const player={id:"player",role:1,isGM:false};
+ const item={id:"gear",isOwner:true,type:"equipment",system:{quantity:3,equipped:false}};
+ const spell={id:"spell",isOwner:true,type:"spell",system:{prepared:0,method:"spell",level:1}};
+ const actor={id:"actor",isOwner:true,canUserModify:()=>true,items:new Map([[item.id,item],[spell.id,spell]])};
+ const runtime={user:{...player},actors:new Map([[actor.id,actor]])};
+ const basis={runtime,actor,principal:player,observed:[
+  {item,type:"equipment",field:"quantity",rawBefore:3},
+  {item,type:"equipment",field:"equipped",rawBefore:false},
+  {item:spell,type:"spell",field:"prepared",rawBefore:0,method:"spell",level:1}
+ ]};
+ assert.doesNotThrow(()=>assertNativeEditBasis(basis));
+ for(const [mutate,restore] of [
+  [()=>item.system.quantity=1,()=>item.system.quantity=3],
+  [()=>item.system.equipped=true,()=>item.system.equipped=false],
+  [()=>item.isOwner=false,()=>item.isOwner=true],
+  [()=>actor.items.set(item.id,{...item}),()=>actor.items.set(item.id,item)],
+  [()=>spell.system.method="pact",()=>spell.system.method="spell"],
+  [()=>spell.system.level=2,()=>spell.system.level=1],
+  [()=>runtime.user.role=4,()=>runtime.user.role=1],
+  [()=>runtime.user.id="other",()=>runtime.user.id="player"],
+  [()=>actor.canUserModify=()=>false,()=>actor.canUserModify=()=>true],
+  [()=>runtime.actors.set(actor.id,{...actor}),()=>runtime.actors.set(actor.id,actor)]
+ ]){
+  await Promise.resolve().then(mutate);
+  assert.throws(()=>assertNativeEditBasis(basis),/changed during native edit/);
+  restore();
+  assert.doesNotThrow(()=>assertNativeEditBasis(basis));
+ }
+});
+test("native edit preview and apply both refuse missing source before cloning or writing",async()=>{
+ const {runAction}=await import("../native-client/actions.mjs");
+ const old={game:globalThis.game,ui:globalThis.ui,foundry:globalThis.foundry,CONFIG:globalThis.CONFIG,fromUuid:globalThis.fromUuid};
+ const item={id:"gear",name:"Unverified",type:"equipment",isOwner:true,system:{quantity:3,equipped:false}};
+ const actor={id:"actor",isOwner:true,canUserModify:()=>true,items:new Map([[item.id,item]]),
+  clone:()=>assert.fail("unverified source must not reach clone"),
+  updateEmbeddedDocuments:()=>assert.fail("unverified source must not reach write")};
+ globalThis.game={user:{id:"player",role:1,isGM:false},actors:new Map([[actor.id,actor]]),settings:{get(){return null;}}};
+ globalThis.ui={notifications:{notify(){}}};
+ globalThis.foundry={applications:{api:{ApplicationV2:class{render(){}}}}};
+ globalThis.CONFIG={DND5E:{}};
+ globalThis.fromUuid=async()=>assert.fail("missing exact source must not resolve another document");
+ try{
+  for(const apply of [false,true])await assert.rejects(runAction({action:"edit",actorId:actor.id,quantities:{gear:2},apply}),/embedded_source_or_permission_unverified/);
+  assert.equal(item.system.quantity,3);
+ }finally{for(const [k,v] of Object.entries(old)){if(v===undefined)delete globalThis[k];else globalThis[k]=v;}}
+});
+
+
+test("combined rest preparation arguments require explicit long-rest execution choice",()=>{
+ const id="AAAAAAAAAAAAAAAA";
+ assert.deepEqual(validateNativeRest({actor:"a",type:"long",apply:false,prepared_spells:{[id]:true}}).preparedSpells,{[id]:true});
+ for(const args of [
+   {type:"long",prepared_spells:{[id]:true}},
+   {type:"court",apply:true,prepared_spells:{[id]:true}},
+   {type:"long",apply:true,prepared_spells:{[id]:1}},
+   {type:"long",apply:true,prepared_spells:{}},
+   {type:"long",apply:true,prepared_spells:{wrong:true}}
+ ])assert.throws(()=>validateNativeRest({actor:"a",...args}),/prepared_spells/);
+});
+test("same-call native rest preparation uses observed completion and exact class choices",async()=>{
+ const {restWithPreparation,planRestPreparation}=await import("../native-client/rest-spell-preparation.mjs");
+ const ids=["AAAAAAAAAAAAAAAA","BBBBBBBBBBBBBBBB","CCCCCCCCCCCCCCCC","DDDDDDDDDDDDDDDD"];
+ const refs=ids.map(id=>"Compendium.synthetic.spells.Item."+id);
+ const user={id:"user",role:4},runtime={user,system:{version:"6.1.0"}};
+ const states={prepared:{value:1},unprepared:{value:0},always:{value:2}};
+ const model={key:"spell",slots:true,computeProgression(p){p.spell=3;},calculateSlots(){return {1:4,2:2};}};
+ const config={DND5E:{spellPreparationStates:states,spellcasting:{spell:model}}};
+ const registry={forType:()=>({uuids:new Set(refs)})};
+ const classId="EEEEEEEEEEEEEEEE",classUuid="Compendium.synthetic.classes.Item."+classId;
+ const build=(kind="wizard")=>{
+   const cls={id:classId,type:"class",isOwner:true,_stats:{compendiumSource:classUuid},
+      _source:{system:{identifier:kind,levels:3,source:{rules:"2024"}}},system:{identifier:kind,levels:3,source:{rules:"2024"},spellcasting:{type:"spell",preparation:{value:2,max:2}}}};
+   const spells=ids.map((id,i)=>{const s={sourceItem:"class:"+kind,identifier:"spell-"+i,method:"spell",level:1,prepared:i<2?1:0};
+     return {id,type:"spell",isOwner:true,_stats:{compendiumSource:refs[i]},_source:{system:{...s}},system:{...s,classIdentifier:kind,canPrepare:true,countsPrepared:i<2}};});
+   const actor={id:"actor",type:"character",items:new Map([[classId,cls],...spells.map(s=>[s.id,s])]),spellcastingClasses:{[kind]:cls},canUserModify:u=>u===user};
+   runtime.actors=new Map([[actor.id,actor]]);
+   cls.parent=actor;for(const spell of spells)spell.parent=actor;
+   let writes=0,rests=0,completed=true,afterRest=()=>{};
+   let seq=0;const hs=new Map();
+   const hooks={on(event,fn){hs.set(++seq,{event,fn});return seq;},off(event,id){hs.delete(id);},emit(event,...args){return [...hs.values()].filter(h=>h.event===event).map(h=>h.fn(...args));}};
+   actor.longRest=async opts=>{const result={type:"long",updateData:{}},ctx={type:"long"};if(hooks.emit("dnd5e.preRestCompleted",actor,result,ctx).includes(false))return result;rests++;if(completed)hooks.emit("dnd5e.restCompleted",actor,result,ctx);afterRest();return result;};
+   actor.clone=()=>{const cloned=spells.map(s=>({id:s.id,prepared:s.system.prepared,updateSource(d){this.prepared=d["system.prepared"];}}));
+     const c={system:{spellcasting:{preparation:{value:2,max:2}}}};
+     return {items:new Map(cloned.map(s=>[s.id,s])),spellcastingClasses:{[kind]:c},reset(){c.system.spellcasting.preparation.value=cloned.filter(s=>s.prepared===1).length;}};
+   };
+   actor.updateEmbeddedDocuments=async (type,updates)=>{writes++;return updates.map(row=>{const s=actor.items.get(row._id);s.system.prepared=row["system.prepared"];s.system.countsPrepared=s.system.prepared===1;s._source.system.prepared=s.system.prepared;return s;});};
+   const deps={runtime,config,registry,hooks,resolve:async()=>null,check:async()=>({blocking:false})};
+   return {actor,spells,cls,deps,counts:()=>({writes,rests,hooks:hs.size}),noCompletion:()=>completed=false,after:fn=>afterRest=fn};
+ };
+ const swap={[ids[0]]:false,[ids[2]]:true},double={...swap,[ids[1]]:false,[ids[3]]:true};
+ let f=build();
+ assert.equal((await restWithPreparation(f.actor,"long",false,{},swap,f.deps)).preparation.status,"preview");
+ assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ assert.equal((await restWithPreparation(f.actor,"long",true,{},swap,f.deps)).preparation.status,"committed");
+ assert.deepEqual(f.counts(),{writes:1,rests:1,hooks:0});
+ f=build("paladin");await assert.rejects(planRestPreparation(f.actor,double,f.deps));
+ assert.equal((await planRestPreparation(f.actor,swap,f.deps)).rows.length,2);
+ f=build("ranger");await assert.rejects(planRestPreparation(f.actor,double,f.deps));
+ f=build("bard");await assert.rejects(planRestPreparation(f.actor,swap,f.deps));
+ f=build("warlock");await assert.rejects(planRestPreparation(f.actor,swap,f.deps));
+ f=build();await assert.rejects(planRestPreparation(f.actor,{[ids[2]]:true},f.deps));
+ f=build();f.spells[2].flags={dnd5e:{advancementOrigin:"parent.grant"}};await assert.rejects(planRestPreparation(f.actor,swap,f.deps));
+ f=build();f.deps.check=async(item)=>({blocking:item.id===ids[2]});await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();f.noCompletion();await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:1,hooks:0});
+ f=build();f.after(()=>{f.spells[2]._stats.compendiumSource="Compendium.synthetic.spells.Item.ZZZZZZZZZZZZZZZZ";});await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:1,hooks:0});
+ f=build();await assert.rejects(restWithPreparation(f.actor,"short",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();f.after(()=>{user.role=1;});await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));user.role=4;assert.deepEqual(f.counts(),{writes:0,rests:1,hooks:0});
+ f=build();f.spells[2].system.identifier=f.spells[1].system.identifier;f.spells[2]._source.system.identifier=f.spells[1].system.identifier;
+ await assert.rejects(planRestPreparation(f.actor,swap,f.deps));
+ f=build();f.deps.check=async(item)=>{if(item===f.cls)f.spells[0].system.prepared=0;return {blocking:false};};
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();f.cls._source.system.source.rules="2014";
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();f.deps.check=async(item)=>{if(item.id===ids[2]){const other=f.spells[0];other.system.identifier=f.spells[2].system.identifier;}return {blocking:false};};
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();f.actor.updateEmbeddedDocuments=async()=>[];
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps),/acknowledgement incomplete/);assert.deepEqual(f.counts(),{writes:0,rests:1,hooks:0});
+ f=build();f.deps.check=async(item)=>{if(item.id===ids[2]){const peer={...f.spells[2],id:"FFFFFFFFFFFFFFFF"};f.actor.items.set(peer.id,peer);}return {blocking:false};};
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();f.deps.check=async(item)=>{if(item.id===ids[2])runtime.actors.delete(f.actor.id);return {blocking:false};};
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();f.after(()=>runtime.actors.set(f.actor.id,{...f.actor}));await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:1,hooks:0});
+ f=build();const membership=new Set(refs);f.deps.registry={forType:()=>({uuids:membership})};
+ f.deps.check=async(item)=>{if(item.id===ids[2])membership.delete(refs[2]);return {blocking:false};};
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps));assert.deepEqual(f.counts(),{writes:0,rests:0,hooks:0});
+ f=build();const write=f.actor.updateEmbeddedDocuments;f.actor.updateEmbeddedDocuments=async(...args)=>{await write(...args);return [f.spells[0],f.spells[1]];};
+ await assert.rejects(restWithPreparation(f.actor,"long",true,{},swap,f.deps),/acknowledgement incomplete/);assert.deepEqual(f.counts(),{writes:1,rests:1,hooks:0});
+});

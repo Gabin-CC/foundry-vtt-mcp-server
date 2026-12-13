@@ -18,6 +18,7 @@ import { recoveryAssessment, recoverySource } from "./recovery.mjs";
 import { startingEquipmentOptions, planStartingEquipment, prepareEquipmentDocuments, acquireStartingEquipment } from "./starting-equipment.mjs";
 import {sourceDeclaration,sourceRefusal} from "./source-policy.mjs";
 import {originAdvancementReadiness} from "./origin-readiness.mjs";
+import {exactBuildClass,synchronizeBuildOrigin,requireBuildManagerSteps} from "./build-native-links.mjs";
 
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
 const options = { automaticApplication: true };
@@ -37,25 +38,19 @@ async function source(uuid, type) {
   return doc;
 }
 
-// dnd5e links a new species to its actor in RaceData#_onCreate (system.details.race), which runs for documents
-// created in the world only. A preview's in-memory clone never gets the link, and a level-up without it skips the
-// species' advancements at character levels (e.g. a trait gained at level 3). Same link: on the clone's source
-// for a preview, through a normal update for a committed actor (where dnd5e's own update may still be in flight).
-async function linkSpecies(actor, { persisted }) {
-  const race = actor.itemTypes.race[0];
-  if (!race || actor.system.details?.race instanceof Item) return;
-  if (persisted) await actor.update({ "system.details.race": race.id });
-  else { actor.updateSource({ "system.details.race": race.id }); actor.reset(); }
-}
-
+// Every stage resolves the exact source again. A class level progression
+// selects the uniquely owned Item from that source, never by identifier.
 function steps({ species, background, cls, level }) {
-  const fresh = async doc => game.items.fromCompendium(await assertRuntimeSource(doc,doc.uuid,game.user,"sources",doc.type));
+  const fresh = async doc => game.items.fromCompendium(await assertRuntimeSource(await fromUuid(doc.uuid),doc.uuid,game.user,"sources",doc.type));
   const list = [];
-  if (species) list.push({ stage: "species", start: async actor => manager().forNewItem(actor, await fresh(species), options) });
-  if (background) list.push({ stage: "background", start: async actor => manager().forNewItem(actor, await fresh(background), options) });
-  list.push({ stage: "class 1", start: async actor => { const data = await fresh(cls); data.system.levels = 1; return manager().forNewItem(actor, data, options); } });
-  for (let l = 2; l <= level; l++) list.push({ stage: `class ${l}`, start: async actor => { await assertRuntimeSource(cls,cls.uuid,game.user,"sources","class"); return manager().forLevelChange(actor,
-    actor.items.find(i => i.type === "class" && i.system.identifier === cls.system.identifier).id, 1, options); } });
+  if (species) list.push({ stage: "species", origin:species, start: async actor => requireBuildManagerSteps(manager().forNewItem(actor, await fresh(species), options),"species") });
+  if (background) list.push({ stage: "background", origin:background, start: async actor => requireBuildManagerSteps(manager().forNewItem(actor, await fresh(background), options),"background") });
+  list.push({ stage: "class 1", start: async actor => { const data = await fresh(cls); data.system.levels = 1; return requireBuildManagerSteps(manager().forNewItem(actor, data, options),"class 1"); } });
+  for (let l = 2; l <= level; l++) list.push({ stage: `class ${l}`, start: async actor => {
+    await assertRuntimeSource(await fromUuid(cls.uuid),cls.uuid,game.user,"sources","class");
+    const item=exactBuildClass(actor,cls,l-1);
+    return requireBuildManagerSteps(manager().forLevelChange(actor,item.id,1,options),`class ${l}`);
+  } });
   return list;
 }
 
@@ -101,7 +96,9 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   const previewKeys = new Map();   // step keys of repeated documents, numbered across the whole build (stepKey)
   for (const step of plan) {
     const session = new AdvancementSession({ actor, decisions: advancementChoices, allowUnused: true, recover: answer, keys: previewKeys });
-    const r = await session.run(async () => (await step.start(actor)).render(true));
+    let r;
+    try{r=await session.run(async () => (await step.start(actor)).render(true));}
+    catch(error){if(error.buildCode)return withRecovered({status:"invalid_decision",stage:step.stage,errors:[error.buildCode]});throw error;}
     for (const a of r.applied ?? []) if (a.source === "recovered") {
       advancementChoices[a.key] = a.value;
       recovered.push({ stage: step.stage, key: a.key, type: a.type, item: a.item, level: a.level, value: a.value, history:a.history });
@@ -113,7 +110,10 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     catch { return withRecovered({status:"invalid_decision",stage:step.stage,errors:["native_preview_transcript_unsupported"]}); }
     stages.push({ stage: step.stage, steps: r.applied.length, decided: r.applied.filter(a => a.source === "decision").length });
     actor = session.finalClone;
-    await linkSpecies(actor, { persisted: false });
+    try {
+      if(step.origin)await synchronizeBuildOrigin(actor,step.origin);
+      if(step.stage.startsWith("class "))exactBuildClass(actor,docs.cls,Number(step.stage.slice(6)));
+    } catch(error){return withRecovered({status:"invalid_decision",stage:step.stage,errors:[error.message]});}
     captureWizard(actor,step.stage,wizardCeilings);
     if (wantsEquipment && step.stage === "class 1") {
       try {
@@ -153,7 +153,8 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
       return { status: "error", stage: step.stage, error: `${r.status} ${r.error ?? r.errors?.join("; ") ?? ""}`.trim(),
         actor: { id: created.id, name: created.name, partial: true } };
     }
-    await linkSpecies(created, { persisted: true });
+    if(step.origin)await synchronizeBuildOrigin(created,step.origin,{persisted:true,user:game.user,actors:game.actors,currentUser:()=>game.user});
+    if(step.stage.startsWith("class "))exactBuildClass(created,docs.cls,Number(step.stage.slice(6)));
     captureWizard(created,step.stage,committedWizardCeilings);
     if (wantsEquipment && step.stage === "class 1") {
       try {

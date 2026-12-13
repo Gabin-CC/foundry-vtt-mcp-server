@@ -182,3 +182,17 @@ test("offline origin inventory distinguishes indexed and empty export forms with
   const sparse=auditOriginExports(input);assert.equal(sparse.aggregate.byShape.malformed_index,1);
   assert.ok(sparse.private_rows.every(row=>row.live_native_model==="NOT_RUN"&&row.correction_equivalence==="UNVERIFIED"));
 });
+
+
+test("persistent parity binds stored race/background/original class links to exact owned sources",()=>{
+  function withOrigins(side){
+    const raw=persistentFixture(side),add=(type,c)=>{const id=side.repeat(15)+c;raw.items.push({_id:id,type,_stats:{compendiumSource:"Compendium.synthetic.origins.Item."+c.repeat(16)},effects:[],system:{}});return id;};
+    raw.system.details={race:add("race","R"),background:add("background","D"),originalClass:add("class","C")};return raw;
+  }
+  const a=withOrigins("a"),b=withOrigins("b");assert.equal(comparePersistentCharacterEvidence(persistentCharacterEvidence(a),persistentCharacterEvidence(b)).status,"PASS");
+  const missing=structuredClone(b);delete missing.system.details.background;assert.throws(()=>persistentCharacterEvidence(missing),/incomplete/);
+  const bad=structuredClone(b);bad.system.details.race=bad.system.details.background;assert.throws(()=>persistentCharacterEvidence(bad),/incomplete/);
+  const other=structuredClone(b);const id="Q".repeat(16);other.items.push({_id:id,type:"class",_stats:{compendiumSource:"Compendium.synthetic.origins.Item."+"Q".repeat(16)},effects:[],system:{}});other.system.details.originalClass=id;
+  const a2=structuredClone(a);a2.items.push({...structuredClone(other.items.at(-1)),_id:"P".repeat(16)});
+  assert.ok(comparePersistentCharacterEvidence(persistentCharacterEvidence(a2),persistentCharacterEvidence(other)).reasons.includes("persistent_origin_links_differ"));
+});

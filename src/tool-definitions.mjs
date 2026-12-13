@@ -93,6 +93,7 @@ export const TOOL_DEFINITIONS = [
   { name: "rest", description: "Repos court ou long exécuté par dnd5e (Actor5e#shortRest / longRest sans fenêtre) : PV, dés de vie, emplacements, ressources, utilisations, épuisement et effets expirés selon dnd5e ; dés de vie lancés par Actor5e#rollHitDie au repos court. apply=false : aperçu sans écriture ; instantané avant écriture.",
     inputSchema: { type: "object", required: ["actor", "type"], properties: { actor: { type: "string" }, type: { type: "string", enum: ["long", "court"] },
       hit_dice: { type: "array", maxItems: 20, items: { type: "string" }, description: "Identifiants des classes possédées, dans l’ordre des dés à dépenser au repos court ; un identifiant par dé (pas d'aperçu avec hit_dice)." },
+       prepared_spells: { type:"object",minProperties:1,maxProperties:50,additionalProperties:{type:"boolean"},description:"Repos long uniquement : remplacements de sorts de classe déjà possédés (IDs vers true/false), dans le même repos natif. apply explicite obligatoire ; limites 2024 par classe." },
       apply: { type: "boolean", default: true, description: "false : aperçu sans jet ni écriture" },
       mode: { type: "string", enum: ["public", "mj", "aveugle", "prive"], default: "public" } } } },
   { name: "list_packs", description: "Liste les compendiums disponibles (id, nom, type, nombre d'entrées, traduction FR dispo).",
@@ -162,13 +163,14 @@ export const TOOL_DEFINITIONS = [
       choices_from: { type: "string", description: "Acteur source lisible et distinct ; ses choix enregistrés (valeurs d'avancement dnd5e) répondent aux étapes qu'ils désignent, après les mêmes contrôles qu'une décision ; le reste est demandé." },
       hp: { type: "string", enum: ["avg", "max"], description: "Points de vie des étapes que la source (choices_from) n'a pas enregistrées" },
       apply: { type: "boolean", default: false, description: "false : aperçu sans écriture ; true : écrire avec instantané" } } } },
-  { name: "progress_actor", description: "Progression D&D 2024 par le moteur natif : un niveau de classe par appel (classe existante via item, ou nouvelle classe, y compris multiclasse, via class_source), exécuté par le gestionnaire d'avancement de dnd5e ; décisions par step.key ; après écriture, renvoie les décisions de grimoire à donner à complete_actor. Aperçu par défaut, instantané de récupération (pas de restauration automatique).",
+  { name: "progress_actor", description: "Progression D&D 2024 par le moteur natif : un niveau de classe par appel (classe existante via item, ou nouvelle classe, y compris multiclasse, via class_source), exécuté par le gestionnaire d'avancement de dnd5e ; décisions par step.key ; learn_spells optionnel pour le Magicien existant. Hors parcours combiné, le diagnostic de grimoire ne constitue pas un droit d'apprentissage. Aperçu par défaut, instantané de récupération (pas de restauration automatique).",
     inputSchema: { type: "object", required: ["actor"], properties: {
       actor: { type: "string", description: "Identifiant ou nom exact du personnage existant" },
       item: { type: "string", description: "Identifiant ou nom de la classe existante ; exclusif avec class_source." },
       class_source: { type: "string", description: "UUID exact de la nouvelle classe (multiclasse) ; exclusif avec item." },
       level: { type: "integer", minimum: 2, maximum: 20, description: "Avec item : niveau cible de la classe, exactement le niveau suivant." },
       choices: { type: "object", description: "Décisions par step.key, dans la forme renvoyée par l'aperçu." },
+      learn_spells: { type:"array",minItems:0,maxItems:2,uniqueItems:true,items:{type:"string"},description:"Magicien existant seulement : [] avec apply=false pour les choix natifs, ou deux UUID exacts de sorts de niveau 1+ à apprendre non préparés pendant cette montée de niveau, sans rattrapage historique." },
       choices_from: { type: "string", description: "Acteur source distinct et lisible ; ses choix enregistrés (valeurs d'avancement dnd5e, sorts) répondent aux étapes qu'ils désignent, après les mêmes contrôles qu'une décision." },
       hp: { type: "string", enum: ["avg", "max"], description: "Points de vie des étapes que la source (choices_from) n'a pas enregistrées" },
       apply: { type: "boolean", default: false, description: "Écrire uniquement une fois toutes les décisions données" }

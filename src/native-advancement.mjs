@@ -193,7 +193,7 @@ export async function nativeBuild(session, args) {
     sources: { class: args.class_source, species: args.species_source, background: args.background_source } });
 }
 
-export async function nativeAdvancement(session, args, actor, itemId) {
+export async function nativeAdvancement(session, args, actor, itemId, {learnSpells} = {}) {
   assertNativeEnabled(session);
   const allowed = new Set(["actor", "source", "item", "choices", "level", "apply", "choices_from", "hp"]);
   if (Object.keys(args).some(key => !allowed.has(key))) throw new Error(`Unsupported option for native advancement: ${Object.keys(args).filter(key => !allowed.has(key)).join(", ")}`);
@@ -208,8 +208,13 @@ export async function nativeAdvancement(session, args, actor, itemId) {
     throw new Error("Explicit target class level (2–20) required");
   }
   if (args.apply !== undefined && typeof args.apply !== "boolean") throw new Error("apply must be a boolean");
+  if(learnSpells!==undefined&&(!itemId||!args.item||args.source||
+      !Array.isArray(learnSpells)||!(learnSpells.length===2||learnSpells.length===0&&args.apply!==true)||
+      new Set(learnSpells).size!==learnSpells.length||
+      learnSpells.some(u=>typeof u!=="string"||!/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9_-]+$/.test(u))))
+    throw Error("learn_spells requires an owned class and two distinct compendium Item UUIDs (or [] for preview options)");
   return runNative(session, { kind: "advancement", actorId: actor._id, sourceUuid: uuid, itemId, choices: args.choices, apply: args.apply === true, level: args.level,
-    ...recovery });
+    ...(learnSpells!==undefined?{learnSpells}:{}),...recovery });
 }
 
 /**
