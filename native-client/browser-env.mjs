@@ -21,7 +21,7 @@ export function createBrowserEnvironment({ url, html = "<!DOCTYPE html><html><he
   const virtualConsole = new VirtualConsole();
   virtualConsole.on("jsdomError", e => {
     log("jsdom", e.message);
-    if (["unhandled exception", "unhandled-exception"].includes(e.type)) onFatal(e);
+    if (["unhandled exception", "unhandled-exception"].includes(e.type)) onFatal(e,"jsdom_error");
   });
   const dom = new JSDOM(html, { url, pretendToBeVisual: true, virtualConsole });
   const { window } = dom;

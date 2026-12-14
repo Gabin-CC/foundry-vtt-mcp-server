@@ -6,7 +6,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withWorldTransaction, withMutationTransport } from "../src/world-transaction.mjs";
-import {runtimeCompatibility, assertRuntimeCompatibility, expectedMediaRejection} from "../native-client/runtime-compatibility.mjs";
+import {runtimeCompatibility, assertRuntimeCompatibility, expectedMediaRejection, formatNativeFatalDiagnostic} from "../native-client/runtime-compatibility.mjs";
 import {nativeFailure, nativeWorkerOptions, sendNativeRequest} from "../src/native-advancement.mjs";
 import {nativeQualificationLoaderEnv,validateNativeLoaderDirectory} from "../src/native-runtime-loader.mjs";
 import {closeQualificationClient} from "../native-client/qualification-shutdown.mjs";
@@ -100,6 +100,8 @@ test("real worker refuses execution without boot and reports fatal direct/detach
     html='<script>globalThis.Hooks={once(){},on(){},off(){}};setTimeout(()=>Promise.reject(new Error("synthetic rejection")),10)</script>';
     const detached=await request({connection,bootOnly:true});
     assert.match(detached.error,/initialization failed at ready_hook/);
+    assert.match(detached.error,/native_fatal origin=unhandled_rejection kind=error causeKind=none/);
+    assert.doesNotMatch(detached.error,/synthetic rejection/);
     assert.equal(detached.timeout,undefined);
   } finally {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 });
@@ -209,6 +211,23 @@ test("restricted worker waits for Babele native application before acknowledging
     class Facade{
       async init(callback){
         if(${JSON.stringify(mode)}==="load_failure")return false;
+        if(${JSON.stringify(mode)}.startsWith("fatal_")){
+          setTimeout(()=>{
+            if(${JSON.stringify(mode)}==="fatal_detached")Promise.reject(new Error("PRIVATE_ASYNC",{cause:Object.assign(new Error("PRIVATE_NETWORK"),{code:"ECONNRESET"})}));
+            if(${JSON.stringify(mode)}==="fatal_window")window.dispatchEvent(new ErrorEvent("error",{error:new ReferenceError("PRIVATE_WINDOW")}));
+            if(${JSON.stringify(mode)}==="fatal_hook"){
+              Hooks.callAll("error","PRIVATE_LOCATION",new TypeError("PRIVATE_HOOK"));
+              // A later synchronous observation must not rewrite the first fatal snapshot.
+              Hooks.callAll("babele.dataLoaded");
+              window.dispatchEvent(new ErrorEvent("error",{error:new SyntaxError("PRIVATE_LATER")}));
+            }
+            if(${JSON.stringify(mode)}==="fatal_dom"){
+              document.addEventListener("synthetic-failure",()=>{throw new RangeError("PRIVATE_DOM");},{once:true});
+              document.dispatchEvent(new Event("synthetic-failure"));
+            }
+          },30);
+          await new Promise(()=>{});
+        }
         Hooks.callAll("babele.dataLoaded");
         try{await callback(this);return true;}catch{return false;}
       }
@@ -269,6 +288,22 @@ test("restricted worker waits for Babele native application before acknowledging
     assert.equal(load.result,undefined);
     assert.equal(load.timeout,undefined);
     assert.match(load.error,/initHook=1 dataLoaded=0 applicationEntered=0 applicationResolved=0 readyHook=0 initResult=false category=init_false_before_data/);
+    for(const [failure,expected] of [
+      ["fatal_detached",/native_fatal origin=unhandled_rejection kind=error causeKind=connection_reset/],
+      ["fatal_window",/native_fatal origin=window_error kind=reference_error causeKind=none/],
+      ["fatal_hook",/native_fatal origin=foundry_hook_error kind=type_error causeKind=none/],
+      ["fatal_dom",/native_fatal origin=(window_error|jsdom_error) kind=(range_error|error)/]
+    ]){
+      mode=failure;
+      const fatal=await request();
+      assert.equal(fatal.result,undefined);
+      assert.equal(fatal.timeout,undefined);
+      assert.equal(fatal.notStarted,true);
+      assert.match(fatal.error,/initHook=1 dataLoaded=0 applicationEntered=0 applicationResolved=0 readyHook=0 initResult=pending category=boot_aborted/);
+      assert.match(fatal.error,expected);
+      assert.doesNotMatch(fatal.error,/PRIVATE_/);
+      assert.equal(nativeFailure(fatal,"boot_dispatched",false).code,"native_boot_effects_uncertain");
+    }
     assert.equal(settingsWrites,0);
     assert.equal(applications,1);
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
@@ -457,4 +492,19 @@ test("Babele readiness requires exactly one completed successful native callback
   gate.close();
   assert.equal(f.calls[0].options.shareSources,false);
  }
+});
+
+test("native fatal metadata is closed, handles wrapped jsdom causes and never reads cause getters",()=>{
+  const inner=Object.assign(new Error("PRIVATE_PATH"),{code:"ERR_ACCESS_DENIED"});
+  assert.equal(formatNativeFatalDiagnostic("jsdom_error",Object.assign(new Error("PRIVATE_WRAPPER"),{detail:inner})),
+    " [native_fatal origin=jsdom_error kind=error causeKind=permission_denied]");
+  assert.equal(formatNativeFatalDiagnostic("window_error",new Error("PRIVATE_OUTER",{cause:new TypeError("PRIVATE_INNER")})),
+    " [native_fatal origin=window_error kind=error causeKind=type_error]");
+  const unknown=Object.assign(new Error("PRIVATE"),{code:"PRIVATE_CODE"});
+  Object.defineProperty(unknown,"cause",{get(){throw Error("PRIVATE_GETTER");}});
+  assert.equal(formatNativeFatalDiagnostic("unhandled_rejection",unknown),
+    " [native_fatal origin=unhandled_rejection kind=error causeKind=none]");
+  assert.equal(formatNativeFatalDiagnostic("PRIVATE_ORIGIN",inner),"");
+  assert.equal(formatNativeFatalDiagnostic("unhandled_rejection","PRIVATE_REASON"),
+    " [native_fatal origin=unhandled_rejection kind=non_error causeKind=none]");
 });
