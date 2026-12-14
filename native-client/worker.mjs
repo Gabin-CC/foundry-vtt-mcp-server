@@ -14,7 +14,7 @@ import {setNativeCatalogue,validateSourceMode,nativeSourcePolicyMetadata} from "
 import {captureProjection,validateCaptureRequest} from "./projection-capture.mjs";
 import {nativeProfileDigest} from "./native-projection-proof.mjs";
 import {withCompletionProvenance} from "./native-completion-provenance.mjs";
-import {assertRuntimeCompatibility, runtimeCompatibility, expectedMediaRejection} from "./runtime-compatibility.mjs";
+import {assertRuntimeCompatibility, runtimeCompatibility, expectedMediaRejection, formatNativeFatalDiagnostic} from "./runtime-compatibility.mjs";
 import {createBrowserEnvironment} from "./browser-env.mjs";
 import {register} from "node:module";
 
@@ -23,7 +23,7 @@ import {register} from "node:module";
 let rejectBoot = null, booting = false;
 process.on("unhandledRejection", reason => {
   if (expectedMediaRejection(reason)) return;
-  if (booting && rejectBoot) rejectBoot(new Error("Fatal unhandled rejection during native initialization"));
+  if (booting && rejectBoot) rejectBoot("unhandled_rejection",reason);
   else process.exit(1);
 });
 process.on("disconnect", () => process.exit(0));
@@ -40,7 +40,7 @@ let busy = false;
 process.on("message", async ({ id, connection, request, bootOnly, probeOnly, shutdownOnly, qualificationNetwork }) => {
   if (busy) process.exit(1);
   busy = true;
-  let response, started = false, phase = "startup", babeleDiagnostic;
+  let response, started = false, phase = "startup", babeleDiagnostic, fatalDiagnostic;
   try {
     if(shutdownOnly!==undefined&&(shutdownOnly!==true||!booted||!qualification||!connection?.qualification||
        request!==undefined||bootOnly||probeOnly||connection.projectionCapture))throw Error("Invalid qualification shutdown request");
@@ -78,11 +78,19 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, shu
         userId = connection.userId;
         sessionId = connection.session;
         booting = true;
-        const fatal = new Promise((_, reject) => { rejectBoot = reject; });
+        const fatal = new Promise((_, reject) => {
+          rejectBoot = (origin, reason) => {
+            if(fatalDiagnostic)return;
+            // Bind the first fatal observation to the stage at that instant.
+            // A later hook or callback must not rewrite this failure's evidence.
+            fatalDiagnostic={phase,babele:babeleDiagnostic,suffix:formatNativeFatalDiagnostic(origin,reason)};
+            reject(new Error("Fatal native initialization error"));
+          };
+        });
         try {
           booted = await Promise.race([bootFoundryClient({ ...connection, allowModules: new Set(connection.modules ?? []),
-            onPhase: value => { phase = value; }, onBabeleDiagnostic:value=>{babeleDiagnostic=value;}, onFatal: () => {
-              if (booting && rejectBoot) rejectBoot(new Error("Fatal browser initialization error"));
+            onPhase: value => { phase = value; }, onBabeleDiagnostic:value=>{babeleDiagnostic=value;}, onFatal: (error,origin) => {
+              if (booting && rejectBoot) rejectBoot(origin,error);
               else process.exit(1);
             } }), fatal]);
         } finally { booting = false; rejectBoot = null; }
@@ -144,7 +152,9 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, shu
     try{qualificationFence?.scope(null);}catch{}
     // recycle: an action stopped by its headless guard (a window waiting for a user, a timeout) may have left dnd5e
     // waiting; the parent stops this client after answering, without retrying the operation.
-    response = { id, error: bootOnly ? (!babeleDiagnostic && phase==="startup" && error?.code === "native_runtime_incompatible" ? error.message : "Native initialization failed at " + phase + " (" + (error instanceof TypeError ? "TypeError" : error instanceof SyntaxError ? "SyntaxError" : "error") + ")" + formatBabeleDiagnostic(babeleDiagnostic,error)) : String(error?.message ?? "Native operation failed"), restart: !started && (Boolean(error?.restart) || !globalThis.game?.ready), notStarted: !started, recycle: started || Boolean(error?.recycle) };
+    const diagnosticPhase=fatalDiagnostic?.phase??phase;
+    const diagnosticBabele=fatalDiagnostic?fatalDiagnostic.babele:babeleDiagnostic;
+    response = { id, error: bootOnly ? (!fatalDiagnostic && !diagnosticBabele && diagnosticPhase==="startup" && error?.code === "native_runtime_incompatible" ? error.message : "Native initialization failed at " + diagnosticPhase + " (" + (error instanceof TypeError ? "TypeError" : error instanceof SyntaxError ? "SyntaxError" : "error") + ")" + formatBabeleDiagnostic(diagnosticBabele,error)+(fatalDiagnostic?.suffix??"")) : String(error?.message ?? "Native operation failed"), restart: !started && (Boolean(error?.restart) || !globalThis.game?.ready), notStarted: !started, recycle: started || Boolean(error?.recycle) };
   }
   response.memory = process.memoryUsage();
   if (!process.connected) process.exit(1);
