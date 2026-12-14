@@ -3,6 +3,7 @@ import {qualificationOrigin} from "./qualification-boundary.mjs";
 // Only standard Web APIs are provided here: no Foundry- or dnd5e-specific logic.
 import { JSDOM, VirtualConsole } from "jsdom";
 import { createRequire } from "node:module";
+import {installDomCompatibility} from "./dom-compatibility.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -25,6 +26,7 @@ export function createBrowserEnvironment({ url, html = "<!DOCTYPE html><html><he
   });
   const dom = new JSDOM(html, { url, pretendToBeVisual: true, virtualConsole });
   const { window } = dom;
+  installDomCompatibility(window);
 
   // Make the Node global behave as the browser `window` (window === globalThis in browsers).
   for (const key of Object.getOwnPropertyNames(window)) {

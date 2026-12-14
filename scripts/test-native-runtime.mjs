@@ -228,6 +228,12 @@ test("restricted worker waits for Babele native application before acknowledging
           },30);
           await new Promise(()=>{});
         }
+        if(${JSON.stringify(mode)}==="form_controls"){
+          await new Promise(resolve=>setTimeout(resolve,30));
+          if(globalThis.formControlsVerified!==true)return false;
+          const response=await fetch("/synthetic-dom-verified",{signal:new AbortController().signal});
+          if(!response.ok)return false;
+        }
         Hooks.callAll("babele.dataLoaded");
         try{await callback(this);return true;}catch{return false;}
       }
@@ -246,13 +252,87 @@ test("restricted worker waits for Babele native application before acknowledging
     document.addEventListener("DOMContentLoaded",()=>{
       globalThis.game={user:{id:"synthetic",role:4},world:{id:"synthetic"},socket:{connected:true},modules:new Map([["babele",{version:"2.9.1"}]])};
       Hooks.callAll("init");Hooks.callAll("ready");
+      if(${JSON.stringify(mode)}==="form_controls"){
+        const require=(ok,label)=>{if(!ok)throw Error("DOM regression: "+label);};
+        // This synthetic custom control follows the installed Foundry form
+        // contract without copying proprietary source or any campaign data.
+        class SyntheticControl extends HTMLElement{
+          static formAssociated=true;
+          constructor(){super();this.internals=this.attachInternals();}
+          get form(){return this.internals.form;}
+          get disabled(){return this.matches(":disabled");}
+          connectedCallback(){
+            this.controller=new AbortController();
+            this.calls=0;
+            this.disabledAtConnect=this.disabled;
+            this.addEventListener("synthetic",{handleEvent:()=>this.calls++},Object.freeze({signal:this.controller.signal}));
+            this.connectedOK=true;
+          }
+          disconnectedCallback(){this.controller?.abort();}
+        }
+        customElements.define("synthetic-control",SyntheticControl);
+        const fieldset=document.createElement("fieldset");
+        const legend=document.createElement("legend");
+        const first=document.createElement("synthetic-control");
+        const second=document.createElement("synthetic-control");
+        const native=document.createElement("input");
+        legend.append(first);fieldset.append(legend,second,native);
+        fieldset.disabled=true;
+        document.body.append(fieldset);
+        require(first.connectedOK&&second.connectedOK,"connected");
+        require(!first.disabledAtConnect&&second.disabledAtConnect,"fieldset first legend");
+        require(!first.disabled&&first.matches(":enabled"),"enabled custom");
+        require(second.disabled&&second.matches(":disabled"),"disabled custom");
+        require(fieldset.querySelectorAll("synthetic-control:disabled").length===1,"compound selector");
+        require(native.matches(":disabled"),"native fieldset");
+        first.setAttribute("disabled","");
+        require(first.disabled&&!first.matches(":enabled"),"own disabled attribute");
+        first.removeAttribute("disabled");
+        fieldset.disabled=false;
+        require(!second.disabled&&!native.matches(":disabled"),"toggle fieldset");
+        const nested=document.createElement("fieldset");
+        nested.disabled=true;
+        const inner=document.createElement("synthetic-control");
+        nested.append(inner);legend.append(nested);
+        require(inner.disabled,"independent inner fieldset");
+        second.dispatchEvent(new Event("synthetic"));
+        second.controller.abort();
+        second.dispatchEvent(new Event("synthetic"));
+        require(second.calls===1,"native signal abort");
+        const aborted=new AbortController();aborted.abort();
+        let calls=0;
+        second.addEventListener("preaborted",()=>calls++,{signal:aborted.signal});
+        second.dispatchEvent(new Event("preaborted"));
+        require(calls===0,"preaborted");
+        const c=new AbortController(), callback=()=>calls++;
+        second.addEventListener("once",callback,{once:true,capture:true,signal:c.signal});
+        second.dispatchEvent(new Event("once"));second.dispatchEvent(new Event("once"));
+        require(calls===1,"once");
+        second.addEventListener("remove",callback,{capture:true,signal:c.signal});
+        second.removeEventListener("remove",callback,true);
+        second.dispatchEvent(new Event("remove"));
+        require(calls===1,"remove with capture");
+        const options={get capture(){return false},get once(){return false},get passive(){return false},get signal(){return c.signal}};
+        window.addEventListener("window-signal",callback,options);
+        window.dispatchEvent(new Event("window-signal"));
+        c.abort();window.dispatchEvent(new Event("window-signal"));
+        require(calls===2,"window signal");
+        const real=document.defaultView;
+        const domController=new real.AbortController();
+        second.addEventListener("dom-signal",callback,{signal:domController.signal});
+        domController.abort();second.dispatchEvent(new Event("dom-signal"));
+        require(calls===2,"DOM signal unchanged");
+        fieldset.remove();
+        globalThis.formControlsVerified=true;
+      }
     },{once:true});
   `;
-  let applications=0;
+  let applications=0,domVerified=0;
   const server=createServer((req,res)=>{
     const url=req.url;
     if(url==="/synthetic-setting"){settingsWrites++;res.end("ok");}
     else if(url==="/synthetic-applied"){applications++;res.end("ok");}
+    else if(url==="/synthetic-dom-verified"){domVerified++;res.end("ok");}
     else if(url==="/modules/babele/script/babele.js"){res.setHeader("Content-Type","text/javascript");res.end(script());}
     else{res.setHeader("Content-Type","text/html");res.end(inline);}
   });
@@ -306,6 +386,13 @@ test("restricted worker waits for Babele native application before acknowledging
     }
     assert.equal(settingsWrites,0);
     assert.equal(applications,1);
+    mode="form_controls";
+    const form=await request();
+    assert.equal(form.result?.ready,true,form.error);
+    assert.equal(form.result.metrics.babeleReady,true);
+    assert.equal(domVerified,1);
+    assert.equal(applications,2);
+    assert.equal(settingsWrites,0);
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 });
 
