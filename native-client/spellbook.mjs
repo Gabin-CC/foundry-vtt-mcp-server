@@ -6,7 +6,7 @@ import {nativeSpellClassFacts} from "./spell-classes.mjs";
 // spells) are returned as `decision_required`, never filled in.
 //
 // MCP inventory policy, not a rest rule: FULL_LIST imports the list unprepared.
-// Distinct exact sources sharing an identifier are not interchangeable. No pack ranking.
+// Copies sharing an identifier are ranked (correctifs > world > other > dnd5e); equal rank stays ambiguous.
 import { installAdvancementDriver } from "./advancement-driver.mjs";
 import { spellbookRecoverySuggestion, recoverySource } from "./recovery.mjs";
 
@@ -14,6 +14,7 @@ const FULL_LIST = new Set(["cleric", "druid", "paladin", "ranger"]);
 const ident = entry => entry.system?.identifier;
 const brief = entry => ({ identifier: ident(entry), name: entry.name, level: entry.system?.level, uuid: entry.uuid });
 
+const spellRank=uuid=>uuid.startsWith("Compendium.correctifs-dnd5e-2024.")?0:uuid.startsWith("Compendium.world.")?1:uuid.startsWith("Compendium.dnd5e.")?3:2;
 // Only use fully resolved, individually admitted native documents. A shared
 // identifier is a UI selection key, not proof of equivalence or correction lineage.
 export function indexVerifiedSpellOptions(documents) {
@@ -23,8 +24,13 @@ export function indexVerifiedSpellOptions(documents) {
     if(typeof id!=="string"||!id||!entry.uuid||entry.type!=="spell"||!Number.isInteger(entry.system?.level)||entry.system.level<0||entry.system.level>9) continue;
     if(ambiguous.has(id)) continue;
     const previous=candidates.get(id);
-    if(previous&&(previous.uuid!==entry.uuid||previous.system.level!==entry.system.level)) {
-      candidates.delete(id);ambiguous.add(id);continue;
+    if(previous&&previous.uuid!==entry.uuid) {
+      // Same spell in several packs (e.g. dnd5e's SRD list and the world's Plutonium import listed by the
+      // correctifs module): the corrected copy wins, then the world's, then the system's. Equal rank is ambiguous.
+      const [mine,theirs]=[spellRank(entry.uuid),spellRank(previous.uuid)];
+      if(mine===theirs){candidates.delete(id);ambiguous.add(id);}
+      else if(mine<theirs)candidates.set(id,entry);
+      continue;
     }
     candidates.set(id,entry);
   }
@@ -32,8 +38,7 @@ export function indexVerifiedSpellOptions(documents) {
 }
 
 // The registered class spell list supplies exact UUIDs (dnd5e's list plus the correctifs module's lists); each one is
-// resolved as the caller and must be a readable spell of the list. Two different documents for one identifier are
-// ambiguous and left out rather than ranked.
+// resolved as the caller and must be a readable spell of the list. Copies of one identifier are ranked by pack.
 export async function collectSpellSourceOptions(list,{runtime=globalThis.game}={}){
   const admitted=[],ids=new Set(list.identifiers);
   let unresolved=0;
