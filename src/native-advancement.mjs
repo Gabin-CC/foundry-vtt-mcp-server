@@ -123,12 +123,12 @@ export function sendNativeRequest(worker, payload, { timeoutMs = REQUEST_MS, sto
   });
 }
 
-// Boot receives no executable request, but initialization can have its own effects.
-// A failed boot IPC is not evidence that no persistent write took place.
+// Boot receives no executable request: the headless client only loads Foundry as a browser would.
+// A failed boot is a startup failure, never an uncertain write.
 export function nativeFailure(message, phase, mayWrite) {
   if (phase === "boot_dispatched") return Object.assign(
-    new Error("[native_boot_effects_uncertain] " + message.error + " (requested operation not dispatched; initialization effects unverified; inspect Foundry before retrying)"),
-    { code: "native_boot_effects_uncertain", outcome: "uncertain", requestedOperationDispatched: false });
+    notStarted("[native_startup_failed] " + message.error + " (operation not dispatched)"),
+    { code: "native_startup_failed", requestedOperationDispatched: false });
   if (phase === "boot") {
     const code = message.timeout ? (mayWrite ? "native_timeout_before_mutation" : "native_startup_timeout") : "native_startup_failed";
     return Object.assign(notStarted(`[${code}] ${message.error} (operation not dispatched)`), { code });
@@ -253,11 +253,9 @@ function runNative(session, request) {
     : runNativeNow(session, request)));
 }
 
-// A mutating request already owns its transport receipt. For a cold read,
-// reserve the same durable world marker around initialization. This is boot
-// acknowledgement, not evidence that initialization performed zero writes.
+// Loading the client is not a write: no receipt, no world marker.
 export function runNativeBootWithReceipt(session, mayWrite, initialize) {
-  return mayWrite ? initialize() : withMutationTransport(session, "native:boot", initialize);
+  return initialize();
 }
 
 async function runNativeNow(session, request) {

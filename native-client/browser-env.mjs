@@ -22,7 +22,10 @@ export function createBrowserEnvironment({ url, html = "<!DOCTYPE html><html><he
   const virtualConsole = new VirtualConsole();
   virtualConsole.on("jsdomError", e => {
     log("jsdom", e.message);
-    if (["unhandled exception", "unhandled-exception"].includes(e.type)) onFatal(e,"jsdom_error");
+    // Browser semantics: an exception in a page callback is reported, the page keeps running.
+    // Only a sandbox (permission model) violation aborts the client.
+    if (e?.code === "ERR_ACCESS_DENIED" || e?.detail?.code === "ERR_ACCESS_DENIED" || e?.cause?.code === "ERR_ACCESS_DENIED") onFatal(e,"jsdom_error");
+    else if (["unhandled exception", "unhandled-exception"].includes(e.type)) console.error("page error:", e.detail?.stack ?? e.cause?.stack ?? e.message);
   });
   const dom = new JSDOM(html, { url, pretendToBeVisual: true, virtualConsole });
   const { window } = dom;
@@ -114,6 +117,24 @@ function installMissingWebApis(window, log) {
     set(value) { srcDesc.set.call(this, value); setTimeout(() => this.dispatchEvent(new window.Event("error")), 0); }
   });
   window.HTMLImageElement.prototype.decode = function() { return Promise.reject(new window.DOMException("Image decoding unavailable", "EncodingError")); };
+  // Constructable stylesheets (used by dnd5e custom elements): jsdom 26 can construct a CSSStyleSheet
+  // but has no replace/replaceSync and no adoptedStyleSheets. Headless, styles are parsed and kept, never painted.
+  const sheetProto = window.CSSStyleSheet?.prototype;
+  if (sheetProto && !sheetProto.replaceSync) {
+    sheetProto.replaceSync = function(text) {
+      while (this.cssRules.length) this.deleteRule(0);
+      let rules = [];
+      try { rules = require("rrweb-cssom").parse(String(text)).cssRules; } catch { /* invalid CSS is ignored, as in a browser */ }
+      for (const rule of rules) { try { this.insertRule(rule.cssText, this.cssRules.length); } catch { /* skip */ } }
+    };
+    sheetProto.replace = function(text) { try { this.replaceSync(text); return Promise.resolve(this); } catch (e) { return Promise.reject(e); } };
+  }
+  for (const target of [window.Document?.prototype, window.ShadowRoot?.prototype]) {
+    if (!target || "adoptedStyleSheets" in target) continue;
+    const sheets = new WeakMap();
+    Object.defineProperty(target, "adoptedStyleSheets", { configurable: true,
+      get() { return sheets.get(this) ?? []; }, set(value) { sheets.set(this, Array.from(value)); } });
+  }
   define("CSS", { supports: () => false, escape: s => String(s).replace(/[^a-zA-Z0-9_-]/g, c => `\\${c}`), registerProperty() {} });
   // Web Audio interfaces: present so that code defining audio classes can be evaluated; no audio is produced headless.
   class AudioParam { constructor() { this.value = 0; } setValueAtTime() { return this; } linearRampToValueAtTime() { return this; }

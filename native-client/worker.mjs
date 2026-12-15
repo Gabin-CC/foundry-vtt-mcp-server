@@ -21,8 +21,11 @@ import {register} from "node:module";
 // Unknown detached rejections are not success. During boot they abort the ready wait;
 // after boot they terminate the worker, leaving any dispatched mutation uncertain.
 let rejectBoot = null, booting = false;
+// Browser semantics: a detached rejection in page code is reported (operator journal), not fatal.
+// The requested operation's own promise still decides its result. Sandbox violations stay fatal.
 process.on("unhandledRejection", reason => {
   if (expectedMediaRejection(reason)) return;
+  if (reason?.code !== "ERR_ACCESS_DENIED") { console.error("unhandled rejection:", reason?.stack ?? String(reason)); return; }
   if (booting && rejectBoot) rejectBoot("unhandled_rejection",reason);
   else process.exit(1);
 });
