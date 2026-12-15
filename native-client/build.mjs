@@ -66,7 +66,8 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
   const record = recoverySource(recover);
   const answer = record || hp ? step => recoveryAssessment(step, record, { hp }) : null;
   const recovered = [];
-  const withRecovered = r => ({ ...r, starting_equipment: startingEquipment, ...(recovered.length ? { recovered, ...(record ? { recovered_from: { id: record.id, name: record.name } } : {}) } : {}) });
+  // The equipment catalogue is only useful until the caller has chosen; afterwards it is resent for nothing.
+  const withRecovered = r => ({ ...r, ...(wantsEquipment ? {} : { starting_equipment: startingEquipment }), ...(recovered.length ? { recovered, ...(record ? { recovered_from: { id: record.id, name: record.name } } : {}) } : {}) });
   const data = { name: name.trim(), type: "character", system: { abilities: Object.fromEntries(ABILITIES.map(k => [k, { value: abilities[k] }])) },
     ...(folder ? { folder } : {}) };
   const plan = steps(docs);
