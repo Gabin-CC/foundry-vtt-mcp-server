@@ -119,7 +119,7 @@ test("Trait manager adapter is single-use, applies the native UI sequence and ob
 test("Trait replay refuses clone identity or native result drift, never authorizes completion",async()=>{
   const f=traitFixture({drift:true}),answer={chosen:["a","c"]},expected=await previewNativeTrait(f.flow,answer,"6.1.0");let observed=0,failed=0;
   const args={manager:f.manager,step:f.step,answer,expected,version:"6.1.0",canContinue:()=>true,onObserved:()=>observed++,onFailure:()=>failed++};
-  assert.throws(()=>installNativeTraitReplay({...args,manager:{...f.manager,clone:f.manager.actor}}),/identity/);
+  assert.throws(()=>installNativeTraitReplay({...args,manager:{...f.manager,clone:f.manager.actor}}),/detached clone/);
   installNativeTraitReplay(args);await assert.rejects(f.adv.apply(1,answer,{automatic:true}),/exact selection/);assert.equal(observed,0);assert.equal(failed,1);assert.equal(Object.hasOwn(f.adv,"apply"),false);
   const g=traitFixture(),plan=await previewNativeTrait(g.flow,answer,"6.1.0");
   installNativeTraitReplay({...args,manager:g.manager,step:g.step,expected:plan,canContinue:()=>false});
