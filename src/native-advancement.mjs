@@ -253,7 +253,8 @@ async function runNativeNow(session, request) {
   const payload = { connection: { coreVersion: session.world?.coreVersion, url: FOUNDRY, session: session.session, userId: session.userId,
     role: session.user?.role, worldId: session.world?.id, modules: MODULES }, request };
   try {
-    if (current && (current.userId !== session.userId || current.sessionId !== session.session || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
+    // Reused across the MCP's own short-lived sessions of the same user: the worker holds its own Foundry connection.
+    if (current && (current.userId !== session.userId || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
     // Boot and operation have separate budgets: a cold boot must not eat the operation's time.
     let deadline = performance.now() + REQUEST_MS;
     const mayWrite = nativeRequestMayWrite(request);
