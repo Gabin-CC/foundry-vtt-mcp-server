@@ -25,7 +25,12 @@ export async function bootFoundryClient({ url, session, userId, skipPackages = [
   // 2. Browser environment with the server-rendered page.
   onPhase("browser_environment");
   const { dom, window } = createBrowserEnvironment({ url: `${url}/game`, html, log, onFatal });
-  window.addEventListener("error", event => { if (event.error) onFatal(event.error,"window_error"); });
+  // Browser semantics: a page error is reported (stderr, operator journal) and the page keeps running.
+  // Boot fails only if Foundry never becomes ready, or on a sandbox violation.
+  window.addEventListener("error", event => {
+    if (event.error?.code === "ERR_ACCESS_DENIED") onFatal(event.error,"window_error");
+    else if (event.error) console.error("page error:", event.error?.stack ?? String(event.error));
+  });
   if (coreVersion !== undefined) assertRuntimeCompatibility(coreVersion);
   for (const [k, v] of jar) dom.cookieJar.setCookieSync(`${k}=${v}`, url);
   installBrowserFetch(dom,qualification);
@@ -67,8 +72,9 @@ export async function bootFoundryClient({ url, session, userId, skipPackages = [
   // 4. Foundry's own boot sequence.
   onPhase("ready_hook");
   // Foundry may catch a JS exception and report it via the error hook instead of rejecting boot.
-  const onHookError = (_location, error) => {
-    if (error instanceof TypeError || error instanceof ReferenceError || error instanceof SyntaxError || error?.code === "ERR_ACCESS_DENIED") onFatal(error,"foundry_hook_error");
+  const onHookError = (location, error) => {
+    if (error?.code === "ERR_ACCESS_DENIED" || error?.cause?.code === "ERR_ACCESS_DENIED") onFatal(error,"foundry_hook_error");
+    else console.error("foundry error (" + location + "):", error?.stack ?? String(error));
   };
   Hooks.on("error", onHookError);
   const ready = new Promise(resolve => Hooks.once("ready", resolve));

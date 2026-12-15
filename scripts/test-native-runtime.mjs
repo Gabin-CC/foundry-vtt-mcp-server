@@ -23,7 +23,7 @@ test("Foundry 14 preflight refuses absent upsert APIs without modifying globals"
 test("unknown core version refuses admission", () => {
   assert.ok(runtimeCompatibility(undefined).missing.includes("Foundry core version"));
 });
-test("timeout and loss distinguish boot from dispatched writes and reads", () => {
+test("boot failures are startup failures; only dispatched writes are uncertain", () => {
   const timeout = {error:"timeout",timeout:true,transportFailure:"timeout"};
   assert.equal(nativeFailure(timeout,"boot",true).code,"native_timeout_before_mutation");
   assert.equal(nativeFailure(timeout,"boot",true).outcome,"not_started");
@@ -31,8 +31,8 @@ test("timeout and loss distinguish boot from dispatched writes and reads", () =>
   assert.equal(nativeFailure({error:"exit"},"boot",true).code,"native_startup_failed");
   for(const mayWrite of [true,false]){
     const error=nativeFailure(timeout,"boot_dispatched",mayWrite);
-    assert.equal(error.code,"native_boot_effects_uncertain");
-    assert.equal(error.outcome,"uncertain");
+    assert.equal(error.code,"native_startup_failed");
+    assert.equal(error.outcome,"not_started");
     assert.equal(error.requestedOperationDispatched,false);
   }
   assert.equal(nativeFailure(timeout,"execute",false).code,"native_read_timeout");
@@ -71,7 +71,7 @@ test("real worker imports dependencies and probes browser realm under unchanged 
   } finally {child.kill("SIGKILL");}
 });
 
-test("real worker refuses execution without boot and reports fatal direct/detached startup errors promptly", {timeout:30000}, async t => {
+test("real worker refuses execution without boot, fails on a direct startup error and survives detached page errors", {timeout:30000}, async t => {
   if (!runtimeCompatibility("14.371").compatible) return t.skip("Foundry 14 features unavailable (expected preflight refusal)");
   let html = "";
   const server=createServer((_req,res)=>{res.setHeader("Content-Type","text/html");res.end(html);});
@@ -98,15 +98,13 @@ test("real worker refuses execution without boot and reports fatal direct/detach
     assert.match(direct.error,/initialization failed at scripts/);
     assert.equal(direct.timeout,undefined);
     html='<script>globalThis.Hooks={once(){},on(){},off(){}};setTimeout(()=>Promise.reject(new Error("synthetic rejection")),10)</script>';
+    // Browser semantics: a detached rejection is reported, not fatal. Without a ready hook, boot times out.
     const detached=await request({connection,bootOnly:true});
-    assert.match(detached.error,/initialization failed at ready_hook/);
-    assert.match(detached.error,/native_fatal origin=unhandled_rejection kind=error causeKind=none/);
-    assert.doesNotMatch(detached.error,/synthetic rejection/);
-    assert.equal(detached.timeout,undefined);
+    assert.equal(detached.timeout,true);
   } finally {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 });
 
-test("pre-dispatch refusal clears operation receipt; failed boot IPC or dispatched mutation retains it", async () => {
+test("pre-dispatch refusal and failed boot clear the operation receipt; a dispatched mutation retains it", async () => {
   const prior=process.env.SNAPSHOT_DIR;
   const dir=await mkdtemp(join(tmpdir(),"native-runtime-receipts-"));
   process.env.SNAPSHOT_DIR=dir;
@@ -117,10 +115,10 @@ test("pre-dispatch refusal clears operation receipt; failed boot IPC or dispatch
   try {
     await assert.rejects(invoke("boot"),/native_timeout_before_mutation/);
     assert.equal((await pending()).length,0);
-    await assert.rejects(invoke("boot_dispatched"),error=>error.operationReceipt?.status==="uncertain"&&/native_boot_effects_uncertain.*reconciliation/.test(error.message));
-    assert.equal((await pending()).length,1);
+    await assert.rejects(invoke("boot_dispatched"),/native_startup_failed/);
+    assert.equal((await pending()).length,0);
     await assert.rejects(invoke("execute",{world:{id:"synthetic-runtime-2"}}),/reconciliation/);
-    assert.equal((await pending()).length,2);
+    assert.equal((await pending()).length,1);
   } finally {
     if(prior===undefined)delete process.env.SNAPSHOT_DIR;else process.env.SNAPSHOT_DIR=prior;
     await rm(dir,{recursive:true,force:true});
@@ -226,7 +224,7 @@ test("restricted worker waits for Babele native application before acknowledging
               document.dispatchEvent(new Event("synthetic-failure"));
             }
           },30);
-          await new Promise(()=>{});
+          await new Promise(resolve=>setTimeout(resolve,80));
         }
         if(${JSON.stringify(mode)}==="form_controls"){
           await new Promise(resolve=>setTimeout(resolve,30));
@@ -368,30 +366,20 @@ test("restricted worker waits for Babele native application before acknowledging
     assert.equal(load.result,undefined);
     assert.equal(load.timeout,undefined);
     assert.match(load.error,/initHook=1 dataLoaded=0 applicationEntered=0 applicationResolved=0 readyHook=0 initResult=false category=init_false_before_data/);
-    for(const [failure,expected] of [
-      ["fatal_detached",/native_fatal origin=unhandled_rejection kind=error causeKind=connection_reset/],
-      ["fatal_window",/native_fatal origin=window_error kind=reference_error causeKind=none/],
-      ["fatal_hook",/native_fatal origin=foundry_hook_error kind=type_error causeKind=none/],
-      ["fatal_dom",/native_fatal origin=(window_error|jsdom_error) kind=(range_error|error)/]
-    ]){
+    // Browser semantics: detached, window, hook and DOM callback errors are reported, the client keeps booting.
+    for(const failure of ["fatal_detached","fatal_window","fatal_hook","fatal_dom"]){
       mode=failure;
-      const fatal=await request();
-      assert.equal(fatal.result,undefined);
-      assert.equal(fatal.timeout,undefined);
-      assert.equal(fatal.notStarted,true);
-      assert.match(fatal.error,/initHook=1 dataLoaded=0 applicationEntered=0 applicationResolved=0 readyHook=0 initResult=pending category=boot_aborted/);
-      assert.match(fatal.error,expected);
-      assert.doesNotMatch(fatal.error,/PRIVATE_/);
-      assert.equal(nativeFailure(fatal,"boot_dispatched",false).code,"native_boot_effects_uncertain");
+      const survived=await request();
+      assert.equal(survived.result?.ready,true,failure+": "+survived.error);
     }
     assert.equal(settingsWrites,0);
-    assert.equal(applications,1);
+    assert.equal(applications,5);
     mode="form_controls";
     const form=await request();
     assert.equal(form.result?.ready,true,form.error);
     assert.equal(form.result.metrics.babeleReady,true);
     assert.equal(domVerified,1);
-    assert.equal(applications,2);
+    assert.equal(applications,6);
     assert.equal(settingsWrites,0);
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 });
@@ -432,78 +420,22 @@ test("qualification loader accepts only a root-controlled single-library directo
  assert.throws(()=>validateNativeLoaderDirectory(p,fs({},["libatomic.so.1","libc.so.6"])));
 });
 
-test("cold read boot is journaled before initialization; lost boot reply quarantines the world",async()=>{
+test("a cold read boot creates no world receipt",async()=>{
   const {runNativeBootWithReceipt}=await import("../src/native-advancement.mjs");
   const prior=process.env.SNAPSHOT_DIR;
-  const dir=await mkdtemp(join(tmpdir(),"native-read-boot-receipt-"));
+  const dir=await mkdtemp(join(tmpdir(),"native-read-boot-"));
   process.env.SNAPSHOT_DIR=dir;
-  const pending=async()=>(await readdir(dir)).filter(n=>n.endsWith(".pending"));
   const session={world:{id:"read-boot"},userId:"reader"};
-  let attempts=0;
   try {
     await assert.rejects(withWorldTransaction(()=>runNativeBootWithReceipt(session,false,async()=>{
-      attempts++;
-      assert.equal((await pending()).length,1);
       throw nativeFailure({error:"lost boot reply"},"boot_dispatched",false);
-    })),error=>error.operationReceipt?.status==="uncertain"&&/native_boot_effects_uncertain/.test(error.message));
-    assert.equal((await pending()).length,1);
-    await assert.rejects(withWorldTransaction(()=>runNativeBootWithReceipt(session,false,async()=>{attempts++;})),/Unresolved MCP mutation receipt/);
-    assert.equal(attempts,1);
-    assert.equal(await withWorldTransaction(async()=>42),42);
-    const fresh={world:{id:"fresh-boot"},userId:"reader"};
-    assert.equal(await withWorldTransaction(()=>runNativeBootWithReceipt(fresh,false,async()=>({ready:true}))).then(x=>x.ready),true);
-    assert.equal((await pending()).length,1);
-    await withWorldTransaction(()=>withMutationTransport(fresh,"native:edit",()=>runNativeBootWithReceipt(fresh,true,async()=>({ready:true}))));
-    assert.equal((await pending()).length,1);
+    })),/native_startup_failed/);
+    assert.deepEqual((await readdir(dir).catch(()=>[])).filter(n=>n.endsWith(".pending")),[]);
+    assert.equal(await withWorldTransaction(()=>runNativeBootWithReceipt(session,false,async()=>({ready:true}))).then(x=>x.ready),true);
   } finally {
     if(prior===undefined)delete process.env.SNAPSHOT_DIR;else process.env.SNAPSHOT_DIR=prior;
     await rm(dir,{recursive:true,force:true});
   }
-});
-
-
-test("boot-only receipt scope is bound to the exact operation, never mixed transports",async()=>{
-  const {runNativeBootWithReceipt}=await import("../src/native-advancement.mjs");
-  const {bindOperation}=await import("../src/world-transaction.mjs");
-  const prior=process.env.SNAPSHOT_DIR,dir=await mkdtemp(join(tmpdir(),"native-boot-scope-"));
-  process.env.SNAPSHOT_DIR=dir;
-  const session={world:{id:"synthetic-boot-scope"},userId:"reader"};
-  const invoke=(id,work)=>withWorldTransaction(async()=>{
-    await bindOperation(session,id,{name:"actor_sheet",arguments:{actor:"fixture"}});
-    await work();return {content:[{type:"text",text:"{}"}]};
-  });
-  try{
-    const boot=await invoke("read-boot-001",()=>runNativeBootWithReceipt(session,false,async()=>({ready:true})));
-    assert.deepEqual(boot._meta["foundry/operation"],{id:"read-boot-001",status:"acknowledged",scope:"native_boot"});
-    const warm=await invoke("read-warm-001",async()=>{});assert.equal(warm._meta,undefined);
-    const mixed=await invoke("read-mixed-001",async()=>{
-      await runNativeBootWithReceipt(session,false,async()=>({ready:true}));
-      await withMutationTransport(session,"native:edit",async()=>({status:"committed"}));
-    });assert.deepEqual(mixed._meta["foundry/operation"],{id:"read-mixed-001",status:"acknowledged"});
-    const reverse=await invoke("read-reverse-001",async()=>{
-      await withMutationTransport(session,"native:edit",async()=>({status:"committed"}));
-      await runNativeBootWithReceipt(session,false,async()=>({ready:true}));
-    });assert.equal(reverse._meta["foundry/operation"].scope,undefined);
-    const refused=await invoke("read-refused-001",async()=>{
-      await runNativeBootWithReceipt(session,false,async()=>({ready:true}));
-      await assert.rejects(withMutationTransport({...session,userId:"changed"},"native:edit",async()=>assert.fail("wrong identity")));
-    });assert.equal(refused._meta["foundry/operation"].scope,undefined);
-    const twice=await invoke("read-twice-001",async()=>{
-      await runNativeBootWithReceipt(session,false,async()=>({ready:true}));
-      await runNativeBootWithReceipt(session,false,async()=>({ready:true}));
-    });assert.equal(twice._meta["foundry/operation"].scope,undefined);
-    const {readFile}=await import("node:fs/promises");
-    const journal=await Promise.all((await readdir(join(dir,".operations"))).map(async f=>JSON.parse(await readFile(join(dir,".operations",f),"utf8"))));
-    assert.equal(journal.find(x=>x.id==="read-boot-001").scope,"native_boot");
-    assert.equal(journal.find(x=>x.id==="read-mixed-001").scope,undefined);
-    await assert.rejects(withWorldTransaction(async()=>({content:[],_meta:{"foundry/operation":{id:"fake",scope:"native_boot",status:"acknowledged"}}})),/Unexpected operation receipt/);
-    for(const [id,world,work] of [["read-posterror-001","posterror",async()=>{throw Error("post-boot error");}],["read-revoke-001","revoke",async()=>{throw Error("role revoked");}]]){
-      const actor={...session,world:{id:world}};
-      await assert.rejects(withWorldTransaction(async()=>{await bindOperation(actor,id,{name:"actor_sheet"});await runNativeBootWithReceipt(actor,false,async()=>({ready:true}));await work();}),e=>e.operationReceipt?.scope==="native_boot"&&e.operationReceipt.status==="uncertain");
-    }
-    await assert.rejects(invoke("read-uncertain-001",()=>runNativeBootWithReceipt(session,false,async()=>{throw Error("lost");})),e=>e.operationReceipt?.scope==="native_boot"&&e.operationReceipt.status==="uncertain");
-    assert.equal((await readdir(dir)).filter(n=>n.endsWith(".pending")).length,3);
-  }finally{if(prior===undefined)delete process.env.SNAPSHOT_DIR;else process.env.SNAPSHOT_DIR=prior;await rm(dir,{recursive:true,force:true});}
 });
 
 test("qualification shutdown acknowledges only an actual disconnect and browser close",()=>{

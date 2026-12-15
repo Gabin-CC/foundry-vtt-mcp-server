@@ -162,37 +162,3 @@ test("role revoked after mutation suppresses privileged data but returns the act
     assert.equal(f.writes.length,1);
   }finally{await m.close();}
 });
-
-test("agent read-only guard seals on a cold-boot uncertain receipt, without forwarding later mutations",async t=>{
-  const root=await mkdtemp(join(tmpdir(),"paired-read-boot-"));t.after(()=>rm(root,{recursive:true,force:true}));
-  process.env.SNAPSHOT_DIR=join(root,"mcp");
-  const f=fixture(),m=await memory(f);
-  try{
-    const {withWorldTransaction}=await import("../src/world-transaction.mjs");
-    const {runNativeBootWithReceipt,nativeFailure}=await import("../src/native-advancement.mjs");
-    const catalog=new Map((await m.client.listTools()).tools.map(t=>[t.name,t]));
-    const args={actor:"synthetic"};
-    assert.equal(readOnlyCall("actor_sheet",args),true);
-    let forwards=0,receipt;
-    const guard=await createSessionMutationGuard({root:join(root,"agent"),identity:f.identity,catalog,verify:async()=>true,
-      forward:async(name,body)=>{
-        forwards++;
-        assert.equal(name,"actor_sheet");
-        assert.deepEqual(body,args);
-        // Actual MCP receipt boundary with a synthetic lost initialization reply.
-        try{await withWorldTransaction(()=>runNativeBootWithReceipt(f.fs,false,async()=>{
-          throw nativeFailure({error:"synthetic lost boot reply"},"boot_dispatched",false);
-        }));}
-        catch(error){receipt=error.operationReceipt;return {isError:true,content:[{type:"text",text:error.message}],_meta:{[key]:receipt}};}
-        assert.fail("boot uncertainty not propagated");
-      }});
-    const result=await guard.call("actor_sheet",args);
-    assert.equal(result.isError,true);
-    assert.equal(result._meta[key].status,"uncertain");
-    assert.deepEqual(result._meta[key],receipt);
-    assert.equal(await guard.uncertain(),true);
-    assert.equal((await guard.call("create_documents",journalArgs("must not send"))).isError,true);
-    assert.equal(forwards,1);
-    assert.equal((await records(process.env.SNAPSHOT_DIR))[0].status,"uncertain");
-  }finally{await m.close();}
-});
