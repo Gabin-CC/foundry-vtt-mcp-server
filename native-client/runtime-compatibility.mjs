@@ -1,5 +1,6 @@
 // Capability admission for the worker, not a declaration of full Foundry compatibility.
 import { register } from "node:module";
+import {types} from "node:util";
 
 export function runtimeCompatibility(coreVersion, realm = globalThis) {
   const major = Number(String(coreVersion ?? "").split(".")[0]);
@@ -83,6 +84,74 @@ function closedErrorKind(value){
   }catch{}
   return "non_error";
 }
+// TypeError-only refinement: fixed tokens, never copy a message, frame, path,
+// argument, or arbitrary error name into IPC. Evidence is a family hint, not
+// proof that the named component caused the failure.
+const NativeError=Error,NativeTypeError=TypeError;
+const stackGetter=Object.getOwnPropertyDescriptor(new NativeTypeError(),"stack")?.get;
+const prepareStack=Object.getOwnPropertyDescriptor(NativeError,"prepareStackTrace");
+const originalToString=NativeError.prototype.toString;
+function boundedTypeErrorStack(error){
+  if(types.isProxy(error)||!types.isNativeError(error))return "";
+  const d=Object.getOwnPropertyDescriptor(error,"stack");
+  if(typeof d?.value==="string")return d.value.slice(0,16384);
+  // Node 22+ V8 stores a lazy native accessor. Do not execute arbitrary
+  // getters, a custom prepareStackTrace, or modified error formatting.
+  if(!stackGetter||d?.get!==stackGetter||globalThis.Error!==NativeError||
+     Object.getPrototypeOf(error)!==NativeTypeError.prototype||
+     Object.getPrototypeOf(NativeTypeError.prototype)!==NativeError.prototype||
+     Object.hasOwn(error,"toString")||Object.hasOwn(error,"name")||
+     Object.hasOwn(NativeTypeError.prototype,"toString")||
+     Object.getOwnPropertyDescriptor(NativeError.prototype,"toString")?.value!==originalToString||
+     Object.getOwnPropertyDescriptor(NativeTypeError.prototype,"name")?.value!=="TypeError"||
+     typeof ownData(error,"message")!=="string")return "";
+  const current=Object.getOwnPropertyDescriptor(NativeError,"prepareStackTrace");
+  if(current?.get||current?.set||current?.value!==prepareStack?.value)return "";
+  const value=Reflect.apply(stackGetter,error,[]);
+  return typeof value==="string"?value.slice(0,16384):"";
+}
+function typeErrorCategory(message){
+  if(/(?:not of type|not an instance of|must be an? |expected (?:an? )?)[^\r\n]{0,40}\bAbortSignal\b/i.test(message))return "abort_signal_brand";
+  if(/(?:not of type|not an instance of|must be an? |expected (?:an? )?)[^\r\n]{0,40}\b(?:Event|EventTarget|MouseEvent|MessageEvent|Window|Blob|File|FormData|Node|HTMLElement|Element)\b/i.test(message))return "dom_brand";
+  if(/\billegal invocation\b|\bincompatible receiver\b|\bcalled on incompatible\b|\breceiver must be\b/i.test(message))return "receiver_brand";
+  if(/\bis not a function\b|\bis not a constructor\b/i.test(message))return "missing_callable";
+  if(/\bCannot (?:read|set) properties of (?:undefined|null)\b|\bCannot (?:read|set) property [^\r\n]{0,120} of (?:undefined|null)\b/i.test(message))return "nullish_access";
+  if(/\bnot iterable\b|\bis not async iterable\b/i.test(message))return "not_iterable";
+  if(/\bread only property\b|\bwhich has only a getter\b|\bCannot assign to read only\b/i.test(message))return "readonly_assignment";
+  if(/\bFailed to (?:execute|construct|convert)\b/i.test(message))return "webidl_operation";
+  return "unknown";
+}
+function frameFamily(line){
+  if(/[/\\]native-client[/\\](?:dom-compatibility|browser-env)\.mjs(?::\d+){1,2}\)?\s*$/.test(line))return "dom_shim";
+  if(/[/\\]jsdom[/\\]lib[/\\]jsdom[/\\]living[/\\]generated[/\\]/.test(line)||/[/\\]webidl-conversions[/\\]/.test(line))return "webidl";
+  if(/[/\\]jsdom[/\\]/.test(line))return "jsdom";
+  if(/[/\\]nwsapi[/\\]/.test(line))return "selector_engine";
+  if(/[/\\]modules[/\\]babele[/\\]/.test(line))return "babele";
+  if(/[/\\]modules[/\\](?:lib-wrapper|dnd5e_fr-FR|foundryvtt-dnd5e-fr)[/\\]/.test(line))return "translation_module";
+  if(/[/\\]systems[/\\]dnd5e[/\\]/.test(line))return "dnd5e";
+  if(/[/\\]scripts[/\\]foundry\.mjs(?::\d+){1,2}\)?\s*$/.test(line))return "foundry_core";
+  if(/[/\\]native-client[/\\]/.test(line))return "native_client";
+  if(/\bnode:internal\/(?:deps\/undici|webstreams|abort_controller|event_target)\b/.test(line))return "node_webapi";
+  return null;
+}
+function typeErrorHints(error){
+  let category="unknown",frame="unknown",caller="unknown";
+  try{
+    if(types.isProxy(error)||!types.isNativeError(error))return " type="+category+" frame="+frame+" caller="+caller;
+    const message=ownData(error,"message");
+    if(typeof message==="string")category=typeErrorCategory(message.slice(0,1024));
+    // Ignore error header and only inspect bounded V8 frame-shaped lines.
+    const families=[];
+    for(const line of boundedTypeErrorStack(error).split("\n").slice(1,17)){
+      if(!/^\s+at\s/.test(line))continue;
+      const family=frameFamily(line);
+      if(family&&!families.includes(family))families.push(family);
+      if(families.length===2)break;
+    }
+    [frame="unknown",caller="unknown"]=families;
+  }catch{}
+  return " type="+category+" frame="+frame+" caller="+caller;
+}
 export function formatNativeFatalDiagnostic(origin,reason){
   if(!fatalOrigins.has(origin))return "";
   const kind=closedErrorKind(reason);
@@ -96,5 +165,6 @@ export function formatNativeFatalDiagnostic(origin,reason){
     seen.add(next);cause=next;causeKind=closedErrorKind(cause);
     if(causeKind!=="error")break;
   }
-  return " [native_fatal origin="+origin+" kind="+kind+" causeKind="+causeKind+"]";
+  const hints=kind==="type_error"?typeErrorHints(reason):causeKind==="type_error"?typeErrorHints(cause):"";
+  return " [native_fatal origin="+origin+" kind="+kind+" causeKind="+causeKind+hints+"]";
 }

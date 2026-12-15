@@ -586,7 +586,7 @@ test("native fatal metadata is closed, handles wrapped jsdom causes and never re
   assert.equal(formatNativeFatalDiagnostic("jsdom_error",Object.assign(new Error("PRIVATE_WRAPPER"),{detail:inner})),
     " [native_fatal origin=jsdom_error kind=error causeKind=permission_denied]");
   assert.equal(formatNativeFatalDiagnostic("window_error",new Error("PRIVATE_OUTER",{cause:new TypeError("PRIVATE_INNER")})),
-    " [native_fatal origin=window_error kind=error causeKind=type_error]");
+    " [native_fatal origin=window_error kind=error causeKind=type_error type=unknown frame=unknown caller=unknown]");
   const unknown=Object.assign(new Error("PRIVATE"),{code:"PRIVATE_CODE"});
   Object.defineProperty(unknown,"cause",{get(){throw Error("PRIVATE_GETTER");}});
   assert.equal(formatNativeFatalDiagnostic("unhandled_rejection",unknown),
@@ -594,4 +594,50 @@ test("native fatal metadata is closed, handles wrapped jsdom causes and never re
   assert.equal(formatNativeFatalDiagnostic("PRIVATE_ORIGIN",inner),"");
   assert.equal(formatNativeFatalDiagnostic("unhandled_rejection","PRIVATE_REASON"),
     " [native_fatal origin=unhandled_rejection kind=non_error causeKind=none]");
+});
+
+
+test("TypeError diagnostic uses only closed category and frame families",()=>{
+ const err=new TypeError("Failed to execute 'addEventListener': member signal is not of type 'AbortSignal'. PRIVATE");
+ Object.defineProperty(err,"stack",{value:"TypeError: PRIVATE\n    at convert (/private/node_modules/jsdom/lib/jsdom/living/generated/AbortSignal.js:1:2)\n    at add (/private/native-client/dom-compatibility.mjs:4:5)\n    at init (http://127.0.0.1:30000/scripts/foundry.mjs:6:7)"});
+ assert.equal(formatNativeFatalDiagnostic("window_error",err)," [native_fatal origin=window_error kind=type_error causeKind=none type=abort_signal_brand frame=webidl caller=dom_shim]");
+ assert.equal(formatNativeFatalDiagnostic("jsdom_error",Object.assign(new Error("PRIVATE"),{detail:err}))," [native_fatal origin=jsdom_error kind=error causeKind=type_error type=abort_signal_brand frame=webidl caller=dom_shim]");
+ for(const [message,category] of [
+  ["parameter 1 is not of type 'Event'","dom_brand"],["Illegal invocation","receiver_brand"],
+  ["thing is not a function","missing_callable"],["Cannot read properties of undefined (reading 'private')","nullish_access"],
+  ["value is not iterable","not_iterable"],["Cannot assign to read only property 'private'","readonly_assignment"],
+  ["Failed to execute 'private' on 'private'","webidl_operation"],["PRIVATE","unknown"]
+ ]){
+  assert.match(formatNativeFatalDiagnostic("window_error",new TypeError(message)),new RegExp(" type="+category+" frame="));
+ }
+});
+
+test("TypeError hints refuse arbitrary getters and custom stack formatting",()=>{
+ const error=new TypeError("PRIVATE");
+ let called=0;
+ Object.defineProperty(error,"stack",{get(){called++;throw Error("PRIVATE_GETTER");}});
+ Object.defineProperty(error,"message",{get(){called++;throw Error("PRIVATE_GETTER");}});
+ assert.match(formatNativeFatalDiagnostic("window_error",error),/type=unknown frame=unknown caller=unknown/);
+ assert.equal(called,0);
+ const old=Object.getOwnPropertyDescriptor(Error,"prepareStackTrace");
+ try{
+  const fresh=new TypeError("PRIVATE");
+  Error.prepareStackTrace=()=>{called++;throw Error("PRIVATE_PREPARE");};
+  assert.match(formatNativeFatalDiagnostic("window_error",fresh),/type=unknown frame=unknown caller=unknown/);
+  assert.equal(called,0);
+ }finally{if(old)Object.defineProperty(Error,"prepareStackTrace",old);else delete Error.prepareStackTrace;}
+});
+
+test("TypeError family detects an actual jsdom WebIDL brand refusal",async()=>{
+ const {JSDOM}=await import("jsdom");
+ const dom=new JSDOM("");
+ try{
+  let failure;
+  try{dom.window.document.addEventListener("test",()=>{},{signal:new AbortController().signal});}
+  catch(e){failure=e;}
+  assert.ok(failure instanceof TypeError);
+  const closed=formatNativeFatalDiagnostic("window_error",failure);
+  assert.match(closed,/type=abort_signal_brand frame=webidl/);
+  assert.doesNotMatch(closed,/addEventListener|node_modules|AbortSignal|\.js:/);
+ }finally{dom.window.close();}
 });
