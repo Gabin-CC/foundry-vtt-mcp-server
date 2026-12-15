@@ -101,9 +101,11 @@ export async function previewNativeTrait(flow,answer,version,options){
 // The existing native completion and database boundary remain authoritative.
 export function installNativeTraitReplay({manager,step,answer,expected,version,canContinue,onFailure,onObserved}){
   const flow=step.flow,adv=assertFlow(flow,version);
-  if(manager.actor===manager.clone||adv.actor!==manager.clone||manager.step!==step||
-     manager.clone.items.get(flow.item.id)!==flow.item||
-     flow.item.system.advancement.get(adv.id)!==adv)fail("Native Trait manager clone identity unavailable");
+  // dnd5e may re-instantiate granted items and their advancements between steps: compare the
+  // manager step and the actor clone, not object identity of the item or advancement.
+  if(manager.actor===manager.clone)fail("Native Trait manager has no detached clone");
+  if(manager.step!==step)fail("Native Trait manager step changed");
+  if(adv.actor!==manager.clone)fail("Native Trait advancement is not on the manager clone");
   if(expected?.pending)fail("Incomplete native Trait replay cannot be installed");
   const original=adv.apply,descriptor=Object.getOwnPropertyDescriptor(adv,"apply");
   const restore=()=>descriptor?Object.defineProperty(adv,"apply",descriptor):delete adv.apply;
