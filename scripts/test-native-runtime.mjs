@@ -6,10 +6,8 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withWorldTransaction, withMutationTransport } from "../src/world-transaction.mjs";
-import {runtimeCompatibility, assertRuntimeCompatibility, expectedMediaRejection, formatNativeFatalDiagnostic} from "../native-client/runtime-compatibility.mjs";
+import {runtimeCompatibility, assertRuntimeCompatibility, expectedMediaRejection} from "../native-client/runtime-compatibility.mjs";
 import {nativeFailure, nativeWorkerOptions, sendNativeRequest} from "../src/native-advancement.mjs";
-import {nativeQualificationLoaderEnv,validateNativeLoaderDirectory} from "../src/native-runtime-loader.mjs";
-import {closeQualificationClient} from "../native-client/qualification-shutdown.mjs";
 
 test("Foundry 14 preflight refuses absent upsert APIs without modifying globals", () => {
   const realm = { ...globalThis, Map: class {}, Set: class {}, fetch, structuredClone, AbortSignal, Headers };
@@ -56,7 +54,7 @@ test("real worker imports dependencies and probes browser realm under unchanged 
     assert.equal(report.compatible,false);
     return t.skip("Node does not support the existing worker permission flag");
   }
-  const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions({qualification:true}));
+  const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions());
   const worker={child,pending:new Map()};
   const receive=message=>{const callback=worker.pending.get(message.id);worker.pending.delete(message.id);callback?.(message);};
   child.on("message",receive);
@@ -78,7 +76,7 @@ test("real worker refuses execution without boot, fails on a direct startup erro
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   const connection={coreVersion:"14.371",url:"http://127.0.0.1:"+server.address().port,session:"synthetic",userId:"synthetic"};
   const request = async (payload) => {
-    const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions({qualification:true}));
+    const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions());
     const worker={child,pending:new Map()};
     child.on("message",m=>{const callback=worker.pending.get(m.id);worker.pending.delete(m.id);callback?.(m);});
     const fail=()=>{for(const callback of worker.pending.values())callback({error:"worker exited"});worker.pending.clear();};
@@ -87,9 +85,6 @@ test("real worker refuses execution without boot, fails on a direct startup erro
     finally {child.kill("SIGKILL");}
   };
   try {
-    const shutdown=await request({connection,shutdownOnly:true});
-    assert.match(shutdown.error,/Invalid qualification shutdown/);
-    assert.equal(shutdown.notStarted,true);
     const premature=await request({connection,request:{kind:"build",apply:true}});
     assert.match(premature.error,/not booted/);
     assert.equal(premature.notStarted,true);
@@ -125,8 +120,7 @@ test("pre-dispatch refusal and failed boot clear the operation receipt; a dispat
   }
 });
 
-import {waitForBabele,BABELE_ADAPTER,formatBabeleDiagnostic} from "../native-client/babele-readiness.mjs";
-import {nativeProfileDigest} from "../native-client/native-projection-proof.mjs";
+import {waitForBabele} from "../native-client/babele-readiness.mjs";
 function babeleFixture({version="2.9.1", reject=false, initMode="success"}={}) {
   const events=new Map(), calls=[];
   const hooks={
@@ -154,7 +148,7 @@ function babeleFixture({version="2.9.1", reject=false, initMode="success"}={}) {
   return {game,babele,hooks,calls,events};
 }
 test("Babele boot uses native shareSources=false and waits for its own ready hook",async()=>{
-  const f=babeleFixture(), gate=waitForBabele(f.hooks,()=>f.game);
+  const f=babeleFixture(), gate=waitForBabele(f.hooks);
   let ready=false;
   gate.ready.then(()=>{ready=true;});
   f.hooks.emit("babele.init",f.babele);
@@ -165,26 +159,12 @@ test("Babele boot uses native shareSources=false and waits for its own ready hoo
   await Promise.resolve();
   assert.equal(ready,false);
   f.hooks.emit("babele.ready");
-  assert.equal(await gate.ready,BABELE_ADAPTER);
-  gate.check();
-  const boot={loaded:["/modules/babele/script/babele.js"],skipped:[]};
-  assert.notEqual(nativeProfileDigest(f.game,boot),nativeProfileDigest(f.game,{...boot,adapters:[BABELE_ADAPTER],checkAdapters:()=>gate.check()}));
-  f.babele.applyRuntimeTranslations=()=>{};
-  assert.throws(()=>gate.check(),/changed/);
+  await gate.ready;
   gate.close();
-});
-test("Babele gate refuses unsupported version and premature ready",async()=>{
-  for(const [version,emitInit] of [["2.9.2",true],["2.9.1",false],["2.9.1",true]]) {
-    const f=babeleFixture({version}), gate=waitForBabele(f.hooks,()=>f.game);
-    if(emitInit)f.hooks.emit("babele.init",f.babele);
-    f.hooks.emit("babele.ready");
-    await assert.rejects(gate.ready,/Unsupported|not independently observed/);
-    gate.close();
-    assert.equal(f.calls.length,0);
-  }
+  assert.equal(Object.hasOwn(f.babele,"init"),false);
 });
 test("Babele native failure is not readiness and the error propagates",async()=>{
-  const f=babeleFixture({reject:true}), gate=waitForBabele(f.hooks,()=>f.game);
+  const f=babeleFixture({reject:true}), gate=waitForBabele(f.hooks);
   f.hooks.emit("babele.init",f.babele);
   await assert.rejects(f.babele.applyRuntimeTranslations({shareSources:true}),/synthetic Babele failure/);
   await assert.rejects(gate.ready,/synthetic Babele failure/);
@@ -337,7 +317,7 @@ test("restricted worker waits for Babele native application before acknowledging
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   const connection={coreVersion:"14.371",url:"http://127.0.0.1:"+server.address().port,session:"synthetic",userId:"synthetic",role:4,worldId:"synthetic"};
   const request=async()=>{
-    const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions({qualification:true}));
+    const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions());
     const worker={child,pending:new Map()};
     child.on("message",m=>{const callback=worker.pending.get(m.id);worker.pending.delete(m.id);callback?.(m);});
     const fail=()=>{for(const callback of worker.pending.values())callback({error:"worker exited"});worker.pending.clear();};
@@ -348,24 +328,20 @@ test("restricted worker waits for Babele native application before acknowledging
   try{
     const good=await request();
     assert.equal(good.result?.ready,true,good.error);
-    assert.equal(good.result.metrics.babeleReady,true);
-    assert.equal(good.result.metrics.babeleVersion,"2.9.1");
-    assert.deepEqual(good.result.metrics.babeleDiagnostic,{initHook:true,dataLoaded:true,applicationEntered:true,applicationResolved:true,readyHook:true,initResult:"true",category:"none",errorKind:"none"});
-    assert.deepEqual(good.result.metrics.loadedModules,[{id:"babele",version:"2.9.1"}]);
+    assert.equal(good.result.metrics.babele,true);
+    assert.deepEqual(good.result.metrics.loadedModules,["babele"]);
     assert.equal(applications,1);
     assert.equal(settingsWrites,0);
     mode="failure";
     const failed=await request();
     assert.equal(failed.result,undefined);
     assert.match(failed.error,/initialization failed at babele_ready/);
-    assert.match(failed.error,/initHook=1 dataLoaded=1 applicationEntered=1 applicationResolved=0 readyHook=0/);
-    assert.match(failed.error,/category=application_error/);
-    assert.doesNotMatch(failed.error,/synthetic Babele application failure/);
+    assert.equal(failed.timeout,undefined);
     mode="load_failure";
     const load=await request();
     assert.equal(load.result,undefined);
     assert.equal(load.timeout,undefined);
-    assert.match(load.error,/initHook=1 dataLoaded=0 applicationEntered=0 applicationResolved=0 readyHook=0 initResult=false category=init_false_before_data/);
+    assert.match(load.error,/initialization failed at babele_ready/);
     // Browser semantics: detached, window, hook and DOM callback errors are reported, the client keeps booting.
     for(const failure of ["fatal_detached","fatal_window","fatal_hook","fatal_dom"]){
       mode=failure;
@@ -377,47 +353,11 @@ test("restricted worker waits for Babele native application before acknowledging
     mode="form_controls";
     const form=await request();
     assert.equal(form.result?.ready,true,form.error);
-    assert.equal(form.result.metrics.babeleReady,true);
+    assert.equal(form.result.metrics.babele,true);
     assert.equal(domVerified,1);
     assert.equal(applications,6);
     assert.equal(settingsWrites,0);
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
-});
-
-test("real worker refuses private capture boot outside existing qualification", {timeout:10000}, async t=>{
- if(!process.allowedNodeEnvironmentFlags.has("--permission"))return t.skip("Node does not support the existing worker permission flag");
- const child=fork(new URL("../native-client/worker.mjs",import.meta.url),nativeWorkerOptions({qualification:true}));
- const worker={child,pending:new Map()};
- child.on("message",m=>{const callback=worker.pending.get(m.id);worker.pending.delete(m.id);callback?.(m);});
- const fail=()=>{for(const callback of worker.pending.values())callback({error:"worker exited"});worker.pending.clear();};
- child.once("exit",fail);child.once("error",fail);
- try{
-  // No network access or credentials: reject the mode before boot.
-  const connection={coreVersion:"14.371",projectionCapture:true,captureUuids:["Compendium.synthetic.items.Item.AAAAAAAAAAAAAAAA"],role:4,observeCompletion:true};
-  const result=await sendNativeRequest(worker,{connection,bootOnly:true},{timeoutMs:5000,stopWorker:()=>child.kill("SIGKILL")});
-  assert.equal(result.result,undefined);
-  assert.equal(result.notStarted,true);
-  assert.match(result.error,/Native initialization failed at startup/);
- }finally{child.kill("SIGKILL");}
-});
-
-test("qualification loader never forwards ambient or arbitrary library environment",()=>{
- assert.deepEqual(nativeQualificationLoaderEnv(false,{LD_LIBRARY_PATH:"/tmp/evil",LD_PRELOAD:"/tmp/evil.so"}),{});
- const key="FOUNDRY_NATIVE_QUALIFICATION_LIBATOMIC_DIR";
- for(const [env,platform,version] of [[{[key]:"/x",LD_LIBRARY_PATH:"/y"},"linux","26.14.0"],[{[key]:"/x",LD_LIBRARY_PATH:"/x"},"linux","24.22.3"],[{[key]:"/x",LD_LIBRARY_PATH:"/x"},"darwin","26.14.0"],[{[key]:"/tmp:/x",LD_LIBRARY_PATH:"/tmp:/x"},"linux","26.14.0"]])
-   assert.throws(()=>nativeQualificationLoaderEnv(true,env,platform,version));
- assert.throws(()=>nativeQualificationLoaderEnv(false,{[key]:"/x",LD_LIBRARY_PATH:"/x"},"linux","26.14.0"),/ordinary worker/);
-});
-test("qualification loader accepts only a root-controlled single-library directory",()=>{
- const p="/var/lib/test-loader";
- const dir={uid:0,mode:0o755,isDirectory:()=>true};
- const file={uid:0,mode:0o444,isFile:()=>true,nlink:1,size:123};
- const fs=(override={},names=["libatomic.so.1"])=>({lstatSync:path=>override[path]??(path.endsWith("libatomic.so.1")?file:dir),readdirSync:()=>names});
- assert.equal(validateNativeLoaderDirectory(p,fs()),p);
- for(const path of ["relative","/","/var/../test","/a:b","/a;b","/a b","/a/"]){assert.throws(()=>validateNativeLoaderDirectory(path,fs()));}
- for(const path of ["/","/var","/var/lib",p])for(const stat of [{...dir,uid:994},{...dir,mode:0o777},{...dir,isDirectory:()=>false}])assert.throws(()=>validateNativeLoaderDirectory(p,fs({[path]:stat})));
- for(const stat of [{...file,uid:994},{...file,mode:0o666},{...file,nlink:2},{...file,size:0},{...file,isFile:()=>false}])assert.throws(()=>validateNativeLoaderDirectory(p,fs({[p+"/libatomic.so.1"]:stat})));
- assert.throws(()=>validateNativeLoaderDirectory(p,fs({},["libatomic.so.1","libc.so.6"])));
 });
 
 test("a cold read boot creates no world receipt",async()=>{
@@ -438,166 +378,23 @@ test("a cold read boot creates no world receipt",async()=>{
   }
 });
 
-test("qualification shutdown acknowledges only an actual disconnect and browser close",()=>{
- const calls=[],socket={connected:true,disconnect(){calls.push("disconnect");this.connected=false;}};
- const dom={window:{close(){calls.push("close");}}},fence={check(){calls.push("fence");}};
- assert.deepEqual(closeQualificationClient({socket,dom,fence}),{shutdown:true,socketDisconnected:true,browserClosed:true});
- assert.deepEqual(calls,["fence","disconnect","close"]);
- const refused={connected:true,disconnect(){}};
- assert.throws(()=>closeQualificationClient({socket:refused,dom,fence}),/did not disconnect/);
- assert.throws(()=>closeQualificationClient({socket:{connected:true,disconnect(){this.connected=false;}},dom:{window:{close(){throw Error("close failed");}}},fence}),/close failed/);
- assert.throws(()=>closeQualificationClient({socket:{connected:true,disconnect(){throw Error("must not reach");}},dom,fence:{check(){throw Error("fence refused");}}}),/fence refused/);
-});
-
-test("Babele diagnostics observe native callback false/rejection without changing result or leaking details",async()=>{
- for(const [initMode,category] of [["load_failure","init_false_before_data"],["after_data_failure","init_false_after_data"],["reject","init_rejected"]]){
-   const f=babeleFixture({initMode}), reports=[],gate=waitForBabele(f.hooks,()=>f.game,value=>reports.push(value));
-   const nativeInit=f.babele.init;
-   f.hooks.emit("babele.init",f.babele);
-   if(initMode==="reject")await assert.rejects(f.babele.init(()=>{}),/PRIVATE_INIT_DETAIL/);
-   else assert.equal(await f.babele.init(()=>{}),false);
-   await assert.rejects(gate.ready);
-   const report=gate.diagnostic();
-   assert.equal(report.category,category);
-   assert.equal(report.readyHook,false);
-   assert.equal(report.applicationEntered,false);
-   assert.doesNotMatch(JSON.stringify(reports)+formatBabeleDiagnostic(report),/PRIVATE_INIT_DETAIL/);
-   gate.close();
-   assert.equal(f.babele.init,nativeInit);
- }
- const f=babeleFixture(), gate=waitForBabele(f.hooks,()=>f.game);
- f.hooks.emit("babele.init",f.babele);
- assert.equal(await f.babele.init(),true);
- assert.equal(gate.diagnostic().initResult,"not_observed");
- assert.equal(await f.babele.init(babele=>babele.applyRuntimeTranslations({shareSources:true})),true);
- f.hooks.emit("babele.ready");
- assert.equal(await gate.ready,BABELE_ADAPTER);gate.check();gate.close();
- assert.equal(f.calls[0].options.shareSources,false);
- assert.equal(formatBabeleDiagnostic({...gate.diagnostic(),category:"PRIVATE_VALUE"}),"");
-});
-
-
-test("Babele readiness requires exactly one completed successful native callback",async()=>{
- for(const mode of ["no_callback","pending","concurrent","repeated"]){
-  const f=babeleFixture(), gate=waitForBabele(f.hooks,()=>f.game);
-  f.hooks.emit("babele.init",f.babele);
-  if(mode==="no_callback"){
-    await f.babele.applyRuntimeTranslations({shareSources:true});
-    f.hooks.emit("babele.ready");
-    await assert.rejects(gate.ready,/not independently observed/);
-  }else if(mode==="repeated"){
-    assert.equal(await f.babele.init(b=>b.applyRuntimeTranslations({shareSources:true})),true);
-    assert.equal(await f.babele.init(()=>{}),true);
-    await assert.rejects(gate.ready,/repeated or concurrent/);
-    assert.equal(gate.diagnostic().category,"init_multiple_callbacks");
-  }else{
-    let release,entered;
-    const pending=new Promise(resolve=>{release=resolve;});
-    const applied=new Promise(resolve=>{entered=resolve;});
-    const first=f.babele.init(async b=>{await b.applyRuntimeTranslations({shareSources:true});entered();await pending;});
-    await applied;
-    try{
-      if(mode==="concurrent"){
-        assert.equal(await f.babele.init(()=>{}),true);
-        await assert.rejects(gate.ready,/repeated or concurrent/);
-      }else{
-        f.hooks.emit("babele.ready");
-        await assert.rejects(gate.ready,/not independently observed/);
-      }
-    }finally{release();await first;}
+test("constructable stylesheets: replaceSync and adoptedStyleSheets exist headless (dnd5e custom elements)", async () => {
+  const { createBrowserEnvironment } = await import("../native-client/browser-env.mjs");
+  const saved = Object.getOwnPropertyDescriptors(globalThis);
+  try {
+    const { window } = createBrowserEnvironment({ url: "http://127.0.0.1/" });
+    const sheet = new window.CSSStyleSheet();
+    sheet.replaceSync(":host { display: inline-block; } svg { fill: currentColor; }");
+    assert.equal(sheet.cssRules.length, 2);
+    assert.equal(await sheet.replace("a { color: red; }"), sheet);
+    assert.equal(sheet.cssRules.length, 1);
+    const host = window.document.createElement("div");
+    const root = host.attachShadow({ mode: "open" });
+    root.adoptedStyleSheets = [sheet];
+    assert.deepEqual(root.adoptedStyleSheets, [sheet]);
+    window.close();
+  } finally {
+    for (const key of Object.keys(Object.getOwnPropertyDescriptors(globalThis))) if (!(key in saved)) delete globalThis[key];
+    for (const [key, desc] of Object.entries(saved)) { try { Object.defineProperty(globalThis, key, desc); } catch {} }
   }
-  f.hooks.emit("babele.ready");
-  assert.throws(()=>gate.check(),/changed/);
-  gate.close();
-  assert.equal(f.calls[0].options.shareSources,false);
- }
-});
-
-test("native fatal metadata is closed, handles wrapped jsdom causes and never reads cause getters",()=>{
-  const inner=Object.assign(new Error("PRIVATE_PATH"),{code:"ERR_ACCESS_DENIED"});
-  assert.equal(formatNativeFatalDiagnostic("jsdom_error",Object.assign(new Error("PRIVATE_WRAPPER"),{detail:inner})),
-    " [native_fatal origin=jsdom_error kind=error causeKind=permission_denied]");
-  assert.equal(formatNativeFatalDiagnostic("window_error",new Error("PRIVATE_OUTER",{cause:new TypeError("PRIVATE_INNER")})),
-    " [native_fatal origin=window_error kind=error causeKind=type_error type=unknown frame=unknown caller=unknown]");
-  const unknown=Object.assign(new Error("PRIVATE"),{code:"PRIVATE_CODE"});
-  Object.defineProperty(unknown,"cause",{get(){throw Error("PRIVATE_GETTER");}});
-  assert.equal(formatNativeFatalDiagnostic("unhandled_rejection",unknown),
-    " [native_fatal origin=unhandled_rejection kind=error causeKind=none]");
-  assert.equal(formatNativeFatalDiagnostic("PRIVATE_ORIGIN",inner),"");
-  assert.equal(formatNativeFatalDiagnostic("unhandled_rejection","PRIVATE_REASON"),
-    " [native_fatal origin=unhandled_rejection kind=non_error causeKind=none]");
-});
-
-
-test("TypeError diagnostic uses only closed category and frame families",()=>{
- const err=new TypeError("Failed to execute 'addEventListener': member signal is not of type 'AbortSignal'. PRIVATE");
- Object.defineProperty(err,"stack",{value:"TypeError: PRIVATE\n    at convert (/private/node_modules/jsdom/lib/jsdom/living/generated/AbortSignal.js:1:2)\n    at add (/private/native-client/dom-compatibility.mjs:4:5)\n    at init (http://127.0.0.1:30000/scripts/foundry.mjs:6:7)"});
- assert.equal(formatNativeFatalDiagnostic("window_error",err)," [native_fatal origin=window_error kind=type_error causeKind=none type=abort_signal_brand frame=webidl caller=dom_shim]");
- assert.equal(formatNativeFatalDiagnostic("jsdom_error",Object.assign(new Error("PRIVATE"),{detail:err}))," [native_fatal origin=jsdom_error kind=error causeKind=type_error type=abort_signal_brand frame=webidl caller=dom_shim]");
- for(const [message,category] of [
-  ["parameter 1 is not of type 'Event'","dom_brand"],["Illegal invocation","receiver_brand"],
-  ["thing is not a function","missing_callable"],["Cannot read properties of undefined (reading 'private')","nullish_access"],
-  ["value is not iterable","not_iterable"],["Cannot assign to read only property 'private'","readonly_assignment"],
-  ["Failed to execute 'private' on 'private'","webidl_operation"],["PRIVATE","unknown"]
- ]){
-  assert.match(formatNativeFatalDiagnostic("window_error",new TypeError(message)),new RegExp(" type="+category+" frame="));
- }
-});
-
-test("TypeError hints refuse arbitrary getters and custom stack formatting",()=>{
- const error=new TypeError("PRIVATE");
- let called=0;
- Object.defineProperty(error,"stack",{get(){called++;throw Error("PRIVATE_GETTER");}});
- Object.defineProperty(error,"message",{get(){called++;throw Error("PRIVATE_GETTER");}});
- assert.match(formatNativeFatalDiagnostic("window_error",error),/type=unknown frame=unknown caller=unknown/);
- assert.equal(called,0);
- const old=Object.getOwnPropertyDescriptor(Error,"prepareStackTrace");
- const fresh=new TypeError("PRIVATE");
- const data=new TypeError("PRIVATE");
- Object.defineProperty(data,"stack",{value:"TypeError: PRIVATE\n    at convert (/private/node_modules/jsdom/lib/jsdom/living/generated/AbortSignal.js:1:2)"});
- let freshResult,dataResult;
- try{
-  Error.prepareStackTrace=()=>{called++;throw Error("PRIVATE_PREPARE");};
-  freshResult=formatNativeFatalDiagnostic("window_error",fresh);
-  dataResult=formatNativeFatalDiagnostic("window_error",data);
- }finally{if(old)Object.defineProperty(Error,"prepareStackTrace",old);else delete Error.prepareStackTrace;}
- assert.match(freshResult,/type=unknown frame=unknown caller=unknown/);
- assert.match(dataResult,/type=unknown frame=unknown caller=unknown/);
- assert.equal(called,0);
-
-});
-
-test("TypeError family detects an actual jsdom WebIDL brand refusal",async()=>{
- const {JSDOM}=await import("jsdom");
- const dom=new JSDOM("");
- try{
-  let failure;
-  try{dom.window.document.addEventListener("test",()=>{},{signal:new AbortController().signal});}
-  catch(e){failure=e;}
-  assert.ok(failure instanceof TypeError);
-  const closed=formatNativeFatalDiagnostic("window_error",failure);
-  assert.match(closed,/type=abort_signal_brand frame=webidl/);
-  assert.doesNotMatch(closed,/addEventListener|node_modules|AbortSignal|\.js:/);
- }finally{dom.window.close();}
-});
-
-
-test("TypeError stack inspection refuses modified prototype formatting before access",()=>{
- let called=0,result;
- const error=new TypeError("PRIVATE");
- const old=Object.getOwnPropertyDescriptor(TypeError.prototype,"name");
- try{
-  Object.defineProperty(TypeError.prototype,"name",{configurable:true,get(){called++;throw Error("PRIVATE_NAME");}});
-  result=formatNativeFatalDiagnostic("window_error",error);
- }finally{Object.defineProperty(TypeError.prototype,"name",old);}
- assert.match(result,/type=unknown frame=unknown caller=unknown/);
- assert.equal(called,0);
- const fresh=new TypeError("PRIVATE");
- const oldToString=Object.getOwnPropertyDescriptor(Error.prototype,"toString");
- try{
-  Object.defineProperty(Error.prototype,"toString",{...oldToString,value(){called++;throw Error("PRIVATE_FORMAT");}});
-  result=formatNativeFatalDiagnostic("window_error",fresh);
- }finally{Object.defineProperty(Error.prototype,"toString",oldToString);}
- assert.match(result,/type=unknown frame=unknown caller=unknown/);
- assert.equal(called,0);
 });

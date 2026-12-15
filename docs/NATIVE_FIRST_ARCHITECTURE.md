@@ -1,7 +1,8 @@
 # Native First — runtime architecture
 
 > **Principle:** give the AI the ability to **use** Foundry, not to **reproduce** Foundry.
-> **Status:** 2026-12-07; updated 2026-12-09 (P7: the legacy engine is retired, the native engine is the only one).
+> **Status:** 2026-12-07; updated 2026-12-09 (P7: the legacy engine is retired, the native engine is the only one)
+> and 2026-12-15 (certification layer removed, browser error semantics, Node 26 runtime).
 > The decision is based on measurements on a private copy of the production world: Foundry v14.371, dnd5e 6.1.0,
 > 22 active modules.
 
@@ -70,6 +71,22 @@ AI client ──MCP──▶ MCP server (Node)                      Foundry serv
   - Idle stop after 2 min, maximum age 10 min.
   - One operation at a time, 120 s timeout.
   - A worker that dies mid-operation is never retried automatically.
+- **Runtime.** Foundry 14 needs Node 26 (`Map#getOrInsert`); the worker checks the required features before booting.
+  It behaves like a browser page: an error in page code (a chat card that fails to render, a custom element callback,
+  a detached rejection) is written to the MCP service journal and the client keeps running. Startup fails only when
+  Foundry never reaches `ready` (or Babele never finishes translating), or on a permission-model violation. Missing
+  generic Web APIs are added in `browser-env.mjs` / `dom-compatibility.mjs` (constructable stylesheets, form-associated
+  custom elements…), never Foundry- or dnd5e-specific code. The worker's stderr goes to the operator's journal only.
+- **Babele.** The worker waits for Babele's runtime translations before answering, and forces `shareSources: false`
+  so that a GM's headless client never writes Babele's shared world setting.
+- **Write journal.** Before the first real write of an MCP call (native or raw), a pending marker is created for the
+  world; it is retired when the call completes. If a write was sent and its outcome is unknown (timeout, lost worker,
+  partial result), the marker stays and further MCP writes to that world are refused until the operator checks Foundry
+  and archives it. Loading the client and previews are not writes and never create it. `operation_id` makes a call
+  idempotent (an ID already used is never replayed). Online restore is disabled: `snapshots restore` is advisory
+  (`dry_run: true`).
+- **Permissions only.** What may run is decided by Foundry (the caller's session, document permissions, roles) and by
+  dnd5e's validators. There is no source catalogue, certification or qualification gate.
 
 ## 4. Measurements (private copy of the production world)
 
@@ -104,8 +121,8 @@ AI client ──MCP──▶ MCP server (Node)                      Foundry serv
    `rebuild_actor` are superseded by `progress_actor` (`class_source`) and `choices_from`.
 3. ~~Native actions: `Item5e#use`, `Actor5e#applyDamage`, rests, rolls.~~ Done, with headless dialog handling
    (audit U8); `edit_actor` writes through dnd5e's item documents.
-4. Generated native subclasses and backgrounds for the remaining Plutonium content; starting equipment in the
-   native build.
+4. ~~Generated native subclasses and backgrounds for the remaining Plutonium content; starting equipment in the
+   native build.~~ Done (correctifs module; `build_actor` `equipment:class` / `equipment:background`).
 5. Agent instructions: remove the rules the engine now owns, the removed tools and the `engine` argument.
 6. Remaining MCP implementations outside character mechanics: imports (`add_from_compendium`, `give_loot`), roll
    tables, cards, combat and playlists (audit §7 items 7–11).

@@ -1,6 +1,6 @@
 // Build only: preserve the identities of the native source, newly owned
 // Item and the two LocalDocumentFields. No derivation of origin mechanics.
-import {exactOwnedRef} from "./source-policy.mjs";
+import {exactOwnedRef} from "./source-ref.mjs";
 const fieldFor=Object.freeze({race:"race",background:"background"});
 const ID=/^[A-Za-z0-9]{16}$/;
 const refuse=message=>{throw Error(message);};
@@ -69,9 +69,8 @@ export async function synchronizeBuildOrigin(actor,source,{persisted=false,user,
 export async function requireBuildManagerSteps(manager,stage){
   if(!Array.isArray(manager?.steps)||!manager.steps.length){
     await manager?.close?.({skipConfirmation:true});
-    // Native sheet would take the ordinary document lifecycle path rather
-    // than render an empty manager. That path needs actual qualification.
-    throw Object.assign(Error("Native build manager has no applicable advancement steps"),{buildStage:stage,buildCode:"native_direct_drop_path_not_qualified"});
+    // A sheet drop without steps would create the item directly, outside the advancement manager.
+    throw Object.assign(Error("Native build manager has no applicable advancement steps"),{buildStage:stage,buildCode:"native_no_advancement_steps"});
   }
   return manager;
 }

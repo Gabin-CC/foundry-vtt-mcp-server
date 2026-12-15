@@ -378,4 +378,4 @@ MIT — not affiliated with Foundry Gaming LLC or Anthropic.
 
 ## Sécurité transactionnelle Native First
 
-La sérialisation MCP ne verrouille pas Foundry ni les utilisateurs humains. Toute mutation MCP réelle crée un témoin persistant avant envoi ; une écriture incertaine exige un rapprochement opérateur avant toute nouvelle mutation du même monde. Les restaurations en ligne sont refusées faute de CAS atomique vérifié. Voir [NATIVE_FIRST_TRANSACTION_SAFETY.md](NATIVE_FIRST_TRANSACTION_SAFETY.md).
+La sérialisation MCP ne verrouille pas Foundry ni les utilisateurs humains. Toute écriture MCP réelle crée un témoin persistant avant envoi ; une écriture envoyée dont le résultat est inconnu exige une vérification par l'opérateur avant toute nouvelle écriture MCP du même monde. Le démarrage du client natif et les aperçus ne sont pas des écritures. Les restaurations en ligne sont refusées faute de CAS atomique vérifié. Voir [NATIVE_FIRST_ARCHITECTURE.md](NATIVE_FIRST_ARCHITECTURE.md) §3.

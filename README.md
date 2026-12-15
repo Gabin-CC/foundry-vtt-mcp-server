@@ -70,7 +70,7 @@ the native client is disabled**.
     UI modules never act as an extra client of the user.
   - The worker runs under the Node permission model: it can read its own directory and the installed
     dependencies only, writes nothing and starts no process.
-- **Recovery:** existing-actor advancement, completion, edits and rests save pre-write actor evidence and observe the post-state inside a process-local transaction. Not every mutation has a full actor snapshot (notably build, use, damage and world tools). Native and raw MCP mutation transports create a durable pending receipt before sending a write; uncertainty blocks further mutations until operator reconciliation. Online restore is disabled; `snapshots restore` requires `dry_run: true` and is advisory. See [transaction safety](docs/NATIVE_FIRST_TRANSACTION_SAFETY.md).
+- **Recovery:** existing-actor advancement, completion, edits and rests save pre-write actor evidence and observe the post-state inside a process-local transaction. Not every mutation has a full actor snapshot (notably build, use, damage and world tools). Native and raw MCP mutation transports create a durable pending marker before sending a write; a write whose outcome is unknown blocks further MCP writes to that world until the operator checks Foundry. Loading the native client is not a write. Online restore is disabled; `snapshots restore` requires `dry_run: true` and is advisory. See [architecture](docs/NATIVE_FIRST_ARCHITECTURE.md) §3.
 - **Content:** sources without native advancements (importer-only content, such as Plutonium classes) are not
   reconstructed by the MCP: fix them in data (see [NATIVE_FIRST_ARCHITECTURE.md](docs/NATIVE_FIRST_ARCHITECTURE.md) §5).
 
@@ -138,7 +138,7 @@ Options of the former MCP engine and what replaces them:
 | `multiclass_actor` | `progress_actor` with `class_source` |
 | `rebuild_actor`, `advance` `replay_from`, `advancement_blueprint` | `build_actor` / `progress_actor` / `advance` with `choices_from`, then `compare_actors` |
 | `spells: "all"` / `"selected"`, `class_spell_list` | `complete_actor` (dnd5e's lists and counts; whole list unprepared for Cleric, Druid, Paladin, Ranger) |
-| `auto_equip`, `skip_starting_equipment` | Dropped: starting equipment is not applied by the native build yet ([limitations](docs/NATIVE_FIRST_LIMITATIONS.md)); equip with `edit_actor`, add gear with `give_loot` |
+| `auto_equip`, `skip_starting_equipment` | `build_actor` `choices["equipment:class"]` / `choices["equipment:background"]` (dnd5e's starting-equipment templates, explicit selections); equip with `edit_actor`, add gear with `give_loot` |
 | `advance` `source` `{pack, id}` / `{pack, name}` | `source.uuid` (find it with `search_compendium`) |
 | `migration_blueprint_2024`, `diagnose_2024_sources` | Dropped: 2014 → 2024 choices belong to the player; spell lists are data (`flags.dnd5e.spellLists`) |
 | `use_item` `target`, `apply_damage` `chat` / `mode` / override `damage` | Dropped: dnd5e's cards and trays carry the targets and the result |

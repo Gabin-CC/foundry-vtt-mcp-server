@@ -13,7 +13,7 @@
 // - surplus item choices and recorded replacements are left to the player, never assigned by listing order.
 //   The existing recovered marker does not itself certify the historical provenance of an inferred choice.
 
-import {exactOwnedRef} from "./source-policy.mjs";
+import {exactOwnedRef} from "./source-ref.mjs";
 
 const slug = s => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
   .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");

@@ -1,4 +1,3 @@
-import {qualificationOrigin} from "./qualification-boundary.mjs";
 // Generic browser environment for running unmodified browser code in Node.js.
 // Only standard Web APIs are provided here: no Foundry- or dnd5e-specific logic.
 import { JSDOM, VirtualConsole } from "jsdom";
@@ -190,30 +189,16 @@ function installMissingWebApis(window, log) {
 }
 
 /** Resolve relative URLs against the page location and attach the page's cookies, like a browser's fetch. */
-export function installBrowserFetch(dom, qualification = null) {
+export function installBrowserFetch(dom) {
   const nodeFetch = globalThis.__nodeFetch ??= globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
     const isRequest = typeof input === "object" && input !== null && "url" in input && !(input instanceof URL);
     const target = new URL(isRequest ? input.url : String(input), dom.window.location.href);
-    if(qualification)qualificationOrigin(qualification.origin,target.href);
     const headers = new Headers(init.headers ?? (isRequest ? input.headers : undefined));
     const cookie = dom.cookieJar.getCookieStringSync(target.href);
     if (cookie && !headers.has("cookie")) headers.set("cookie", cookie);
-    const res = await nodeFetch(target, { ...init, headers, ...(qualification?{redirect:"error"}:{}) });
+    const res = await nodeFetch(target, { ...init, headers });
     for (const c of res.headers.getSetCookie?.() ?? []) dom.cookieJar.setCookieSync(c, target.href, { ignoreError: true });
     return res;
   };
-}
-
-// Bound the browser-facing connections before page scripts load.
-export function installQualificationWebAPIs(window,policy){
-  const WebSocket=window.WebSocket;
-  if(typeof WebSocket!=="function")throw Error("Qualification websocket unavailable");
-  class BoundSocket extends WebSocket {
-    constructor(url,...args){super(qualificationOrigin(policy.origin,url,true),...args);}
-  }
-  window.WebSocket=BoundSocket;globalThis.WebSocket=BoundSocket;
-  const xhr=window.XMLHttpRequest?.prototype,open=xhr?.open;
-  if(typeof open!=="function")throw Error("Qualification XHR unavailable");
-  xhr.open=function(method,url,...args){return open.call(this,method,qualificationOrigin(policy.origin,url),...args);};
 }

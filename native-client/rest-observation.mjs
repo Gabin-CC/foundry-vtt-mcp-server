@@ -1,7 +1,7 @@
 // dnd5e 6.1.0 Actor5e.initiateRest can spend automatic hit dice before
 // preRestCompleted, and a veto at preRestCompleted returns the calculated result.
 // A returned object alone is therefore neither a safe preview nor completion proof.
-// This is an observation within one invocation, not a persistent rest authorization.
+// A preview therefore disables automatic hit dice, chat, time and bastion advance, and vetoes completion.
 export async function observeNativeRest(actor, type, apply, config, hooks = globalThis.Hooks) {
   const options = { ...config };
   if (!apply) Object.assign(options, {

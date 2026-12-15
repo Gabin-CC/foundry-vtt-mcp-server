@@ -1,11 +1,4 @@
-import { operationHistory } from "./rules-history.mjs";
-import { choiceAdmission } from "./rules-choice.mjs";
-import { report } from "./rules-compliance.mjs";
-import {checkRuntimeSource,exactOwnedRef,sourceRefusal,sourceDeclaration,runtimeSpellCandidate,checkSpellDiscovery,nativeSourcePolicyMetadata} from "./source-policy.mjs";
-import {registerCompletionProof} from "./native-completion-provenance.mjs";
-import {prepareCompletionItemChecks} from "./completion-item-integrity.mjs";
-export {captureCompletionItems,assertCompletionItems} from "./completion-item-integrity.mjs";
-import {nativeValueDigest} from "./native-projection-values.mjs";
+import {exactOwnedRef,valueDigest as nativeValueDigest,readableDocument} from "./source-ref.mjs";
 import {inspectNativeTrait,previewNativeTrait,installNativeTraitReplay} from "./trait-flow.mjs";
 // Drive dnd5e's own AdvancementManager without a user interface.
 // - Steps, options, validation, application and the final write are dnd5e's.
@@ -22,7 +15,7 @@ const sessions = new Set();
 const stoppedManagers = new WeakSet();
 
 // Exact source permission and native validation for both pool and dropped options.
-// Repeatability is native document metadata; independent 2024 restrictions remain Agent 2's responsibility.
+// Repeatability is native document metadata.
 export async function validateNativeItemChoices(flow, selected, offered, {resolve=uuid=>fromUuid(uuid),user=game.user}={}) {
   const errors=[], seen=new Set(), allowed=new Set(offered.map(o=>o.uuid));
   const adv=flow.advancement;
@@ -51,13 +44,8 @@ export async function validateNativeItemChoices(flow, selected, offered, {resolv
 async function readableOptions(options) {
   const result=[];
   for(const option of options) {
-    let doc;
-    try { doc=await fromUuid(option.uuid); } catch { continue; }
-    if (!doc || sourceDeclaration(doc,option.uuid,game.user).blocking) continue;
-    // The discovery policy from B applies even when a spell is offered by
-    // ItemChoice/ItemGrant rather than the separate spellbook.
-    if (doc.type==="spell" && (!runtimeSpellCandidate(option.uuid) ||
-      (await checkSpellDiscovery(doc,option.uuid,game.user)).blocking)) continue;
+    const doc=await readableDocument(option.uuid);
+    if (!doc) continue;
     result.push({...option,identifier:doc.system?.identifier??null,source:doc.system?.source?.book??null,rules:doc._source?.system?.source?.rules,
       ...(doc.type==="feat" ? {repeatable:doc.system.prerequisites?.repeatable===true}: {})});
   }
@@ -136,34 +124,13 @@ export function advancementTranscript(applied) {
   })));
 }
 
-// A companion preflight (e.g. a class-level learning plan) is bound to the
-// first native completion database boundary, not a second advancement engine.
-// The original actor may change after the first native write. Retain the
-// existing item verifier for subsequent boundaries and never retry a failure.
-export function withFinalCloneCompanionCheck(verifyItems,verifyCompanion,clone){
- let first=true,failed=false,checking=false;
- return async()=>{
-   if(failed||checking){failed=true;throw Error("Native companion verification unavailable");}
-   checking=true;
-   try{
-     const guard=first?await verifyCompanion(clone):null;
-     if(failed)throw Error("Native companion verification unavailable");
-     await verifyItems();
-     if(failed)throw Error("Native companion verification unavailable");
-     if(first&&(typeof guard!=="function"||!guard()))throw Error("Native companion plan changed");
-     first=false;
-   }catch(error){failed=true;throw error;}
-   finally{checking=false;}
- };
-}
-
 export class AdvancementSession {
   // allowUnused: decisions may target other steps of a chained build (checked once for the whole build).
   // recover: optional answer for a step that dnd5e asks and the caller did not decide (recorded choices of another
   // character, native-client/recovery.mjs). Checked by the same validators as a decision; refused answers leave the
   // step to the player.
-  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false, recover = null, keys = new Map(), expectedTranscript = null, verifyFinalClone = null }) {
-    Object.assign(this, { actor, commit, timeoutMs, allowUnused, recover, keys, expectedTranscript, verifyFinalClone });
+  constructor({ actor, decisions = {}, commit = false, timeoutMs = 60000, allowUnused = false, recover = null, keys = new Map(), expectedTranscript = null }) {
+    Object.assign(this, { actor, commit, timeoutMs, allowUnused, recover, keys, expectedTranscript });
     this.decisions = new Map(Object.entries(decisions));
     this.manager = null;
     this.allowed = new WeakSet();
@@ -281,16 +248,7 @@ export class AdvancementSession {
         }
       }
     }
-    const findings=await choiceAdmission(step,value,{type:flow.advancement.constructor.typeName},{user:game.user,resolve:fromUuid});
-    if(findings.some(d=>d.blocking)){this.resolve({status:"invalid_decision",errors:findings.filter(d=>d.blocking).map(d=>d.code),compliance:report(findings),applied:this.applied});return;}
     const type=flow.advancement.constructor.typeName;
-    const refs=type==="ItemChoice"||type==="ItemGrant" ? value?.selected??[] :
-      type==="Subclass"||type==="AbilityScoreImprovement"&&value?.type==="feat"?[value?.uuid]:[];
-    for(const uuid of refs){
-      let doc;try{doc=await fromUuid(uuid);}catch{}
-      const proof=await checkRuntimeSource(doc,uuid,game.user,"grants");
-      if(proof.blocking){this.resolve(sourceRefusal(proof));return;}
-    }
     if(this.closed||this.failed)return;
     let nativeTrait;
     if(type==="Trait"&&source!=="dnd5e-automatic"){
@@ -305,15 +263,9 @@ export class AdvancementSession {
         this.pendingTraits.add(restore);
       }catch(error){this.resolve({status:"invalid_decision",errors:[error.message],applied:this.applied});return;}
     }
-    flow.getAutomaticApplicationValue = async () => {
-      for(const uuid of refs){
-        const proof=await checkRuntimeSource(await fromUuid(uuid),uuid,game.user,"grants");
-        if(proof.blocking){this.failed=true;this.resolve(sourceRefusal(proof));throw new Error(proof.code);}
-      }
-      return value;
-    };   // this flow instance only
+    flow.getAutomaticApplicationValue = async () => value;   // this flow instance only
     this.applied.push({ key, type: flow.advancement.constructor.typeName, level: flow.level,
-      item: flow.item?.name, source, value, history:recoveryHistory??operationHistory(source), ...(nativeTrait?{native_trait:nativeTrait}:{}), ...(findings.length?{compliance:report(findings)}:{}) });
+      item: flow.item?.name, source, value, ...(recoveryHistory?{history:recoveryHistory}:{}), ...(nativeTrait?{native_trait:nativeTrait}:{}) });
     this.allowed.add(step);
     manager.render(true);
   }
@@ -327,47 +279,16 @@ export class AdvancementSession {
       this.resolve({ status: "invalid_decision", errors: ["A decision did not match a step in this advancement"] });
       return false;
     }
-    // The hook cannot await. For previews, defer the answer until authenticated
-    // raw checks finish. For commits, register the checks at the asynchronous
-    // database boundary before any native persistent write.
-    let verify;
-    const clone=manager.clone;
-    try {
-      if(this.expectedTranscript!==null&&advancementTranscript(this.applied)!==this.expectedTranscript)
-        throw Error("native_completion_decisions_changed_since_preview");
-      verify=prepareCompletionItemChecks({actor:this.actor,clone,changes,
-        ordinary:nativeSourcePolicyMetadata().mode==="native-declared",user:game.user,
-        canContinue:()=>manager.clone===clone&&!this.closed&&!this.failed&&(!this.commit||this.actor.canUserModify(game.user,"update"))});
-      // Optional internal companion validation before the FIRST persistent
-      // native completion write. Later native writes retain the existing
-      // completion proof; the original actor may already have changed.
-      if(this.verifyFinalClone)verify=withFinalCloneCompanionCheck(verify,this.verifyFinalClone,clone);
-    } catch (error) {
-      this.failed=true;
-      this.resolve({status:"invalid_decision",errors:[
-        error.projectionReason?"native_completion_snapshot_unsupported":error.message]});
-      return false;
+    if(this.expectedTranscript!==null&&advancementTranscript(this.applied)!==this.expectedTranscript){
+      this.failed=true;this.resolve({status:"invalid_decision",errors:["Native decisions changed since the preview"]});return false;
     }
-    this.changes=summarizeChanges(this.actor,changes);
-    this.finalClone=manager.clone;
-    if(!this.commit){
-      void verify().then(()=>{if(!this.closed)this.resolve({status:"preview",changes:this.changes,applied:this.applied});},
-        error=>{this.finalClone=null;this.resolve({status:"invalid_decision",errors:[error.message]});});
-      return false;
-    }
-    try{
-      if(this.completionProof)throw new Error("Duplicate native completion");
-      this.completionProof=registerCompletionProof(verify);
-    }catch(error){this.resolve({status:"invalid_decision",errors:[error.message]});return false;}
+    this.changes = summarizeChanges(this.actor, changes);
+    this.finalClone = manager.clone;   // in-memory actor with every step applied (seeds the next step of a build)
+    if (!this.commit) { this.resolve({ status: "preview", changes: this.changes, applied: this.applied }); return false; }
   }
 
   onComplete(manager) {
-    if(!this.claims(manager))return;
-    if(!this.completionProof?.verified||this.completionProof.failed){
-      this.resolve({status:"error",error:"Native completion provenance boundary not observed; inspect Foundry before retrying"});
-      return;
-    }
-    this.resolve({status:"committed",changes:this.changes,applied:this.applied});
+    if (this.claims(manager)) this.resolve({ status: "committed", changes: this.changes, applied: this.applied });
   }
 
   async run(start) {
@@ -389,7 +310,6 @@ export class AdvancementSession {
       this.closed = true;
       for(const restore of this.pendingTraits)restore();
       this.pendingTraits.clear();
-      this.completionProof?.release();
       if (this.manager && this.status !== "committed") stoppedManagers.add(this.manager);
       sessions.delete(this);
       // A persistent client must not keep managers (and their actor clones) open after a preview or a pending decision.
@@ -632,8 +552,6 @@ export async function validateDecision(step, value, d) {
         // Same checks as ItemChoiceFlow#_onDrop for an item that is not in the pool.
         const item = await fromUuid(uuid);
         try {
-          const evidence=await checkRuntimeSource(item,uuid,game.user,"grants");
-          if(evidence.blocking)throw new Error(evidence.code);
           adv._validateItemType(item);
           item.system.assertPrerequisites?.(adv.actor, { level: flow.featureLevel, throwError: true });
         } catch (e) { errors.push(`${item?.name ?? uuid}: ${e.message}`); }
@@ -648,10 +566,7 @@ export async function validateDecision(step, value, d) {
       const items = new Map(d.items.map(i => [i.uuid, i]));
       if (new Set(selected).size !== selected.length) errors.push("the same item is chosen twice");
       for (const uuid of selected) {
-        if (!items.has(uuid)) {errors.push(`${uuid} is not granted by this advancement`);continue;}
-        let item;try{item=await fromUuid(uuid);}catch{}
-        const evidence=await checkRuntimeSource(item,uuid,game.user,"grants");
-        if(evidence.blocking)errors.push(evidence.code);
+        if (!items.has(uuid)) errors.push(`${uuid} is not granted by this advancement`);
       }
       for (const i of d.items) if (!i.optional && !selected.includes(i.uuid)) errors.push(`${i.name} is mandatory`);
       if ((d.spell_abilities.length > 1 || value.ability !== undefined) && !d.spell_abilities.includes(value.ability)) errors.push(`ability must be one of ${d.spell_abilities.join(", ")}`);
@@ -659,18 +574,16 @@ export async function validateDecision(step, value, d) {
     }
     case "Subclass": {
       if (!d.options.some(o => o.uuid === value.uuid)) {errors.push(`${value.uuid} is not a subclass offered for ${d.item.name}`);break;}
-      let item;try{item=await fromUuid(value.uuid);}catch{}
-      const evidence=await checkRuntimeSource(item,value.uuid,game.user,"grants");
-      if(evidence.blocking||item?.type!=="subclass")errors.push(evidence.blocking?evidence.code:"subclass_source_type_mismatch");
+      const item=await readableDocument(value.uuid);
+      if(item?.type!=="subclass")errors.push("subclass source unavailable");
       break;
     }
     case "AbilityScoreImprovement": {
       if (value.type === "feat") {
         if (!d.allow_feat) { errors.push("a feat is not allowed here"); break; }
         if (!d.feats.some(f => f.uuid === value.uuid)) { errors.push(`${value.uuid} is not an offered feat`); break; }
-        const item = await fromUuid(value.uuid);
-        const evidence=await checkRuntimeSource(item,value.uuid,game.user,"grants");
-        if(evidence.blocking||item?.type!=="feat"){errors.push(evidence.blocking?evidence.code:"feat_source_type_mismatch");break;}
+        const item = await readableDocument(value.uuid);
+        if(item?.type!=="feat"){errors.push("feat source unavailable");break;}
         const ok = item.system.assertPrerequisites?.(adv.actor, { showMessage: false });
         if (ok !== undefined && ok !== true) errors.push(`${item.name}: prerequisites not met`);
       } else if (value.type === "asi") {
