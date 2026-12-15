@@ -81,6 +81,8 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, shu
         const fatal = new Promise((_, reject) => {
           rejectBoot = (origin, reason) => {
             if(fatalDiagnostic)return;
+            // Full error to stderr: the parent writes it to the operator's service journal only.
+            console.error("native boot fatal ("+origin+"):",reason?.stack??String(reason));
             // Bind the first fatal observation to the stage at that instant.
             // A later hook or callback must not rewrite this failure's evidence.
             fatalDiagnostic={phase,babele:babeleDiagnostic,suffix:formatNativeFatalDiagnostic(origin,reason)};
@@ -149,6 +151,7 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly, shu
       }
     }
   } catch (error) {
+    if (bootOnly) console.error("native boot failed:", error?.stack ?? String(error));
     try{qualificationFence?.scope(null);}catch{}
     // recycle: an action stopped by its headless guard (a window waiting for a user, a timeout) may have left dnd5e
     // waiting; the parent stops this client after answering, without retrying the operation.
