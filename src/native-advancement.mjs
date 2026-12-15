@@ -128,8 +128,9 @@ export function nativeFailure(message, phase, mayWrite) {
     const code = message.timeout ? (mayWrite ? "native_timeout_before_mutation" : "native_startup_timeout") : "native_startup_failed";
     return Object.assign(notStarted(`[${code}] ${message.error} (operation not dispatched)`), { code });
   }
-  if (mayWrite) return Object.assign(new Error("[native_mutation_uncertain] " + message.error + " (outcome uncertain; inspect Foundry before retrying)"), { code: "native_mutation_uncertain", outcome: "uncertain" });
+  // The worker reports notStarted only when no database write was sent: a refusal, safe to correct and retry.
   if (message.notStarted && !message.transportFailure) return notStarted("[native_pre_execution_refused] " + message.error);
+  if (mayWrite) return Object.assign(new Error("[native_mutation_uncertain] " + message.error + " (outcome uncertain; inspect Foundry before retrying)"), { code: "native_mutation_uncertain", outcome: "uncertain" });
   const code = message.timeout ? "native_read_timeout" : "native_read_failed";
   return Object.assign(new Error(`[${code}] ${message.error}`), { code, outcome: "read_failed" });
 }

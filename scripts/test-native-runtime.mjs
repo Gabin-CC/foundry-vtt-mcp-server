@@ -35,7 +35,10 @@ test("boot failures are startup failures; only dispatched writes are uncertain",
   }
   assert.equal(nativeFailure(timeout,"execute",false).code,"native_read_timeout");
   assert.equal(nativeFailure(timeout,"execute",true).outcome,"uncertain");
-  assert.equal(nativeFailure({error:"exit",notStarted:true},"execute",true).outcome,"uncertain");
+  // The worker asserts that no database write was sent: a refusal, not an uncertain write.
+  assert.equal(nativeFailure({error:"no slot",notStarted:true},"execute",true).outcome,"not_started");
+  // A lost transport stays uncertain whatever the last report said.
+  assert.equal(nativeFailure({error:"exit",notStarted:true,transportFailure:"exit"},"execute",true).outcome,"uncertain");
   assert.equal(nativeFailure({error:"IPC failed"},"execute",false).code,"native_read_failed");
   assert.equal(expectedMediaRejection(new Error("fatal")),false);
 });

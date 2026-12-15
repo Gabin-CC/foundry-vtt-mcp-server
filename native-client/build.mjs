@@ -156,6 +156,10 @@ export async function runBuild({ name, sources = {}, level = 1, abilities = {}, 
     try { startingEquipment = await acquireStartingEquipment(created, equipmentPlan); }
     catch (e) { return withRecovered({status:"error",stage:"starting_equipment",error:e.message,actor:{id:created.id,name:created.name,partial:true}}); }
   }
+  // A new character starts rested, as after a human's creation: dnd5e's own Long Rest fills spell slots and uses.
+  commitStage="initial_rest";
+  try { await created.longRest({ dialog: false, chat: false, newDay: false, advanceTime: false }); }
+  catch (e) { warnings.push("Initial long rest failed: " + e.message); }
   return withRecovered({ status: "committed", actor: { id: created.id, name: created.name }, stages, sheet: summary, ...(warnings.length ? { warnings } : {}),
     spellbook: { created: committedBook.created, preparation: committedBook.preparation, notes: committedBook.notes } });
   } catch(error) {

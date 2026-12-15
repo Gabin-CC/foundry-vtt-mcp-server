@@ -23,6 +23,19 @@ process.on("unhandledRejection", reason => {
 process.on("disconnect", () => process.exit(0));
 
 let booted = null;
+// Database writes actually sent by this client (Foundry's client backend). An operation that fails before
+// sending any write was refused (e.g. dnd5e: no spell slot left), not left uncertain.
+let writes = 0;
+function countWrites() {
+  const backend = globalThis.CONFIG?.DatabaseBackend;
+  if (!backend || backend.__nfCounted) return;
+  for (const key of ["create", "update", "delete", "modifyDocumentBatch"]) {
+    const original = backend[key];
+    if (typeof original !== "function") continue;
+    backend[key] = function(...args) { writes++; return original.apply(this, args); };
+  }
+  backend.__nfCounted = true;
+}
 let identity = null;
 let busy = false;
 
@@ -32,6 +45,7 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly }) =
   if (busy) process.exit(1);
   busy = true;
   let response, started = false, phase = "startup";
+  const writesBefore = writes;
   try {
     if (probeOnly === true) {
       // Dependency and permission smoke test (CI, operator diagnostic): no Foundry connection.
@@ -53,6 +67,7 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly }) =
           onPhase: value => { phase = value; },
           onFatal: error => { if (rejectBoot) rejectBoot(error); else process.exit(1); } }), fatal]);
       } finally { rejectBoot = null; }
+      countWrites();
     } else {
       if (!booted) throw new Error("Native worker not booted");
       if (connection.userId !== identity.userId)
@@ -79,7 +94,8 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly }) =
     response = { id,
       error: bootOnly ? (phase === "startup" && error?.code === "native_runtime_incompatible" ? error.message : "Native initialization failed at " + phase + " (details in the server journal)")
         : String(error?.message ?? "Native operation failed"),
-      restart: !started && (Boolean(error?.restart) || !globalThis.game?.ready), notStarted: !started, recycle: started || Boolean(error?.recycle) };
+      restart: !started && (Boolean(error?.restart) || !globalThis.game?.ready),
+      notStarted: !started || (globalThis.CONFIG?.DatabaseBackend?.__nfCounted === true && writes === writesBefore), recycle: started || Boolean(error?.recycle) };
   }
   response.memory = process.memoryUsage();
   if (!process.connected) process.exit(1);
