@@ -198,7 +198,15 @@ export function installBrowserFetch(dom) {
     const cookie = dom.cookieJar.getCookieStringSync(target.href);
     if (cookie && !headers.has("cookie")) headers.set("cookie", cookie);
     let res;
-    try { res = await nodeFetch(target, { ...init, headers }); }
+    const method = String(init.method ?? (isRequest ? input.method : "GET") ?? "GET").toUpperCase();
+    try {
+      try { res = await nodeFetch(target, { ...init, headers }); }
+      catch (error) {
+        // The server closed a reused keep-alive connection: a browser retries an idempotent request once.
+        if (!["GET","HEAD"].includes(method) || error?.cause?.code !== "UND_ERR_SOCKET" || init.signal?.aborted) throw error;
+        res = await nodeFetch(target, { ...init, headers });
+      }
+    }
     catch (error) {
       console.error("fetch failed: " + target.pathname + " (" + (error?.cause?.code ?? error?.cause?.name ?? error?.name) + ": " + String(error?.cause?.message ?? error?.message).slice(0, 200) + ")");
       throw error;
