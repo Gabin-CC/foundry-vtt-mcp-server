@@ -191,10 +191,12 @@ test("preview transcript accepts recovered-to-explicit replay but refuses change
   assert.notEqual(advancementTranscript([]),digest);
 });
 
-test("live native browser choices keep exact alternatives despite matching identifiers or replacement flags", async () => {
-  const {exactBrowserEntries}=await import("../native-client/advancement-driver.mjs");
+test("offered choices drop copies superseded by a declared replacement or a natively granting copy", async () => {
+  const {offeredEntries}=await import("../native-client/advancement-driver.mjs");
   const a=sub(WORLD_LIGHT,"light-domain"), b=sub(FIX_LIGHT,"light-domain",{flags:{vecna:{custom:{remplace:WORLD_LIGHT}}}});
-  assert.deepEqual(exactBrowserEntries([a,b,a]).map(x=>x.uuid),[WORLD_LIGHT,FIX_LIGHT]);
+  assert.deepEqual((await offeredEntries([a,b,a],async()=>false)).map(x=>x.uuid),[FIX_LIGHT]);
+  const c=sub(WORLD_LIGHT,"light-domain"), d=sub(FIX_LIGHT,"light-domain");
+  assert.deepEqual((await offeredEntries([c,d],async e=>e.uuid===FIX_LIGHT)).map(x=>x.uuid),[FIX_LIGHT]);
 });
 
 test("standalone advancement replays observed decisions only after preview succeeds", async () => {

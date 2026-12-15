@@ -385,6 +385,12 @@ export async function preferredEntries(found, grants = grantsNatively) {
 export function exactBrowserEntries(found) {
   return [...new Map(found.filter(e=>typeof e.uuid==="string" && e.uuid).map(e=>[e.uuid,e])).values()].map(entry);
 }
+// What dnd5e's compendium browser offers, minus copies superseded by a better copy of the same document
+// (the one that grants natively, then the corrected one): Plutonium's importer-only duplicates are not offered.
+export async function offeredEntries(found, grants = grantsNatively) {
+  const unique = [...new Map(found.filter(e=>typeof e.uuid==="string" && e.uuid).map(e=>[e.uuid,e])).values()];
+  return (await preferredEntries(unique, grants)).kept.map(entry);
+}
 
 const entry = e => ({ uuid: e.uuid, name: e.name, source: e.system?.source?.book || null,
   rules: e.system?.source?.rules || null, pack: e.uuid?.startsWith("Compendium.") ? e.uuid.split(".").slice(1, 3).join(".") : null });
@@ -442,7 +448,7 @@ export async function describeStep(step) {
         d.allow_other_compendium_items = !!config.allowDrops;
         if (config.allowDrops) {
           const browse = await captureBrowse(flow);
-          const found = await readableOptions(exactBrowserEntries(browse ? await browserResults(browse) : []));
+          const found = await readableOptions(await offeredEntries(browse ? await browserResults(browse) : []));
           d.compendium_limit = browse?.selection?.max ?? null;
           // The browser filters spell lists by identifier, while the advancement's own check (used when an item is
           // dropped) requires the exact document on a registered spell list: keep only what dnd5e itself accepts.
@@ -476,7 +482,7 @@ export async function describeStep(step) {
         break;
       case "Subclass": {
         const browse = await captureBrowse(flow);
-        d.options = await readableOptions(exactBrowserEntries(browse ? await browserResults(browse) : []));
+        d.options = await readableOptions(await offeredEntries(browse ? await browserResults(browse) : []));
         // Describe observed native types without inferring an importer dependency or equivalence.
         for (const option of d.options) {
           const doc = await fromUuid(option.uuid);
@@ -496,7 +502,7 @@ export async function describeStep(step) {
             can_improve: adv.canImprove(k) && !adv.configuration.locked.has(k) }]));
         if (adv.allowFeat) {
           const browse = await captureBrowse(flow);
-          d.feats = await readableOptions(exactBrowserEntries(browse ? await browserResults(browse) : []));
+          d.feats = await readableOptions(await offeredEntries(browse ? await browserResults(browse) : []));
           for (const f of d.feats) annotateChoiceOwnership(f, adv.actor);
         }
         d.decision = { type: '"asi" with assignments {ability: +n}, or "feat" with uuid' };
