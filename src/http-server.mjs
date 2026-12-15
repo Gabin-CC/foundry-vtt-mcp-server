@@ -134,6 +134,12 @@ app.use(async (req, res) => {
   await server.connect(transport);
   await transport.handleRequest(req, res);
 });
-app.listen(PORT, HOST, () => console.log(`MCP Foundry sur :${PORT}/mcp${oauth ? " (OAuth + Basic)" : " (Basic)"}`));
+const server = app.listen(PORT, HOST, () => console.log(`MCP Foundry sur :${PORT}/mcp${oauth ? " (OAuth + Basic)" : " (Basic)"}`));
+// Behind a reverse proxy (Traefik keeps idle upstream connections 90 s): Node's 5 s keep-alive default closes
+// connections the proxy then reuses, which surfaces as intermittent 502 Bad Gateway. Outlive the proxy.
+server.keepAliveTimeout = Number(process.env.HTTP_KEEPALIVE_MS) || 120_000;
+server.headersTimeout = server.keepAliveTimeout + 5_000;
+// Native operations (cold boot + advancement) can exceed Node's default request timeout on slow hosts.
+server.requestTimeout = 600_000;
 }
 

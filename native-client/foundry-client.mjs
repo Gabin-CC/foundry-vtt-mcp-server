@@ -73,7 +73,8 @@ export async function bootFoundryClient({ url, session, userId, skipPackages = [
   // Foundry may catch a JS exception and report it via the error hook instead of rejecting boot.
   const onHookError = (location, error) => {
     if (error?.code === "ERR_ACCESS_DENIED" || error?.cause?.code === "ERR_ACCESS_DENIED") onFatal(error,"foundry_hook_error");
-    else console.error("foundry error (" + location + "):", error?.stack ?? String(error));
+    // Foundry already isolates these (e.g. one chat message failing to render): one line each is enough.
+    else console.error("foundry error (" + location + "): " + String(error?.message ?? error).split("\n")[0].slice(0, 300));
   };
   Hooks.on("error", onHookError);
   const ready = new Promise(resolve => Hooks.once("ready", resolve));
