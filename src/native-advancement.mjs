@@ -65,12 +65,17 @@ export function nativeWorkerOptions({qualification=false}={}) {
     execArgv: ["--permission", `--allow-fs-read=${CLIENT_DIR}`, `--allow-fs-read=${MODULES_DIR}`, "--allow-worker", ...NET,
       "--max-old-space-size=640", "--max-semi-space-size=4", "--optimize-for-size"],
     env: { PATH: process.env.PATH, LANG: "C.UTF-8", ...nativeQualificationLoaderEnv(qualification) },
-    stdio: ["ignore", "ignore", "ignore", "ipc"]
+    // stderr goes to the service journal (private to the server operator), never to MCP clients.
+    stdio: ["ignore", "ignore", "pipe", "ipc"]
   };
 }
 
 function spawn(userId, sessionId, role, worldId, qualification) {
   const child = fork(new URL("../native-client/worker.mjs", import.meta.url), nativeWorkerOptions({qualification}));
+  child.stderr?.setEncoding("utf8");
+  child.stderr?.on("data", chunk => {
+    for (const line of String(chunk).split("\n")) if (line.trim()) process.stderr.write("[native-worker] " + line.slice(0, 4000) + "\n");
+  });
   let exited;
   const worker = { child, userId, sessionId, role, worldId, qualification, started: Date.now(), pending: new Map(),
     exited: new Promise(resolve => { exited = resolve; }), closed: false, ready: false };
