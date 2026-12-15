@@ -2,11 +2,11 @@
 // logged in as one Foundry user, exactly as a browser does. Returns once Foundry fires its "ready" hook.
 import vm from "node:vm";
 import { register } from "node:module";
-import { createBrowserEnvironment, installBrowserFetch, installQualificationWebAPIs } from "./browser-env.mjs";
+import { createBrowserEnvironment, installBrowserFetch } from "./browser-env.mjs";
 import { assertRuntimeCompatibility } from "./runtime-compatibility.mjs";
 import { waitForBabele } from "./babele-readiness.mjs";
 
-export async function bootFoundryClient({ url, session, userId, skipPackages = [], allowModules = null, timeoutMs = 180000, log = () => {}, qualification = null, coreVersion, onPhase = () => {}, onFatal = () => {}, onBabeleDiagnostic = () => {} }) {
+export async function bootFoundryClient({ url, session, userId, skipPackages = [], allowModules = null, timeoutMs = 180000, log = () => {}, coreVersion, onPhase = () => {}, onFatal = () => {} }) {
   const metrics = { start: performance.now() };
   onPhase("login");
   const jar = new Map();
@@ -33,8 +33,7 @@ export async function bootFoundryClient({ url, session, userId, skipPackages = [
   });
   if (coreVersion !== undefined) assertRuntimeCompatibility(coreVersion);
   for (const [k, v] of jar) dom.cookieJar.setCookieSync(`${k}=${v}`, url);
-  installBrowserFetch(dom,qualification);
-  if(qualification)installQualificationWebAPIs(window,qualification);
+  installBrowserFetch(dom);
   register("./http-loader-hooks.mjs", import.meta.url, { data: { origin: new URL(url).origin, headers: { cookie: cookieHeader() } } });
   localStorage.setItem("core.noCanvas", "true");   // the "Disable Game Canvas" client setting
 
@@ -78,18 +77,12 @@ export async function bootFoundryClient({ url, session, userId, skipPackages = [
   };
   Hooks.on("error", onHookError);
   const ready = new Promise(resolve => Hooks.once("ready", resolve));
-  const babele = loaded.some(src => /^\/modules\/babele\/script\/babele\.js(?:\?|$)/.test(src))
-    ? waitForBabele(Hooks,()=>globalThis.game,onBabeleDiagnostic) : null;
+  const babele = loaded.some(src => /^\/modules\/babele\/script\/babele\.js(?:\?|$)/.test(src)) ? waitForBabele(Hooks) : null;
   let timer;
-  const adapters = [];
   try {
     window.document.dispatchEvent(new window.Event("DOMContentLoaded", { bubbles: true }));
     const complete = ready.then(async () => {
-      if (babele) {
-        onPhase("babele_ready");
-        adapters.push(await babele.ready);
-        babele.check();
-      }
+      if (babele) { onPhase("babele_ready"); await babele.ready; }
       return "ready";
     });
     const outcome = await Promise.race([complete,
@@ -102,12 +95,7 @@ export async function bootFoundryClient({ url, session, userId, skipPackages = [
   }
   if (!userId || globalThis.game.user.id !== userId) throw new Error("Foundry client identity mismatch");
   metrics.ready = performance.now() - metrics.start;
-  metrics.babeleReady = Boolean(babele && adapters.length === 1);
-  metrics.babeleVersion = metrics.babeleReady ? globalThis.game.modules.get("babele")?.version : null;
-  if(babele)metrics.babeleDiagnostic=babele.diagnostic();
-  metrics.loadedModules = [...new Set(loaded.flatMap(src => {
-    const match = /^\/modules\/([^/]+)\//.exec(src);
-    return match ? [match[1]] : [];
-  }))].sort().map(id => ({id,version:globalThis.game.modules?.get(id)?.version??null}));
-  return { game: globalThis.game, window, dom, loaded, skipped: [...skipped], metrics, adapters, checkAdapters: () => babele?.check() };
+  metrics.babele = Boolean(babele);
+  metrics.loadedModules = [...new Set(loaded.flatMap(src => /^\/modules\/([^/]+)\//.exec(src)?.[1] ?? []))].sort();
+  return { game: globalThis.game, window, dom, loaded, skipped: [...skipped], metrics };
 }

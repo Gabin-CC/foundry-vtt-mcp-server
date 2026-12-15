@@ -57,4 +57,3 @@ test("validate and compare refuse options and need the native client", async () 
 });
 
 // Included in the existing explicit npm check test list without editing shared package scripts.
-import "./test-rules-compliance.mjs";

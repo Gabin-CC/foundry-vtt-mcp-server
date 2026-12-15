@@ -24,8 +24,6 @@ import { runWorldMisc } from "./tools/world-misc.mjs";
 import { runCharacterProgress } from "./tools/character-progress.mjs";
 import { runAdvancement } from "./tools/advancement.mjs";
 import { assertNativeEnabled } from "./native-advancement.mjs";
-import {stagingWorldEnabled,dispatchNativeWorld} from "./native-world.mjs";
-import {selectsNativePublicWorld,planNativePublicWorld} from "./native-world-routing.mjs";
 import { mutationNeedsReconciliation } from "./mutation-outcome.mjs";
 import { withWorldTransaction, transactionSnapshots, markTransactionUncertain, bindOperation } from "./world-transaction.mjs";
 const handlers = new Map([
@@ -156,10 +154,6 @@ async function runTool(session, params, { rulesAudience, profile = DEFAULT_TOOL_
   }
     const a = params.arguments || {};
     try {
-      if(selectsNativePublicWorld(params.name,a)){
-        if(!stagingWorldEnabled(session))throw new Error("Native world staging unavailable.");
-        return out(await dispatchNativeWorld(fs,session,await planNativePublicWorld(fs,params.name,a)));
-      }
       const handler = handlers.get(params.name);
       if (NATIVE_TOOLS.has(params.name)) assertNativeEnabled(session);
       if (handler) return await handler({fs,session,params,a,rulesAudience,runTool,profile,bridgeReplies});

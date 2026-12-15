@@ -1,12 +1,7 @@
-import {validateQualificationConnection} from "../native-client/qualification-boundary.mjs";
 import { fork } from "node:child_process";
-import {attestQualificationWorker} from "../scripts/character-qualification-network.mjs";
 import { assertRuntimeCompatibility } from "../native-client/runtime-compatibility.mjs";
 import { fileURLToPath } from "node:url";
-import {nativeQualificationLoaderEnv} from "./native-runtime-loader.mjs";
 import { FOUNDRY } from "./foundry.mjs";
-import {validateSourceMode} from "../native-client/source-policy.mjs";
-import {loadNativeCatalogue} from "./native-catalogue.mjs";
 import { saveSnapshot, finalizeActorSnapshot } from "./snapshots.mjs";
 import { captureActorState, sameActorState } from "./actor-progress.mjs";
 import { levelFor, LEVEL, isStub } from "./access.mjs";
@@ -60,24 +55,24 @@ async function awaitRetirement() {
 }
 
 // Shared by the real fork and the operator/CI dependency smoke test. Do not relax these flags.
-export function nativeWorkerOptions({qualification=false}={}) {
+export function nativeWorkerOptions() {
   return {
     execArgv: ["--permission", `--allow-fs-read=${CLIENT_DIR}`, `--allow-fs-read=${MODULES_DIR}`, "--allow-worker", ...NET,
       "--max-old-space-size=640", "--max-semi-space-size=4", "--optimize-for-size"],
-    env: { PATH: process.env.PATH, LANG: "C.UTF-8", ...nativeQualificationLoaderEnv(qualification) },
+    env: { PATH: process.env.PATH, LANG: "C.UTF-8" },
     // stderr goes to the service journal (private to the server operator), never to MCP clients.
     stdio: ["ignore", "ignore", "pipe", "ipc"]
   };
 }
 
-function spawn(userId, sessionId, role, worldId, qualification) {
-  const child = fork(new URL("../native-client/worker.mjs", import.meta.url), nativeWorkerOptions({qualification}));
+function spawn(userId, sessionId, role, worldId) {
+  const child = fork(new URL("../native-client/worker.mjs", import.meta.url), nativeWorkerOptions());
   child.stderr?.setEncoding("utf8");
   child.stderr?.on("data", chunk => {
     for (const line of String(chunk).split("\n")) if (line.trim()) process.stderr.write("[native-worker] " + line.slice(0, 4000) + "\n");
   });
   let exited;
-  const worker = { child, userId, sessionId, role, worldId, qualification, started: Date.now(), pending: new Map(),
+  const worker = { child, userId, sessionId, role, worldId, started: Date.now(), pending: new Map(),
     exited: new Promise(resolve => { exited = resolve; }), closed: false, ready: false };
   child.on("message", message => {
     const pending = worker.pending.get(message?.id);
@@ -198,7 +193,7 @@ export async function nativeBuild(session, args) {
     sources: { class: args.class_source, species: args.species_source, background: args.background_source } });
 }
 
-export async function nativeAdvancement(session, args, actor, itemId, {learnSpells} = {}) {
+export async function nativeAdvancement(session, args, actor, itemId) {
   assertNativeEnabled(session);
   const allowed = new Set(["actor", "source", "item", "choices", "level", "apply", "choices_from", "hp"]);
   if (Object.keys(args).some(key => !allowed.has(key))) throw new Error(`Unsupported option for native advancement: ${Object.keys(args).filter(key => !allowed.has(key)).join(", ")}`);
@@ -213,13 +208,8 @@ export async function nativeAdvancement(session, args, actor, itemId, {learnSpel
     throw new Error("Explicit target class level (2–20) required");
   }
   if (args.apply !== undefined && typeof args.apply !== "boolean") throw new Error("apply must be a boolean");
-  if(learnSpells!==undefined&&(!itemId||!args.item||args.source||
-      !Array.isArray(learnSpells)||!(learnSpells.length===2||learnSpells.length===0&&args.apply!==true)||
-      new Set(learnSpells).size!==learnSpells.length||
-      learnSpells.some(u=>typeof u!=="string"||!/^Compendium\.[^.]+\.[^.]+\.Item\.[A-Za-z0-9_-]+$/.test(u))))
-    throw Error("learn_spells requires an owned class and two distinct compendium Item UUIDs (or [] for preview options)");
   return runNative(session, { kind: "advancement", actorId: actor._id, sourceUuid: uuid, itemId, choices: args.choices, apply: args.apply === true, level: args.level,
-    ...(learnSpells!==undefined?{learnSpells}:{}),...recovery });
+    ...recovery });
 }
 
 /**
@@ -259,28 +249,10 @@ export function runNativeBootWithReceipt(session, mayWrite, initialize) {
 }
 
 async function runNativeNow(session, request) {
-  const staging = process.env.FOUNDRY_NATIVE_WORLD_STAGING === "1" &&
-    session.world?.id === process.env.FOUNDRY_TEST_WORLD_ID &&
-    session.world?.title === process.env.FOUNDRY_TEST_WORLD_TITLE &&
-    session.world?.title?.startsWith("[MCP TEST]") && session.world?.coreVersion === "14.371" &&
-    process.env.FOUNDRY_TEST_WRITE === "yes" && session.world?.id === process.env.FOUNDRY_TEST_CONFIRM_WORLD_ID;
-  let catalogue,sourceMode;
+  const payload = { connection: { coreVersion: session.world?.coreVersion, url: FOUNDRY, session: session.session, userId: session.userId,
+    role: session.user?.role, worldId: session.world?.id, modules: MODULES }, request };
   try {
-    sourceMode=validateSourceMode(process.env.FOUNDRY_NATIVE_SOURCE_MODE??"certified");
-    catalogue=await loadNativeCatalogue(session.world?.id);
-  }
-  catch { throw notStarted("Native source catalogue invalid or unavailable; no native request sent."); }
-  const payload = { connection: { coreVersion: session.world?.coreVersion, url: FOUNDRY, session: session.session, userId: session.userId, role: session.user?.role, worldId: session.world?.id, modules: MODULES,
-    observeCompletion:staging, catalogue, sourceMode, approvedItems:staging?(process.env.FOUNDRY_NATIVE_WORLD_APPROVED_ITEMS??"").split(",").map(x=>x.trim()).filter(Boolean):[] }, request };
-  if(process.env.FOUNDRY_CHARACTER_QUALIFICATION_POLICY){
-    const policy=JSON.parse(process.env.FOUNDRY_CHARACTER_QUALIFICATION_POLICY);
-    validateQualificationConnection(policy,payload.connection);
-    if(session.world?.title!==policy.title)throw notStarted("Qualification world title mismatch");
-    payload.connection.qualification=policy;
-  }
-  const qualification=Boolean(payload.connection.qualification);
-  try {
-    if (current && (current.qualification!==qualification || current.userId !== session.userId || current.sessionId !== session.session || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
+    if (current && (current.userId !== session.userId || current.sessionId !== session.session || current.role !== session.user?.role || current.worldId !== session.world?.id || Date.now() - current.started > MAX_AGE_MS)) stop(current);
     const deadline = performance.now() + REQUEST_MS;
     const mayWrite = nativeRequestMayWrite(request);
     try { assertRuntimeCompatibility(session.world?.coreVersion); }
@@ -289,44 +261,20 @@ async function runNativeNow(session, request) {
     let worker = current;
     if (worker) clearTimeout(worker.idle);
     let bootedThisCall = false;
-    const policy = payload.connection.qualification;
-    function attestBefore() {
-      if (!policy) return {};
-      try { return {qualificationNetwork:attestQualificationWorker(worker.child,policy)}; }
-      catch (error) { stop(worker); throw notStarted("Qualification network refused before IPC: "+error.message); }
-    }
-    function attestAfter(dispatchedWrite) {
-      if (!policy) return;
-      try { attestQualificationWorker(worker.child,policy); }
-      catch (error) {
-        stop(worker);
-        if(dispatchedWrite) {
-          markTransactionUncertain();
-          throw nativeFailure({error:"Qualification network changed or unavailable after IPC; inspect Foundry, do not retry."},"execute",true);
-        }
-        throw Error("Qualification network changed or unavailable after IPC; inspect Foundry.");
-      }
-    }
     if (!worker?.ready) {
-      // Even a read-only request may initialize modules with persistent side
-      // effects. Reserve a receipt before fork/boot, not after a lost reply.
       await runNativeBootWithReceipt(session, mayWrite, async () => {
-      if (!worker) {
-        try { current = worker = spawn(session.userId, session.session, session.user?.role, session.world?.id, qualification); }
-        catch { throw notStarted("[native_startup_failed] Could not launch native worker; no operation dispatched."); }
-      }
-      // Do not send the catalogue or an executable request during initialization.
-      const { catalogue: _catalogue, approvedItems: _approvedItems, ...bootConnection } = payload.connection;
-      const boot = await sendNativeRequest(worker, { connection: bootConnection, bootOnly: true, ...attestBefore() }, { timeoutMs: Math.max(1, Math.floor(deadline - performance.now())) });
-      if (boot.error || boot.result?.ready !== true || worker.closed || worker.stopping) {
-        stop(worker);
-        throw nativeFailure({ ...boot, error: boot.error ?? "Native boot acknowledgement missing or worker exited." }, "boot_dispatched", mayWrite);
-      }
-      try { attestAfter(false); }
-      catch { throw nativeFailure({error:"Qualification network changed or unavailable after boot IPC."},"boot_dispatched",mayWrite); }
-      worker.ready = true;
-      diagnostic("boot", boot.result.metrics);
-      return boot.result;
+        if (!worker) {
+          try { current = worker = spawn(session.userId, session.session, session.user?.role, session.world?.id); }
+          catch { throw notStarted("[native_startup_failed] Could not launch native worker; no operation dispatched."); }
+        }
+        const boot = await sendNativeRequest(worker, { connection: payload.connection, bootOnly: true }, { timeoutMs: Math.max(1, Math.floor(deadline - performance.now())) });
+        if (boot.error || boot.result?.ready !== true || worker.closed || worker.stopping) {
+          stop(worker);
+          throw nativeFailure({ ...boot, error: boot.error ?? "Native boot acknowledgement missing or worker exited." }, "boot_dispatched", mayWrite);
+        }
+        worker.ready = true;
+        diagnostic("boot", boot.result.metrics);
+        return boot.result;
       });
       bootedThisCall = true;
     }
@@ -336,24 +284,12 @@ async function runNativeNow(session, request) {
       stop(worker);
       throw nativeFailure({error:"Native deadline exhausted before operation dispatch.", timeout:true}, bootedThisCall ? "boot_dispatched" : "boot", mayWrite);
     }
-    let evidence;
-    try { evidence = attestBefore(); }
-    catch (error) {
-      // The requested action was not sent, but a completed cold initialization
-      // earlier in this call is not a proven zero-write operation.
-      if (bootedThisCall) throw nativeFailure({error:"Qualification refused after cold boot, before operation dispatch."},"boot_dispatched",mayWrite);
-      throw error;
-    }
-    const message = await sendNativeRequest(worker, {...payload,...evidence}, {timeoutMs: remaining});
-    if (!message.error) attestAfter(mayWrite);
+    const message = await sendNativeRequest(worker, payload, {timeoutMs: remaining});
     diagnostic("operation", { elapsed_ms: Math.round(performance.now() - begin), status: message.error ? "error" : "response", memory: message.memory });
     if (message.recycle || message.restart || message.error || !message.result) stop(worker);
     if (message.error || !message.result)
       throw nativeFailure({ ...message, error: message.error ?? "Missing native result." }, "execute", mayWrite);
-    if(message.completion?.requires_reconciliation)markTransactionUncertain();
-    if(message.completion)message.result={...message.result,native_completion:message.completion};
-    if (nativeRequestMayWrite(request) && mutationNeedsReconciliation(message.result))
-      markTransactionUncertain();
+    if (mayWrite && mutationNeedsReconciliation(message.result)) markTransactionUncertain();
     return message.result;
   } finally {
     if (current) {
@@ -365,11 +301,6 @@ async function runNativeNow(session, request) {
 }
 
 /** Native game action (native-client/actions.mjs); its arguments are validated first by src/native-actions.mjs. */
-export async function nativeWorldOperation(session, domain, request) {
-  assertNativeEnabled(session);
-  return runNative(session,{kind:"world",domain,request});
-}
-
 export async function nativeOperation(session, request) {
   assertNativeEnabled(session);
   return runNative(session, { ...request, kind: "action" });

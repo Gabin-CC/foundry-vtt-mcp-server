@@ -51,7 +51,7 @@ export async function planOrder(activity, size, quote, config=CONFIG.DND5E.facil
   if (activity.item.type!=="facility" || !activity.item.isOwner || !activity.canUse ||
       !Object.hasOwn(config.orders,activity.order) || config.orders[activity.order].hidden ||
       ["craft","harvest","trade","change"].includes(activity.order))
-    throw new Error("This native facility order needs a separate qualified decision workflow");
+    throw new Error("This facility order needs choices that have no headless workflow yet");
   const dialog=new activity.metadata.usage.dialog({activity,config:activity._prepareUsageConfig({})});
   const context={};
   await dialog._prepareOrderContext(context,{});

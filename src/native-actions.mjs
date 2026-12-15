@@ -74,7 +74,7 @@ export function validateNativeCheck(a) {
 }
 
 export function validateNativeRest(a) {
-  only(a, ["actor", "type", "hit_dice", "apply", "mode", "prepared_spells"], "rest");
+  only(a, ["actor", "type", "hit_dice", "apply", "mode"], "rest");
   const type = { long: "long", court: "short" }[a.type];
   if (!type) throw new Error("type must be long or court");
   if (a.hit_dice !== undefined) {
@@ -85,15 +85,7 @@ export function validateNativeRest(a) {
   }
   boolean(a, "apply");
   if (a.apply === false && a.hit_dice !== undefined) throw new Error("dnd5e applies each Hit Point Die when it is rolled: preview the rest without hit_dice.");
-  if(a.prepared_spells!==undefined){
-    if(type!=="long")throw new Error("prepared_spells requires a Long Rest");
-    if(typeof a.apply!=="boolean")throw new Error("prepared_spells requires explicit apply=true or apply=false");
-    const rows=isObject(a.prepared_spells)?Object.entries(a.prepared_spells):[];
-    if(!rows.length||rows.length>50||rows.some(([id,on])=>!ID.test(id)||typeof on!=="boolean"))
-      throw new Error("prepared_spells must map 1 to 50 owned spell IDs to boolean states");
-  }
-  return { action: "rest", type, hitDice: a.hit_dice ?? [], apply: a.apply !== false, mode: mode(a.mode),
-    ...(a.prepared_spells!==undefined?{preparedSpells:a.prepared_spells}:{}) };
+  return { action: "rest", type, hitDice: a.hit_dice ?? [], apply: a.apply !== false, mode: mode(a.mode) };
 }
 
 export function validateNativeUse(a) {
@@ -361,8 +353,8 @@ export async function nativeEdit(session, a, actor) {
 }
 
 /** Raw prepared actor data (read model) for the audit tools. */
-export async function nativeSheetData(session, actor, { compliance = false } = {}) {
-  return nativeOperation(session, { action: "sheet", actorId: actor._id, ...(compliance ? { compliance: true } : {}) });
+export async function nativeSheetData(session, actor) {
+  return nativeOperation(session, { action: "sheet", actorId: actor._id });
 }
 
 /** Test hook: proposals are kept in memory only. */

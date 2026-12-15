@@ -1,10 +1,10 @@
 // Native D&D5e 6.1.0 Trait UI adapter. Never computes proficiency, expertise,
 // mastery, replacement pools, or slot assignments. Only the native model
 // supplies the next selectable keys and applies one selection at a time.
-import {nativeValueDigest} from "./native-projection-values.mjs";
+import {valueDigest as nativeValueDigest} from "./source-ref.mjs";
 const fail=message=>{throw Error(message);};
 const sorted=values=>[...values].sort();
-function assertVersion(version){if(version!=="6.1.0")fail("Native Trait flow is qualified for the 6.1.0 interface only");}
+function assertVersion(version){if(version!=="6.1.0")fail("Native Trait flow supports the dnd5e 6.1.0 interface only");}
 function keys(values){
   if(values==null)return [];
   if(!Array.isArray(values)&&!(values instanceof Set))fail("Native Trait chosen state unavailable");

@@ -1,4 +1,3 @@
-import {attachSyntheticPolicy} from "./native-provenance-fixture.mjs";
 // Native option resolution: replaced entries and duplicate copies are resolved from data, and reported.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -100,7 +99,7 @@ test("starting equipment exposes only readable native entries, without rolling o
   await assert.rejects(startingEquipmentOptions([{...source,testUserPermission:()=>false}],{user}),/unavailable/);
 });
 
-test("starting equipment selects native groups, exact quantities, wealth and native kit data; replay refuses", async t=>{
+test("starting equipment selects native groups, exact quantities, wealth and native kit data", async t=>{
   const {planStartingEquipment,prepareEquipmentDocuments,acquireStartingEquipment}=await import("../native-client/starting-equipment.mjs");
   const user={}, config={currencies:{gp:{}},defaultCurrency:"gp",weaponIds:{sword:"Compendium.synthetic.items.Item.SSSSSSSSSSSSSSSS"},weaponProficienciesMap:{simpleM:"sim"}};
   const item={uuid:"Compendium.synthetic.items.Item.SSSSSSSSSSSSSSSS",name:"Sword",type:"weapon",system:{isPhysical:true,type:{value:"simpleM"}},testUserPermission:()=>true,
@@ -110,8 +109,7 @@ test("starting equipment selects native groups, exact quantities, wealth and nat
   for(const e of entries[0].children){e.group="or";for(const c of e.children??[])c.group=e._id;}
   const source={uuid:"Compendium.synthetic.items.Item.CCCCCCCCCCCCCCCC",type:"class",name:"Class",testUserPermission:()=>true,
     system:{source:{rules:"2024"},wealth:"100",startingEquipment:[...entries,...entries[0].children,...entries[0].children[0].children]}};
-  const previous=globalThis.game;globalThis.game={user};
-  attachSyntheticPolicy(globalThis.game,[item,kit,source]);t.after(()=>{globalThis.game=previous;});
+  const previous=globalThis.game;globalThis.game={user};t.after(()=>{globalThis.game=previous;});
   const resolve=async uuid=>[item,kit,source].find(i=>i.uuid===uuid), options={user,config,resolve};
   const plan=await planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"and"}}},options);
   assert.deepEqual(plan.currency,{gp:5});assert.equal(plan.items[0].count,2);assert.equal(plan.items[1].count,2);
@@ -121,7 +119,7 @@ test("starting equipment selects native groups, exact quantities, wealth and nat
   const category=await planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"w",w:[item.uuid]}}},options);
   assert.equal(category.items[0].uuid,item.uuid);
   const unrelated={...item,uuid:"Compendium.synthetic.items.Item.UUUUUUUUUUUUUUUU",system:{...item.system,type:{value:"martialM"}}};
-  const refused={...item,uuid:"Compendium.synthetic.items.Item.RRRRRRRRRRRRRRRR"};
+  const refused={...item,uuid:"Compendium.synthetic.items.Item.RRRRRRRRRRRRRRRR",testUserPermission:()=>false};
   const mixed={...options,config:{...config,weaponIds:{...config.weaponIds,unrelated:unrelated.uuid,refused:refused.uuid}},
     resolve:async uuid=>[unrelated,refused,item,kit,source].find(i=>i.uuid===uuid)};
   const picked=await planStartingEquipment([source],{},{"equipment:class":{mode:"equipment",selections:{or:"w",w:[item.uuid]}}},mixed);
@@ -146,13 +144,11 @@ test("starting equipment selects native groups, exact quantities, wealth and nat
   assert.equal(data.length,5);assert.equal(data[0].quantity,2);
   assert.equal(data[1].quantity,1);assert.equal(data[2].container,data[1]._id);
   await assert.rejects(prepareEquipmentDocuments(plan,{...nativeOptions,createWithContents:async([doc],{transformAll})=>{await transformAll(doc);return [{_id:"unchecked"},{_id:"unvisited"}];}}),/preparation failed/);
-  const actor={items:new Map(),system:{currency:{gp:0}},canUserModify:()=>true,flag:null,
-    getFlag(){return this.flag;},async setFlag(a,b,c){this.flag=c;},
+  const actor={items:new Map(),system:{currency:{gp:0}},canUserModify:()=>true,
     async createEmbeddedDocuments(type,rows,opt){assert.equal(type,"Item");assert.equal(opt.keepId,true);return rows.map(r=>{const i={id:r._id};this.items.set(i.id,i);return i;});},
     async update(u){this.system.currency.gp=u["system.currency.gp"];}};
   assert.equal((await acquireStartingEquipment(actor,plan,nativeOptions)).status,"acquired");
   assert.equal(actor.system.currency.gp,5);assert.equal(actor.items.size,5);
-  await assert.rejects(acquireStartingEquipment(actor,plan,nativeOptions),/already attempted/);
 });
 
 test("spell shortages never reduce native required choice counts", async()=>{
@@ -250,9 +246,8 @@ test("spell plan replay fingerprint detects exact UUID drift and preparation cha
   assert.throws(()=>spellPlanFingerprint({items:new Map()},plan("commit")),/exact source/);
 });
 
-test("ordinary native PHB equipment links follow only the exact registered system redirect",async t=>{
+test("native PHB equipment links follow only the registered dnd5e redirect",async t=>{
   const {planStartingEquipment,startingEquipmentOptions}=await import("../native-client/starting-equipment.mjs");
-  const {setNativeCatalogue}=await import("../native-client/source-policy.mjs");
   const user={},config={currencies:{gp:{}},defaultCurrency:"gp"};
   const from="Compendium.dnd-players-handbook.equipment.Item.SSSSSSSSSSSSSSSS";
   const to="Compendium.dnd5e.equipment24.Item.SSSSSSSSSSSSSSSS";
@@ -263,14 +258,10 @@ test("ordinary native PHB equipment links follow only the exact registered syste
     system:{source:{rules:"2024"},startingEquipment:[{_id:"linked",type:"linked",key:from,count:1}]}};
   const previousGame=globalThis.game,previousConfig=globalThis.CONFIG;
   const runtime=globalThis.game={user,modules:new Map()};
-  const catalogue=attachSyntheticPolicy(runtime,[item,source]);
-  const identity={userId:user.id,role:user.role,worldId:runtime.world.id,profileDigest:catalogue.profileDigest};
-  t.after(()=>{setNativeCatalogue(null,runtime.world.id);globalThis.game=previousGame;globalThis.CONFIG=previousConfig;});
+  t.after(()=>{globalThis.game=previousGame;globalThis.CONFIG=previousConfig;});
   globalThis.CONFIG={compendium:{uuidRedirects:{[prefix]:registered}}};
   const opts={user,config,resolve:async uuid=>uuid===from||uuid===to?item:null};
   const choice={"equipment:class":{mode:"equipment"}};
-  await assert.rejects(planStartingEquipment([source],{},choice,opts),/Required native equipment document unavailable/);
-  setNativeCatalogue(null,runtime.world.id,identity,"native-declared");
   const displayed=await startingEquipmentOptions([source],opts);
   assert.equal(displayed.sources[0].entries[0].uuid,to);
   const plan=await planStartingEquipment([source],{},choice,opts);
@@ -285,24 +276,7 @@ test("ordinary native PHB equipment links follow only the exact registered syste
   await assert.rejects(planStartingEquipment([source],{},choice,opts),/Required native equipment document unavailable/);
   runtime.modules.clear();
   await assert.rejects(planStartingEquipment([source],{},choice,{...opts,resolve:async()=>({...item,uuid:"Compendium.world.other.Item.SSSSSSSSSSSSSSSS"})}),/Required native equipment document unavailable/);
-  runtime.packs.get(item.pack).testUserPermission=()=>false;
-  await assert.rejects(planStartingEquipment([source],{},choice,opts),/source_pack_permission/);
 });
-
-
-test("origin readiness reports only actual native model and raw observations, not importer equivalence", async()=>{
-  const {originAdvancementReadiness}=await import("../native-client/origin-readiness.mjs");
-  const doc=(types,raw=[])=>({uuid:"Compendium.synthetic.origins.Item.AAAAAAAAAAAAAAAA",type:"race",flags:{plutonium:{},vecna:{custom:{remplace:"other"}}},_source:{system:{advancement:raw}},system:{advancement:new Map(types.map((t,i)=>[i,{constructor:{typeName:t}}]))}});
-  assert.equal(originAdvancementReadiness(doc([])).native_model,"no_native_advancements");
-  assert.equal(originAdvancementReadiness(doc(["Size"])).native_model,"limited_native_advancements");
-  const present=originAdvancementReadiness(doc(["Trait","ItemGrant"],[{},{}]));
-  assert.equal(present.native_model,"native_advancements_present");
-  assert.equal(present.raw_count,2);assert.equal(present.native_count,2);
-  assert.equal(present.importer_dependency,"UNVERIFIED");assert.equal(present.correction_equivalence,"UNVERIFIED");
-  assert.equal(originAdvancementReadiness({system:{}}).native_model,"model_unavailable");
-});
-
-
 test("choice ownership distinguishes exact UUID, repeatability and an identifier match", async()=>{
   const {annotateChoiceOwnership}=await import("../native-client/advancement-driver.mjs");
   const a="Compendium.synthetic.feats.Item.AAAAAAAAAAAAAAAA",b="Compendium.synthetic.feats.Item.BBBBBBBBBBBBBBBB";
@@ -313,13 +287,4 @@ test("choice ownership distinguishes exact UUID, repeatability and an identifier
   assert.equal(repeat.already_owned_exact,true);assert.equal(repeat.owned,undefined);
   const distinct=annotateChoiceOwnership({uuid:b,identifier:"synthetic"},actor);
   assert.equal(distinct.matching_identifier_owned,true);assert.equal(distinct.owned,undefined);
-});
-
-
-test("native origin readiness separates raw indexed shape and actual prepared model",async()=>{
-  const {originAdvancementReadiness}=await import("../native-client/origin-readiness.mjs");
-  const id="A".repeat(16),doc={_source:{system:{advancement:{[id]:{_id:id,type:"Trait"}}}},system:{advancement:new Map()}};
-  const r=originAdvancementReadiness(doc);assert.equal(r.raw_shape,"id_index");assert.equal(r.raw_count,1);
-  assert.equal(r.native_count,0);assert.equal(r.direct_drop,"NOT_QUALIFIED");assert.equal(r.importer_dependency,"UNVERIFIED");
-  doc._source.system.advancement[id]._id="B".repeat(16);assert.equal(originAdvancementReadiness(doc).raw_shape,"id_index_identity_mismatch");
 });

@@ -328,14 +328,12 @@ test("fulfilled uncertain transport cannot retire quarantine or send a second mu
   assert.equal((await receipts(dir)).length,10);
 }));
 
-test("shared write policy covers explicit native read-only exceptions and unknown operations",async()=>{
+test("shared write policy: explicit read-only requests, unknown operations may write",async()=>{
   const {nativeRequestMayWrite: workerPolicy}=await import("../native-client/request-write-policy.mjs");
   assert.equal(workerPolicy,nativeRequestMayWrite);
-  for(const [domain,operation] of [["combat","status"],["table","show"],["cards","list"],["playlist","list"]]){
-    assert.equal(workerPolicy({kind:"world",domain,request:{operation}}),false);
-    assert.equal(workerPolicy({kind:"world",domain,request:{operation:"unknown"}}),true);
-    assert.equal(workerPolicy({kind:"world",domain}),true);
-  }
+  assert.equal(workerPolicy({kind:"action",action:"sheet"}),false);
+  assert.equal(workerPolicy({kind:"build",apply:false}),false);
+  assert.equal(workerPolicy({kind:"world",domain:"combat"}),true);
   assert.equal(workerPolicy({kind:"unknown"}),true);
   assert.equal(workerPolicy(null),true);
   for(const kind of ["build","advancement","spellbook"]){

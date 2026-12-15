@@ -1,6 +1,6 @@
 # Native First — migration matrix
 
-> **Status:** 2026-12-09, legacy engine retired (P7). "Native" means the operation runs in the headless Foundry
+> **Status:** 2026-12-15, legacy engine retired (P7, 2026-12-09) and certification layer removed (§5). "Native" means the operation runs in the headless Foundry
 > client (dnd5e and allowlisted modules execute it). The MCP no longer computes or replays game mechanics: the
 > character and game-action tools have no `engine` parameter and fail explicitly when the native client is disabled
 > (`FOUNDRY_NATIVE_ADVANCEMENT` not `1`). The original inventory and classification of every tool are in
@@ -32,7 +32,7 @@
 | `advance` `replay_from` | `choices_from` |
 | `advance` `source` `{pack, id}` / `{pack, name}` | `source.uuid` (from `search_compendium`) |
 | `advance` / `build_actor` / `progress_actor` `spells` (`all`, `selected`), `advance` `class_spell_list` | `complete_actor`: dnd5e's lists and counts; Cleric, Druid, Paladin and Ranger receive their whole list unprepared (table policy) |
-| `advance` `skip_starting_equipment`, `build_actor` `auto_equip` | Dropped: the native build applies no starting equipment yet ([limitations](NATIVE_FIRST_LIMITATIONS.md)); `give_loot` adds gear, `edit_actor` equips it |
+| `advance` `skip_starting_equipment`, `build_actor` `auto_equip` | `build_actor` `choices["equipment:class"]` / `choices["equipment:background"]`: the class and background starting-equipment templates of dnd5e (mode `equipment` or `wealth`, explicit selections); nothing is granted without a decision |
 | `edit_actor` proficiency, shield and two-handed checks, Paladin/Ranger one-swap rule, rest-timing rule | Dropped: dnd5e applies the consequences of equipment (it does not forbid it); preparation is bounded by dnd5e's own maximum |
 | `rest` "at least 1 HP" precondition | Dropped: dnd5e decides (and the `allowRests` world setting for players) |
 | `use_item` `target` (free-text label) | Dropped: dnd5e's card records the real `targets` |
@@ -54,7 +54,7 @@ documents as stored, and `advance` refuses sources without native advancements i
 
 | Area | Status | Native target |
 | --- | --- | --- |
-| `use_item`, `apply_damage` | Native only: `Activity#use` without dialogs, the activity's own attack/damage/healing/save rolls, proposals from dnd5e's attack card and damage tray, application by `Actor5e#applyDamage` and the effect tray; #156 targeting kept. Enchant, summon, transform, teleport and order activities are refused (not headless-safe) | Done |
+| `use_item`, `apply_damage` | Native only: `Activity#use` without dialogs, the activity's own attack/damage/healing/save rolls, proposals from dnd5e's attack card and damage tray, application by `Actor5e#applyDamage` and the effect tray; #156 targeting kept. Enchant (profile and target item), Forward, self-form Transform and simple bastion orders take their native decisions as arguments; summon and teleport are refused (canvas) | Done |
 | `rest` | Native only: `Actor5e#shortRest` / `longRest` without dialogs, Hit Point Dice by `Actor5e#rollHitDie`, preview through `dnd5e.preRestCompleted`, snapshot | Done |
 | `roll`, `check` | Native only: `BasicRoll`; `Actor5e#rollAbilityCheck` / `rollSavingThrow` / `rollSkill` / `rollToolCheck`; initiative for existing combatants | Done |
 | `roll_table`, `cards`, `gm_combat`, `gm_music` | MCP implementation (not character mechanics) | `RollTable`, `Cards`, `Combat`, `Playlist` |
@@ -77,3 +77,25 @@ Removed on 2026-12-09:
 
 Kept: `captureActorState` (snapshots), `resolveTarget` (player targeting, #156), the dice of `roll_table`, the
 translation and unit helpers, and the MCP policies listed in [NATIVE_FIRST_LIMITATIONS.md](NATIVE_FIRST_LIMITATIONS.md) §3.
+
+## 5. Certification layer removed — 2026-12-15
+
+Between 2026-12-10 and 2026-12-15 a source-certification and qualification layer was added on top of the native
+engine: a reviewed source catalogue (`certified` / `native-declared` modes), provenance, projection and completion
+proofs, rules-admission gates, staging-only native world actions, qualification harnesses, and a world-wide quarantine
+whenever the headless client failed to start. In production it refused ordinary use (no approved catalogue) and every
+failed boot locked the world until an offline reconciliation. On the owner's decision of 2026-12-15 it was removed:
+
+- Native execution is gated only by Foundry: the caller's own session, document permissions and roles, dnd5e's
+  validators. Sources must be readable by the caller; there is no catalogue, review or book admission step.
+- Spells come from the native class spell lists (dnd5e plus the correctifs module, which limits playable spells to
+  XPHB, FRHoF, AU and EFA). No separate four-book gate.
+- The headless client follows browser semantics: page errors are written to the operator's service journal and the
+  client keeps running; startup fails only when Foundry never becomes ready or on a permission-model violation. A failed
+  startup is `native_startup_failed` (nothing sent), never an uncertain write.
+- The write journal (operation IDs, uncertain outcomes) is kept for real writes only.
+- `validate_actor` reports dnd5e's warnings and missing entitlements; it no longer emits certification diagnostics.
+- Removed with the layer: `rest` `prepared_spells` (use `edit_actor` after the rest) and `progress_actor`
+  `learn_spells` (the Wizard's new spells are the `complete_actor` decisions returned after the level).
+- `gm_combat`, `gm_music`, `roll_table`, `cards`, `gm_scene`, `add_from_compendium` and `give_loot` keep their MCP
+  implementations; the staging-only native route for them was removed.
