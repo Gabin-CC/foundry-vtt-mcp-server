@@ -55,7 +55,7 @@ process.on("message", async ({ id, connection, request, bootOnly, probeOnly }) =
       } finally { rejectBoot = null; }
     } else {
       if (!booted) throw new Error("Native worker not booted");
-      if (connection.userId !== identity.userId || connection.session !== identity.session)
+      if (connection.userId !== identity.userId)
         throw Object.assign(new Error("Native client bound to another user"), { restart: true });
     }
     const game = globalThis.game;
