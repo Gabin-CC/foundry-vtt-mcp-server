@@ -93,11 +93,10 @@ const prepareStack=Object.getOwnPropertyDescriptor(NativeError,"prepareStackTrac
 const originalToString=NativeError.prototype.toString;
 function boundedTypeErrorStack(error){
   if(types.isProxy(error)||!types.isNativeError(error))return "";
-  const d=Object.getOwnPropertyDescriptor(error,"stack");
-  if(typeof d?.value==="string")return d.value.slice(0,16384);
-  // Node 22+ V8 stores a lazy native accessor. Do not execute arbitrary
-  // getters, a custom prepareStackTrace, or modified error formatting.
-  if(!stackGetter||d?.get!==stackGetter||globalThis.Error!==NativeError||
+  // Node 20 materializes a lazy V8 stack even during descriptor inspection.
+  // Validate formatting BEFORE inspecting stack, including the data-property
+  // branch. Never invoke arbitrary getters or modified error formatting.
+  if(Object.getOwnPropertyDescriptor(globalThis,"Error")?.value!==NativeError||
      Object.getPrototypeOf(error)!==NativeTypeError.prototype||
      Object.getPrototypeOf(NativeTypeError.prototype)!==NativeError.prototype||
      Object.hasOwn(error,"toString")||Object.hasOwn(error,"name")||
@@ -106,7 +105,15 @@ function boundedTypeErrorStack(error){
      Object.getOwnPropertyDescriptor(NativeTypeError.prototype,"name")?.value!=="TypeError"||
      typeof ownData(error,"message")!=="string")return "";
   const current=Object.getOwnPropertyDescriptor(NativeError,"prepareStackTrace");
-  if(current?.get||current?.set||current?.value!==prepareStack?.value)return "";
+  if(current?.get||current?.set||current?.value!==prepareStack?.value||
+     Boolean(current)!==Boolean(prepareStack)||
+     Object.getPrototypeOf(NativeError)!==Function.prototype||
+     Object.hasOwn(Function.prototype,"prepareStackTrace")||
+     Object.hasOwn(Object.prototype,"prepareStackTrace"))return "";
+  const d=Object.getOwnPropertyDescriptor(error,"stack");
+  if(typeof d?.value==="string")return d.value.slice(0,16384);
+  // Newer V8 uses a lazy native accessor; arbitrary accessors are refused.
+  if(!stackGetter||d?.get!==stackGetter)return "";
   const value=Reflect.apply(stackGetter,error,[]);
   return typeof value==="string"?value.slice(0,16384):"";
 }

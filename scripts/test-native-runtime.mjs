@@ -620,12 +620,19 @@ test("TypeError hints refuse arbitrary getters and custom stack formatting",()=>
  assert.match(formatNativeFatalDiagnostic("window_error",error),/type=unknown frame=unknown caller=unknown/);
  assert.equal(called,0);
  const old=Object.getOwnPropertyDescriptor(Error,"prepareStackTrace");
+ const fresh=new TypeError("PRIVATE");
+ const data=new TypeError("PRIVATE");
+ Object.defineProperty(data,"stack",{value:"TypeError: PRIVATE\n    at convert (/private/node_modules/jsdom/lib/jsdom/living/generated/AbortSignal.js:1:2)"});
+ let freshResult,dataResult;
  try{
-  const fresh=new TypeError("PRIVATE");
   Error.prepareStackTrace=()=>{called++;throw Error("PRIVATE_PREPARE");};
-  assert.match(formatNativeFatalDiagnostic("window_error",fresh),/type=unknown frame=unknown caller=unknown/);
-  assert.equal(called,0);
+  freshResult=formatNativeFatalDiagnostic("window_error",fresh);
+  dataResult=formatNativeFatalDiagnostic("window_error",data);
  }finally{if(old)Object.defineProperty(Error,"prepareStackTrace",old);else delete Error.prepareStackTrace;}
+ assert.match(freshResult,/type=unknown frame=unknown caller=unknown/);
+ assert.match(dataResult,/type=unknown frame=unknown caller=unknown/);
+ assert.equal(called,0);
+
 });
 
 test("TypeError family detects an actual jsdom WebIDL brand refusal",async()=>{
@@ -640,4 +647,25 @@ test("TypeError family detects an actual jsdom WebIDL brand refusal",async()=>{
   assert.match(closed,/type=abort_signal_brand frame=webidl/);
   assert.doesNotMatch(closed,/addEventListener|node_modules|AbortSignal|\.js:/);
  }finally{dom.window.close();}
+});
+
+
+test("TypeError stack inspection refuses modified prototype formatting before access",()=>{
+ let called=0,result;
+ const error=new TypeError("PRIVATE");
+ const old=Object.getOwnPropertyDescriptor(TypeError.prototype,"name");
+ try{
+  Object.defineProperty(TypeError.prototype,"name",{configurable:true,get(){called++;throw Error("PRIVATE_NAME");}});
+  result=formatNativeFatalDiagnostic("window_error",error);
+ }finally{Object.defineProperty(TypeError.prototype,"name",old);}
+ assert.match(result,/type=unknown frame=unknown caller=unknown/);
+ assert.equal(called,0);
+ const fresh=new TypeError("PRIVATE");
+ const oldToString=Object.getOwnPropertyDescriptor(Error.prototype,"toString");
+ try{
+  Object.defineProperty(Error.prototype,"toString",{...oldToString,value(){called++;throw Error("PRIVATE_FORMAT");}});
+  result=formatNativeFatalDiagnostic("window_error",fresh);
+ }finally{Object.defineProperty(Error.prototype,"toString",oldToString);}
+ assert.match(result,/type=unknown frame=unknown caller=unknown/);
+ assert.equal(called,0);
 });
