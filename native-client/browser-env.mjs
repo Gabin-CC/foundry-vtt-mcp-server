@@ -197,7 +197,12 @@ export function installBrowserFetch(dom) {
     const headers = new Headers(init.headers ?? (isRequest ? input.headers : undefined));
     const cookie = dom.cookieJar.getCookieStringSync(target.href);
     if (cookie && !headers.has("cookie")) headers.set("cookie", cookie);
-    const res = await nodeFetch(target, { ...init, headers });
+    let res;
+    try { res = await nodeFetch(target, { ...init, headers }); }
+    catch (error) {
+      console.error("fetch failed: " + target.pathname + " (" + (error?.cause?.code ?? error?.cause?.name ?? error?.name) + ": " + String(error?.cause?.message ?? error?.message).slice(0, 200) + ")");
+      throw error;
+    }
     for (const c of res.headers.getSetCookie?.() ?? []) dom.cookieJar.setCookieSync(c, target.href, { ignoreError: true });
     return res;
   };
