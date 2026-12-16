@@ -273,7 +273,13 @@ async function show(request, context) {
   if (request.journal) {
     const doc = /^JournalEntry\./.test(request.journal) ? await fromUuid(request.journal) : pick(game.journal, request.journal, "journal", context);
     if (!doc || !["JournalEntry", "JournalEntryPage"].includes(doc.documentName)) context.fail(`Unknown journal: ${request.journal}`);
-    await foundry.documents.collections.Journal.show(doc, { force: request.force !== false, users: ids });
+    // Journal.show also opens the sheet on the sender's own screen (Journal._showEntry) once the server has relayed
+    // the request; the headless client has no screen, so that local echo is skipped for this action only.
+    const Journal = foundry.documents.collections.Journal;
+    const echo = Journal._showEntry;
+    Journal._showEntry = async () => {};
+    context.registerCleanup(() => { Journal._showEntry = echo; });
+    await Journal.show(doc, { force: request.force !== false, users: ids });
     shown.push(`journal ${doc.name}`);
   }
   if (request.scene) {
