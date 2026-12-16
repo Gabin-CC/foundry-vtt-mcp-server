@@ -140,6 +140,8 @@ test("cancellation after acknowledged mutation retains receipt rather than invit
 test("native action classifier accounts for chat, initiative, consumption and read-only previews",()=>{
   for(const action of ["roll","check","use","damage","unknown"])assert.equal(nativeRequestMayWrite({kind:"action",action}),true);
   assert.equal(nativeRequestMayWrite({kind:"action",action:"sheet"}),false);
+  for(const [action,operation] of [["combat","status"],["table","show"],["cards","list"],["music","list"]])assert.equal(nativeRequestMayWrite({kind:"action",action,operation}),false);
+  for(const [action,operation] of [["combat","next"],["table","draw"],["cards","deal"],["music","play"],["pause",undefined]])assert.equal(nativeRequestMayWrite({kind:"action",action,operation}),true);
   for(const kind of ["build","advancement","spellbook"]) {
     assert.equal(nativeRequestMayWrite({kind,apply:false}),false);
     assert.equal(nativeRequestMayWrite({kind,apply:true}),true);

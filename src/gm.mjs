@@ -41,9 +41,13 @@ export const GM_TOOLS = [
       action: { type: "string", enum: ["list", "place", "move", "remove", "hide", "show"] }, scene: sceneProp,
       actor: { type: "string", description: "Acteur (nom ou _id), pour place" }, token: { type: "string", description: "Jeton (nom ou _id), pour move/remove/hide/show" },
       x: { type: "number" }, y: { type: "number" }, hidden: { type: "boolean", description: "Pour place : jeton caché" } } } },
-  { name: "gm_combat", gm: true, description: "MJ : combat sur une scène. start (crée le combat avec les jetons de la scène, ou ceux listés), next (tour suivant), previous, end. L'initiative se lance avec check kind=initiative.",
+  { name: "gm_combat", gm: true, description: "MJ : combat, par le code de Foundry (Combat). start (crée le combat avec les jetons de la scène, ou ceux listés), roll_initiative (which : all, npc ou listed avec combatants), next (commence le combat puis tour suivant), previous, next_round, previous_round, end, status (ordre d'initiative).",
     inputSchema: { type: "object", required: ["action"], properties: {
-      action: { type: "string", enum: ["start", "next", "previous", "end", "status"] }, scene: sceneProp,
+      action: { type: "string", enum: ["start", "status", "roll_initiative", "next", "previous", "next_round", "previous_round", "end"] }, scene: sceneProp,
+      combat: { type: "string", description: "Combat (_id) ; défaut : le combat actif" },
+      which: { type: "string", enum: ["all", "npc", "listed"], description: "roll_initiative : tous, PNJ seulement, ou les combattants listés" },
+      combatants: { type: "array", items: { type: "string" }, description: "roll_initiative which=listed : combattants (noms ou _id)" },
+      mode: { type: "string", enum: ["public", "mj", "aveugle", "prive"], default: "public" },
       tokens: { type: "array", items: { type: "string" }, description: "Jetons à inclure (noms ou _id) ; défaut : tous les jetons de la scène" } } } },
   { name: "gm_check_ids", gm: true, description: "MJ : contrôle les identifiants des objets (compendiums d'objets du monde, objets du monde, fiches). Foundry v14 exige 16 caractères alphanumériques ; un seul identifiant invalide (avancement, activité, effet) fait disparaître l'objet de la fiche dans le navigateur. Par défaut simple contrôle ; apply=true corrige (identifiants déterministes, références des fiches mises à jour).",
     inputSchema: { type: "object", properties: { apply: { type: "boolean", default: false }, packs: { type: "boolean", default: true }, items: { type: "boolean", default: true }, actors: { type: "boolean", default: true } } } },
@@ -133,17 +137,6 @@ async function permissionsOf(fs, uuid, userRef) {
  * Nom affiché d'un combattant, comme le suivi de combat de Foundry : nom du combattant, sinon nom du jeton
  * (scène du combattant ou du combat), sinon nom de l'acteur ; _id d'acteur en dernier recours.
  */
-export async function combatantLabels(fs, combat, combatants) {
-  const tokens = new Map(), actors = new Map();
-  const sceneIds = [...new Set(combatants.map(x => x.sceneId || combat.scene).filter(Boolean))];
-  for (const sid of sceneIds) {
-    try { for (const t of await fs.doc("get", "Token", { parentUuid: `Scene.${sid}`, query: {} })) tokens.set(`${sid}.${t._id}`, t); } catch { /* scène absente */ }
-  }
-  if (combatants.some(x => !x.name && x.actorId)) {
-    try { for (const ac of await fs.doc("get", "Actor", { query: {} })) actors.set(ac._id, ac); } catch { /* */ }
-  }
-  return x => x.name || tokens.get(`${x.sceneId || combat.scene}.${x.tokenId}`)?.name || actors.get(x.actorId)?.name || x.actorId || "?";
-}
 
 export async function handleGm(fs, name, a) {
   switch (name) {
@@ -179,45 +172,6 @@ export async function handleGm(fs, name, a) {
         const v = Math.max(0, Math.min(1, Number(a.darkness)));
         await fs.doc("update", "Scene", { updates: [{ _id: s._id, "environment.darknessLevel": v }], modifiedTime: now() });
         return message(`Darkness for ${s.name}: ${v}`, `Obscurité de ${s.name} : ${v}`);
-      }
-      break;
-    }
-    case "gm_music": {
-      const pls = await fs.doc("get", "Playlist", { query: {} });
-      if (a.action === "list") return pls.map(p => ({ _id: p._id, nom: p.name, en_cours: !!p.playing, morceaux: (p.sounds || []).map(s => `${s.name}${s.playing ? " ▶" : ""}`) }));
-      if (a.action === "stop_all") {
-        for (const p of pls.filter(p => p.playing || (p.sounds || []).some(s => s.playing))) {
-          await fs.doc("update", "Playlist", { updates: [{ _id: p._id, playing: false }], modifiedTime: now() });
-          const on = (p.sounds || []).filter(s => s.playing).map(s => ({ _id: s._id, playing: false }));
-          if (on.length) await fs.doc("update", "PlaylistSound", { parentUuid: `Playlist.${p._id}`, updates: on, modifiedTime: now() });
-        }
-        return message("Music stopped", "Musique arrêtée");
-      }
-      const p = byRef(pls, a.playlist, "Playlist");
-      if (!p) throw new Error(message("Specify 'playlist'", "Préciser 'playlist'"));
-      const snd = a.sound ? byRef(p.sounds || [], a.sound, "Morceau") : null;
-      if (a.action === "play") {
-        if (snd) await fs.doc("update", "PlaylistSound", { parentUuid: `Playlist.${p._id}`, updates: [{ _id: snd._id, playing: true }], modifiedTime: now() });
-        else {
-          // lecture de la playlist : premier morceau (ou tous en mode simultané), comme Playlist#playAll
-          await fs.doc("update", "Playlist", { updates: [{ _id: p._id, playing: true }], modifiedTime: now() });
-          const first = (p.sounds || []).slice().sort((x, y) => (x.sort || 0) - (y.sort || 0));
-          const targets = p.mode === 2 ? first : first.slice(0, 1);   // 2 = simultané
-          if (targets.length) await fs.doc("update", "PlaylistSound", { parentUuid: `Playlist.${p._id}`, updates: targets.map(s => ({ _id: s._id, playing: true })), modifiedTime: now() });
-        }
-        return message(`Playing: ${snd ? snd.name + " (" + p.name + ")" : p.name}`, `Lecture : ${snd ? snd.name + " (" + p.name + ")" : p.name}`);
-      }
-      if (a.action === "stop") {
-        const on = (snd ? [snd] : (p.sounds || []).filter(s => s.playing)).map(s => ({ _id: s._id, playing: false }));
-        if (on.length) await fs.doc("update", "PlaylistSound", { parentUuid: `Playlist.${p._id}`, updates: on, modifiedTime: now() });
-        if (!snd) await fs.doc("update", "Playlist", { updates: [{ _id: p._id, playing: false }], modifiedTime: now() });
-        return message(`Stopped: ${snd ? snd.name : p.name}`, `Arrêt : ${snd ? snd.name : p.name}`);
-      }
-      if (a.action === "volume") {
-        const v = Math.max(0, Math.min(1, Number(a.volume)));
-        const list = (snd ? [snd] : p.sounds || []).map(s => ({ _id: s._id, volume: v }));
-        await fs.doc("update", "PlaylistSound", { parentUuid: `Playlist.${p._id}`, updates: list, modifiedTime: now() });
-        return `Volume ${v} : ${snd ? snd.name : p.name}`;
       }
       break;
     }
@@ -290,34 +244,6 @@ export async function handleGm(fs, name, a) {
       if (a.action === "show") upd.hidden = false;
       await fs.doc("update", "Token", { parentUuid: `Scene.${s._id}`, updates: [upd], modifiedTime: now() });
       return message(`Token ${t.name}: ${a.action}`, `Jeton ${t.name} : ${a.action}`);
-    }
-    case "gm_combat": {
-      const combats = await fs.doc("get", "Combat", { query: {} });
-      if (a.action === "start") {
-        const s = await sceneOf(fs, a.scene);
-        const tokens = await fs.doc("get", "Token", { parentUuid: `Scene.${s._id}`, query: {} });
-        const chosen = a.tokens?.length ? a.tokens.map(r => byRef(tokens, r, "Jeton")) : tokens;
-        const [c] = await fs.doc("create", "Combat", { data: [{ scene: s._id, active: true, round: 0, turn: null }], modifiedTime: now() });
-        if (chosen.length) await fs.doc("create", "Combatant", { parentUuid: `Combat.${c._id}`, data: chosen.map(t => ({ tokenId: t._id, sceneId: s._id, actorId: t.actorId, hidden: !!t.hidden })), modifiedTime: now() });
-        return message(`Combat created on ${s.name} with ${chosen.length} combatant(s). Roll initiative with check kind=initiative, then use gm_combat next to start.`, `Combat créé sur ${s.name} avec ${chosen.length} combattant(s). Lancer l'initiative : check kind=initiative ; puis gm_combat next pour commencer.`);
-      }
-      const c = combats.find(x => x.active) || combats[0];
-      if (!c) throw new Error(message("No combat in progress", "Aucun combat en cours"));
-      const cbs = (await fs.doc("get", "Combatant", { parentUuid: `Combat.${c._id}`, query: {} }))
-        .sort((x, y) => (Number(y.initiative) || -99) - (Number(x.initiative) || -99));
-      const label = await combatantLabels(fs, c, cbs);
-      if (a.action === "status") return { round: c.round, tour: c.turn, ordre: cbs.map(x => `${label(x)} (${x.initiative ?? "—"})`) };
-      if (a.action === "end") { await fs.doc("delete", "Combat", { ids: [c._id], modifiedTime: now() }); return message("Combat ended", "Combat terminé"); }
-      let round = Number(c.round) || 0, turn = c.turn == null ? -1 : Number(c.turn);
-      if (a.action === "next") { turn++; if (round === 0 || turn >= cbs.length) { round++; turn = 0; } }
-      if (a.action === "previous") { turn--; if (turn < 0) { round = Math.max(1, round - 1); turn = cbs.length - 1; } }
-      await fs.doc("update", "Combat", { updates: [{ _id: c._id, round, turn }], modifiedTime: now() });
-      const who = cbs[turn] ? label(cbs[turn]) : "?";
-      return message(`Round ${round}, current turn: ${who}`, `Round ${round}, au tour de : ${who}`);
-    }
-    case "gm_pause": {
-      await fs.broadcast("pause", !!a.paused, { broadcast: true, userId: fs.userId });
-      return a.paused ? message("Game paused", "Partie en pause") : message("Game resumed", "Partie reprise");
     }
   }
   throw new Error(message(`Unsupported action: ${a.action}`, `Action non prise en charge : ${a.action}`));

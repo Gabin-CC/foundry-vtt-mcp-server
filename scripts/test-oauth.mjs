@@ -9,7 +9,7 @@ import { mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { createFoundryOAuth } from "../src/oauth.mjs";
 import { browserLocale, currentLocale, message, normalizeLocale } from "../src/i18n.mjs";
 import { render, nextPage } from "../src/paging.mjs";
-import { handleCards } from "../src/tables.mjs";
+import { validateNativeWorld } from "../src/native-actions.mjs";
 import { handleGm } from "../src/gm.mjs";
 import { showSnapshot } from "../src/snapshots.mjs";
 
@@ -201,12 +201,11 @@ test("GM, cards and snapshot errors switch language without changing tool inputs
   });
   const fakeFoundry = { doc: async () => [] };
   process.env.MCP_LOCALE = "en";
-  await assert.rejects(handleCards(fakeFoundry, { action: "draw" }, {}), /Specify 'from'/);
+  assert.throws(() => validateNativeWorld("cards", { action: "fly" }), /action must be one of/);
   await assert.rejects(handleGm(fakeFoundry, "gm_scene", { action: "activate" }), /Specify 'scene'/);
   await assert.rejects(showSnapshot(fakeFoundry, false, "invalid"), /Invalid snapshot ID/);
 
   process.env.MCP_LOCALE = "fr";
-  await assert.rejects(handleCards(fakeFoundry, { action: "draw" }, {}), /Préciser 'from'/);
   await assert.rejects(handleGm(fakeFoundry, "gm_scene", { action: "activate" }), /Préciser 'scene'/);
   await assert.rejects(showSnapshot(fakeFoundry, false, "invalid"), /Identifiant d'instantané invalide/);
 });

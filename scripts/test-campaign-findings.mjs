@@ -475,16 +475,17 @@ test("give_loot : poids en kg si l'option métrique est active (lb converties ÷
 });
 
 // ------------------------------------------------------------------ 7. mineurs
-test("gm_combat status : noms des combattants (jeton, puis acteur) au lieu des _id", async () => {
-  const SC = id("combatscene"), A1 = id("actorone"), A2 = id("actortwo");
-  const { session } = fakeWorld({ role: 4, userId: GM, docs: {
-    Scene: [{ _id: SC, name: "Arena", tokens: [{ _id: id("tokone"), name: "Orc Captain" }] }],
-    Actor: [{ _id: A1, name: "Orc" }, { _id: A2, name: "Wolf" }],
-    Combat: [{ _id: id("combat"), scene: SC, active: true, round: 1, turn: 0, combatants: [
-      { _id: id("cbone"), actorId: A1, tokenId: id("tokone"), sceneId: SC, initiative: 15 },
-      { _id: id("cbtwo"), actorId: A2, tokenId: id("missing"), sceneId: SC, initiative: 10 }] }] } });
-  const r = await handleGm(session, "gm_combat", { action: "status" });
-  assert.deepEqual(r.ordre, ["Orc Captain (15)", "Wolf (10)"]);
+test("gm_combat, roll_table, cards, gm_music et gm_pause : arguments validés puis exécutés par le code de Foundry", async () => {
+  const { validateNativeWorld } = await import("../src/native-actions.mjs");
+  assert.deepEqual(validateNativeWorld("gm_combat", { action: "next" }).operation, "next");
+  assert.equal(validateNativeWorld("gm_combat", { action: "roll_initiative", which: "npc" }).which, "npc");
+  assert.throws(() => validateNativeWorld("gm_combat", { action: "explode" }), /action must be one of/);
+  assert.equal(validateNativeWorld("roll_table", { table: "Trésor" }).operation, "draw");
+  assert.throws(() => validateNativeWorld("roll_table", { table: "x", count: 1000 }), /count/);
+  assert.equal(validateNativeWorld("cards", { action: "deal", from: "Deck", to: ["A", "B"], number: 2 }).to.length, 2);
+  assert.throws(() => validateNativeWorld("gm_music", { action: "volume", playlist: "p", volume: 3 }), /volume/);
+  assert.throws(() => validateNativeWorld("gm_pause", {}), /paused/);
+  assert.equal(validateNativeWorld("roll_table", { table: "x", mode: "mj" }).mode, "gm");
 });
 
 test("create_documents Actor : pas d'avertissement « aucune activité » pour l'acteur lui-même", async () => {
