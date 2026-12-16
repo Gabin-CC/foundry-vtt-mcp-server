@@ -387,9 +387,14 @@ export function exactBrowserEntries(found) {
 }
 // What dnd5e's compendium browser offers, minus copies superseded by a better copy of the same document
 // (the one that grants natively, then the corrected one): Plutonium's importer-only duplicates are not offered.
+// Spells found only in dnd5e's SRD pack are not offered next to campaign spells: the SRD renamed some book spells
+// (e.g. "Hideous Laughter" for "Tasha's Hideous Laughter"), whose book copy is already offered under its own identifier.
 export async function offeredEntries(found, grants = grantsNatively) {
   const unique = [...new Map(found.filter(e=>typeof e.uuid==="string" && e.uuid).map(e=>[e.uuid,e])).values()];
-  return (await preferredEntries(unique, grants)).kept.map(entry);
+  const kept = (await preferredEntries(unique, grants)).kept;
+  const srd = e => e.type === "spell" && e.uuid.startsWith("Compendium.dnd5e.");
+  const campaignSpells = kept.some(e => e.type === "spell" && !srd(e));
+  return (campaignSpells ? kept.filter(e => !srd(e)) : kept).map(entry);
 }
 
 const entry = e => ({ uuid: e.uuid, name: e.name, source: e.system?.source?.book || null,
