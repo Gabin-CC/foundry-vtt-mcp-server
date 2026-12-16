@@ -307,3 +307,14 @@ test("spellbook: SRD-only spells are left out when the class list has campaign c
   assert.deepEqual(srdOnlyIdentifiers(srd), []);
   assert.match(spellDiscoveryIssues({ ambiguous: new Set(), unlinked: 0, unresolved: 0, srdOnly: ["hideous-laughter"] }).notes[0], /hideous-laughter/);
 });
+
+test("advancement choices: SRD-only spells are not offered next to campaign spells", async () => {
+  const { offeredEntries } = await import("../native-client/advancement-driver.mjs");
+  const spell = (identifier, uuid) => ({ uuid, name: identifier, type: "spell", system: { identifier, source: { rules: "2024" } } });
+  const none = async () => false;
+  const offered = await offeredEntries([spell("hideous-laughter", "Compendium.dnd5e.spells24.Item.a"),
+    spell("tashas-hideous-laughter", "Compendium.world.sors.Item.b")], none);
+  assert.deepEqual(offered.map(e => e.uuid), ["Compendium.world.sors.Item.b"]);
+  const srdOnly = await offeredEntries([spell("bless", "Compendium.dnd5e.spells24.Item.c")], none);
+  assert.equal(srdOnly.length, 1);
+});
