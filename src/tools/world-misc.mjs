@@ -1,3 +1,4 @@
+import { nativeAcquire } from "../native-actions.mjs";
 import { acquireInventory } from "../inventory-acquisition.mjs";
 import { resolveWhisperRecipients } from "../chat-privacy.mjs";
 import { message } from "../i18n.mjs";
@@ -14,7 +15,8 @@ export async function runWorldMisc({ fs, session, params, a, rulesAudience, runT
         if (a.currency !== undefined || a.items !== undefined)
           throw new Error("Exact-source acquisitions must be submitted separately from currency and descriptive loot.");
         return out(await acquireInventory(fs, actor, a.compendium_items, {
-          apply: a.apply ?? false, readActor: id => findActor(fs,id)
+          apply: a.apply ?? false, readActor: id => findActor(fs,id),
+          create: entries => nativeAcquire(session, { actorId: actor._id, entries })
         }));
       }
       const lines = [];
