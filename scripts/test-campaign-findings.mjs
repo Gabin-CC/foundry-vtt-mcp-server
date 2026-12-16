@@ -307,39 +307,14 @@ test("confidentialité : aucun contournement via les collections embarquées d'u
 });
 
 // ------------------------------------------------------------------ 2. import d'un acteur de compendium
-test("import d'un acteur de compendium : nom, biographie, objets intégrés et nom du jeton traduits", async () => {
-  const MON = id("monster"), CLAW = id("claw"), BITE = id("bite");
-  TRANSLATIONS["world.beasts"] = { mapping: { description: "system.details.biography.value", items: { path: "items", converter: "document" } },
-    entries: { "Cave Bear": { name: "Ours des cavernes", description: "<p>Un ours.</p>", items: {
-      [CLAW]: { name: "Griffes", description: "<p>Attaque de griffes.</p>" },
-      "Bite": { name: "Morsure", activities: { [id("biteact")]: { name: "Mordre", chatFlavor: "<p>Morsure !</p>", condition: "Si la cible est à terre" } } } } } } };
-  const monster = { _id: MON, name: "Cave Bear", type: "npc", prototypeToken: { name: "Cave Bear" },
-    system: { details: { biography: { value: "<p>A bear.</p>" } }, attributes: {} },
-    items: [{ _id: CLAW, name: "Claws", type: "weapon", system: { description: { value: "<p>Claw attack.</p>" }, activities: {} } },
-      { _id: BITE, name: "Bite", type: "weapon", system: { description: { value: "<p>Bite.</p>" },
-        activities: { [id("biteact")]: { _id: id("biteact"), type: "attack", name: "Bite", activation: { type: "action", condition: "" }, description: { chatFlavor: "<p>Bite!</p>" } } } } }] };
-  const { session, writes } = fakeWorld({ role: 4, userId: GM, packs: [{ id: "world.beasts", type: "Actor" }], packDocs: { "world.beasts": [monster] } });
-  const r = await call(session, "add_from_compendium", { entries: [{ uuid: `Compendium.world.beasts.Actor.${MON}` }] });
-  assert.equal(r.error, undefined, r.text);
-  const created = writes.find(w => w.action === "create" && w.type === "Actor").op.data[0];
-  assert.equal(created.name, "Ours des cavernes");
-  assert.equal(created.prototypeToken.name, "Ours des cavernes");
-  assert.equal(created.system.details.biography.value, "<p>Un ours.</p>");
-  assert.equal(created.items.find(i => i.name === "Griffes")?.system.description.value, "<p>Attaque de griffes.</p>");
-  const bite = created.items.find(i => i.name === "Morsure");
-  assert.ok(bite, "objet intégré traduit par son nom anglais");
-  assert.equal(Object.values(bite.system.activities)[0].name, "Mordre");
-  assert.equal(Object.values(bite.system.activities)[0].description.chatFlavor, "<p>Morsure !</p>");
-  assert.equal(Object.values(bite.system.activities)[0].activation.condition, "Si la cible est à terre");
-
-  // surcharge du nom : le jeton suit le nom final
-  const { session: s2, writes: w2 } = fakeWorld({ role: 4, userId: GM, packs: [{ id: "world.beasts", type: "Actor" }], packDocs: { "world.beasts": [monster] } });
-  await call(s2, "add_from_compendium", { entries: [{ uuid: `Compendium.world.beasts.Actor.${MON}`, overrides: { name: "Ours borgne" } }] });
-  const c2 = w2.find(w => w.action === "create" && w.type === "Actor").op.data[0];
-  assert.equal(c2.name, "Ours borgne");
-  assert.equal(c2.prototypeToken.name, "Ours borgne");
+test("add_from_compendium : niveaux de classe refusés ; création déléguée au client natif (traduction Babele native)", async () => {
+  const { session, writes } = fakeWorld({ role: 4, userId: GM });
+  const levels = await call(session, "add_from_compendium", { entries: [{ uuid: "Compendium.dnd5e.classes24.Item.phbftrFighter000", levels: 3 }] });
+  assert.match(levels.text, /build_actor or progress_actor|build_actor ou progress_actor/);
+  const native = await call(session, "add_from_compendium", { entries: [{ uuid: "Compendium.dnd5e.equipment24.Item.phbwepDagger0000" }] });
+  assert.match(native.text, /native/i);
+  assert.equal(writes.filter(w => w.action === "create").length, 0);
 });
-
 test("traductions Babele au format tableau (id = nom d'origine) acceptées", () => {
   const e = dnd.normalizeEntries([{ id: "Goblin", name: "Gobelin" }]);
   assert.equal(e.Goblin.name, "Gobelin");
