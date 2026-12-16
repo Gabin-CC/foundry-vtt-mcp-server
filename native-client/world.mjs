@@ -4,13 +4,15 @@
 // hook (dnd5e's combat recovery, chat cards); this module only resolves references and reports the result.
 
 const norm = value => String(value ?? "").trim().toLowerCase();
+// Babele translates names; the original (English) name stays available on the document or index entry.
+const names = d => [d.name, d.originalName, d.flags?.babele?.originalName].filter(Boolean).map(norm);
 
 function pick(collection, ref, what, { fail }) {
   if (ref === undefined || ref === null || ref === "") return null;
   const list = [...(collection?.contents ?? collection ?? [])];
   const byId = list.find(d => d.id === ref);
   if (byId) return byId;
-  const named = list.filter(d => norm(d.name) === norm(ref));
+  const named = list.filter(d => names(d).includes(norm(ref)));
   if (named.length > 1) fail(`Several ${what} are named "${ref}": use the ID`);
   if (!named.length) fail(`Unknown ${what}: ${ref}`);
   return named[0];
@@ -71,14 +73,14 @@ async function resolveTable(ref, context) {
     if (doc?.documentName !== "RollTable") context.fail(`Unknown roll table: ${ref}`);
     return doc;
   }
-  const world = game.tables.find(t => t.id === ref) ?? game.tables.filter(t => norm(t.name) === norm(ref));
+  const world = game.tables.find(t => t.id === ref) ?? game.tables.filter(t => names(t).includes(norm(ref)));
   if (world && !Array.isArray(world)) return world;
   if (world?.length === 1) return world[0];
   if (world?.length > 1) context.fail(`Several roll tables are named "${ref}": use the ID`);
   const found = [];
   for (const pack of game.packs.filter(p => p.documentName === "RollTable" && p.visible)) {
-    const index = await pack.getIndex();
-    for (const e of index) if (norm(e.name) === norm(ref)) found.push(e.uuid);
+    const index = await pack.getIndex({ fields: ["flags.babele.originalName"] });
+    for (const e of index) if (names(e).includes(norm(ref))) found.push(e.uuid);
   }
   if (found.length > 1) context.fail(`Several compendium roll tables are named "${ref}": use the UUID`);
   if (!found.length) context.fail(`Unknown roll table: ${ref}`);
