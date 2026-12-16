@@ -161,7 +161,15 @@ test("exact inventory acquisition is GM-only, preview-first, exact-source and re
     const preview=await call(f.fs,"give_loot",args);
     assert.equal(preview.simulation,true);
     assert.deepEqual(f.writes,[]);
-    const applied=await call(f.fs,"give_loot",{...args,apply:true});
+    // The write itself runs in the native client (nativeAcquire); simulate its result on the fixture actor.
+    const {acquireInventory}=await import("../src/inventory-acquisition.mjs");
+    const create=async entries=>({created:entries.map(e=>{
+      const _id=id("native"+f.actor.items.length);
+      f.actor.items.push({_id,name:source.name,type:source.type,_stats:{compendiumSource:e.uuid},
+        system:{...structuredClone(source.system),quantity:e.quantity,equipped:false,attuned:false}});
+      return {id:_id};
+    })});
+    const applied=await acquireInventory(f.fs,f.actor,args.compendium_items,{apply:true,readActor:async()=>f.actor,create});
     assert.equal(applied.simulation,false,JSON.stringify(applied));
     const i=f.actor.items.find(x=>x._id===applied.articles[0].id);
     assert.equal(i.system.quantity,2);

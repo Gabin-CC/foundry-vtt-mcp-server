@@ -2,7 +2,6 @@ import { book2024 } from "./book-sources.mjs";
 import { translateDoc } from "./dnd5e.mjs";
 import { sanitizeItemData } from "./repair.mjs";
 import { isStub, GM_ROLE } from "./access.mjs";
-import { randomId } from "./tool-context.mjs";
 import { captureActorState, sameActorState } from "./actor-progress.mjs";
 import { saveSnapshot, finalizeActorSnapshot } from "./snapshots.mjs";
 
@@ -53,23 +52,24 @@ export async function planInventoryAcquisition(fs,actor,entries) {
   return data;
 }
 
-export async function acquireInventory(fs,actor,entries,{apply=false,readActor}={}) {
+export async function acquireInventory(fs,actor,entries,{apply=false,readActor,create}={}) {
   if(typeof apply!=="boolean")throw new Error("apply must be a boolean.");
   const plan=await planInventoryAcquisition(fs,actor,entries);
   const items=plan.map(p=>({uuid:p.source,nom:p.doc.name,type:p.doc.type,quantity:p.quantity,book:p.book}));
   if(!apply)return {simulation:true,pret:true,a:actor.name,articles:items};
   const before=captureActorState(actor);
   if(!sameActorState(before,captureActorState(await readActor(actor._id))))throw new Error("Character changed during acquisition preflight.");
-  const used=new Set(before.items.map(i=>i._id));
-  for(const p of plan){let id;do{id=randomId();}while(used.has(id));used.add(id);p.doc._id=id;}
   const snapshot=await saveSnapshot(fs,"give_loot",actor.name+": exact-source inventory",
     [{action:"actor_state",type:"Actor",actor_id:actor._id,before}]);
   let finalized=false;
   try{
-    await fs.doc("create","Item",{parentUuid:"Actor."+actor._id,data:plan.map(p=>p.doc),keepId:true,modifiedTime:Date.now()});
+    // Created by Foundry and dnd5e in the headless client (fromCompendium, createWithContents), as the caller.
+    const made=await create(plan.map(p=>({uuid:p.source,quantity:p.quantity,equipped:false})));
+    const ids=(made?.created??[]).map(c=>c.id);
     const fresh=await readActor(actor._id);
-    for(const p of plan){
-      const i=fresh.items.find(i=>i._id===p.doc._id);
+    for(const [n,p] of plan.entries()){
+      const i=fresh.items.find(i=>i._id===ids[n]);
+      p.doc._id=ids[n];
       if(!i||i.type!==p.doc.type||i.system?.quantity!==p.quantity||
         i._stats?.compendiumSource!==p.source||i.system?.equipped===true||i.system?.attuned===true)
         throw new Error("Created inventory item failed post-write verification: "+p.source);
