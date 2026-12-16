@@ -359,3 +359,57 @@ export async function nativeSheetData(session, actor) {
 
 /** Test hook: proposals are kept in memory only. */
 export const _proposals = proposals;
+
+/* -------------------------------------------- */
+// World actions (combat, roll tables, cards, playlists, pause) run by Foundry's own client code
+// (native-client/world.mjs), as the calling user: Foundry decides what that user may change.
+const ref = (value, key) => value === undefined ? undefined : text(value, key, 200);
+const refs = (value, key) => {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 100) throw new Error(`${key} must be an array of at most 100 names or IDs`);
+  return value.map(v => text(v, key, 200));
+};
+const choice = (value, key, allowed, fallback) => {
+  const v = value ?? fallback;
+  if (!allowed.includes(v)) throw new Error(`${key} must be one of ${allowed.join(", ")}`);
+  return v;
+};
+
+export function validateNativeWorld(tool, a = {}) {
+  if (!isObject(a)) throw new Error("Arguments must be an object");
+  switch (tool) {
+    case "gm_combat":
+      only(a, ["action", "scene", "tokens", "combat", "which", "combatants", "mode"], tool);
+      return { action: "combat", operation: choice(a.action, "action", ["start", "status", "roll_initiative", "next", "previous", "next_round", "previous_round", "end"]),
+        scene: ref(a.scene, "scene"), tokens: refs(a.tokens, "tokens"), combat: ref(a.combat, "combat"),
+        which: a.which === undefined ? undefined : choice(a.which, "which", ["all", "npc", "listed"]), combatants: refs(a.combatants, "combatants") ?? [], mode: mode(a.mode) };
+    case "roll_table":
+      only(a, ["table", "action", "count", "chat", "mode"], tool); boolean(a, "chat");
+      if (a.count !== undefined && (!Number.isInteger(a.count) || a.count < 1 || a.count > 100)) throw new Error("count must be an integer from 1 to 100");
+      return { action: "table", table: text(a.table, "table", 300), operation: choice(a.action, "action", ["draw", "reset", "show"], "draw"),
+        count: a.count, chat: a.chat, mode: mode(a.mode) };
+    case "cards":
+      only(a, ["action", "from", "to", "number", "how", "cards", "face_down", "chat", "mode"], tool); boolean(a, "face_down", "chat");
+      if (a.number !== undefined && (!Number.isInteger(a.number) || a.number < 1 || a.number > 200)) throw new Error("number must be an integer from 1 to 200");
+      return { action: "cards", operation: choice(a.action, "action", ["list", "draw", "deal", "pass", "discard", "shuffle", "recall"]),
+        from: ref(a.from, "from"), to: refs(a.to, "to"), number: a.number, how: a.how === undefined ? undefined : choice(a.how, "how", ["top", "bottom", "random"]),
+        cards: refs(a.cards, "cards"), face_down: a.face_down, chat: a.chat, mode: mode(a.mode) };
+    case "gm_music":
+      only(a, ["action", "playlist", "sound", "volume"], tool);
+      if (a.action === "volume" && (typeof a.volume !== "number" || a.volume < 0 || a.volume > 1)) throw new Error("volume must be a number from 0 to 1");
+      return { action: "music", operation: choice(a.action, "action", ["list", "play", "stop", "stop_all", "volume"]),
+        playlist: ref(a.playlist, "playlist"), sound: ref(a.sound, "sound"), volume: a.volume };
+    case "gm_pause":
+      only(a, ["paused"], tool);
+      if (typeof a.paused !== "boolean") throw new Error("paused must be a boolean");
+      return { action: "pause", paused: a.paused };
+    default: throw new Error(`Not a native world tool: ${tool}`);
+  }
+}
+export const NATIVE_WORLD_TOOLS = new Set(["gm_combat", "roll_table", "cards", "gm_music", "gm_pause"]);
+
+export async function nativeWorld(session, tool, a) {
+  const request = validateNativeWorld(tool, a);
+  assertNativeEnabled(session);
+  return nativeOperation(session, request);
+}

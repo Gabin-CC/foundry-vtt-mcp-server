@@ -24,6 +24,7 @@ import { runWorldMisc } from "./tools/world-misc.mjs";
 import { runCharacterProgress } from "./tools/character-progress.mjs";
 import { runAdvancement } from "./tools/advancement.mjs";
 import { assertNativeEnabled } from "./native-advancement.mjs";
+import { nativeWorld, NATIVE_WORLD_TOOLS } from "./native-actions.mjs";
 import { mutationNeedsReconciliation } from "./mutation-outcome.mjs";
 import { withWorldTransaction, transactionSnapshots, markTransactionUncertain, bindOperation } from "./world-transaction.mjs";
 const handlers = new Map([
@@ -159,6 +160,8 @@ async function runTool(session, params, { rulesAudience, profile = DEFAULT_TOOL_
       if (handler) return await handler({fs,session,params,a,rulesAudience,runTool,profile,bridgeReplies});
           if (params.name.startsWith("gm_")) {
             if ((Number(fs.user?.role) || 0) < GM_ROLE) return out(message("This tool is restricted to Gamemaster or Assistant Gamemaster accounts.", "Outil réservé aux comptes MJ ou assistant MJ."));
+            // Combat, music and pause: Foundry's own client code (Combat#nextTurn, Playlist#playAll, Game#togglePause).
+            if (NATIVE_WORLD_TOOLS.has(params.name)) return out(await nativeWorld(session, params.name, a));
             return out(await handleGm(fs, params.name, a));
           }
           return out(message(`Unknown tool: ${params.name}`, `Outil inconnu : ${params.name}`));

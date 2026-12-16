@@ -3,9 +3,8 @@ import { GM_ROLE } from "../gm.mjs";
 import { assertBridgeReplyBoundary } from "../chat-privacy.mjs";
 import { message } from "../i18n.mjs";
 import { auditTranslation, searchText, findReferences } from "../corpus.mjs";
-import { handleTable, handleCards } from "../tables.mjs";
 import { resolveTarget } from "../targets.mjs";
-import { nativeApplyDamage } from "../native-actions.mjs";
+import { nativeApplyDamage, nativeWorld } from "../native-actions.mjs";
 import { listSnapshots, showSnapshot, restoreSnapshot } from "../snapshots.mjs";
 import { packsOf, packIndex } from "../pack-catalog.mjs";
 import { out, postChat } from "../tool-context.mjs";
@@ -17,8 +16,9 @@ export async function runWorldActions({ fs, session, params, a, rulesAudience, r
       const viewer = { _id: session.userId, role: session.user?.role };
       return out(await nativeApplyDamage(session, a, ref => resolveTarget(session, ref, { viewer })));
     }
-    case "roll_table": return out(await handleTable(fs, a, { postChat }));
-    case "cards": return out(await handleCards(fs, a, { postChat }));
+    // Foundry's RollTable#draw and Cards#draw/deal/pass in the headless client, as the caller.
+    case "roll_table":
+    case "cards": return out(await nativeWorld(session, params.name, a));
     case "audit_translation": return out(await auditTranslation(fs, a, { packsOf, packIndex }));
     case "search_text": return out(await searchText(fs, a, { packsOf }));
     case "find_references": return out(await findReferences(fs, a, { packsOf }));
