@@ -290,3 +290,20 @@ test("choice ownership distinguishes exact UUID, repeatability and an identifier
   const distinct=annotateChoiceOwnership({uuid:b,identifier:"synthetic"},actor);
   assert.equal(distinct.matching_identifier_owned,true);assert.equal(distinct.owned,undefined);
 });
+
+test("spellbook: SRD-only spells are left out when the class list has campaign copies", async () => {
+  const { indexVerifiedSpellOptions, srdOnlyIdentifiers, spellDiscoveryIssues } = await import("../native-client/spellbook.mjs");
+  const spell = (identifier, uuid) => ({ uuid, type: "spell", system: { identifier, level: 1 } });
+  const { candidates } = indexVerifiedSpellOptions([
+    spell("hideous-laughter", "Compendium.dnd5e.spells24.Item.a"),
+    spell("tashas-hideous-laughter", "Compendium.world.sors.Item.b"),
+    spell("sleep", "Compendium.dnd5e.spells24.Item.c"),
+    spell("sleep", "Compendium.world.sors.Item.d")
+  ]);
+  assert.deepEqual(srdOnlyIdentifiers(candidates), ["hideous-laughter"]);
+  assert.equal(candidates.get("sleep").uuid, "Compendium.world.sors.Item.d");
+  // A list made only of SRD spells (no campaign copy) keeps them all.
+  const srd = indexVerifiedSpellOptions([spell("bless", "Compendium.dnd5e.spells24.Item.e")]).candidates;
+  assert.deepEqual(srdOnlyIdentifiers(srd), []);
+  assert.match(spellDiscoveryIssues({ ambiguous: new Set(), unlinked: 0, unresolved: 0, srdOnly: ["hideous-laughter"] }).notes[0], /hideous-laughter/);
+});
