@@ -202,10 +202,10 @@ test("GM, cards and snapshot errors switch language without changing tool inputs
   const fakeFoundry = { doc: async () => [] };
   process.env.MCP_LOCALE = "en";
   assert.throws(() => validateNativeWorld("cards", { action: "fly" }), /action must be one of/);
-  await assert.rejects(handleGm(fakeFoundry, "gm_scene", { action: "activate" }), /Specify 'scene'/);
+  await assert.rejects(handleGm(fakeFoundry, "gm_show", {}), /gm_show runs through the native Foundry client/);
   await assert.rejects(showSnapshot(fakeFoundry, false, "invalid"), /Invalid snapshot ID/);
 
   process.env.MCP_LOCALE = "fr";
-  await assert.rejects(handleGm(fakeFoundry, "gm_scene", { action: "activate" }), /Préciser 'scene'/);
+  await assert.rejects(handleGm(fakeFoundry, "gm_show", { preview: true }), /Préciser 'image', 'journal' ou 'scene'/);
   await assert.rejects(showSnapshot(fakeFoundry, false, "invalid"), /Identifiant d'instantané invalide/);
 });

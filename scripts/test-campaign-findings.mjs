@@ -452,7 +452,7 @@ test("give_loot : poids en kg si l'option métrique est active (lb converties ÷
 });
 
 // ------------------------------------------------------------------ 7. mineurs
-test("gm_combat, roll_table, cards, gm_music et gm_pause : arguments validés puis exécutés par le code de Foundry", async () => {
+test("gm_combat, roll_table, cards, gm_music, gm_pause, gm_scene, gm_tile et gm_show : arguments validés puis exécutés par le code de Foundry", async () => {
   const { validateNativeWorld } = await import("../src/native-actions.mjs");
   assert.deepEqual(validateNativeWorld("gm_combat", { action: "next" }).operation, "next");
   assert.equal(validateNativeWorld("gm_combat", { action: "roll_initiative", which: "npc" }).which, "npc");
@@ -463,6 +463,18 @@ test("gm_combat, roll_table, cards, gm_music et gm_pause : arguments validés pu
   assert.throws(() => validateNativeWorld("gm_music", { action: "volume", playlist: "p", volume: 3 }), /volume/);
   assert.throws(() => validateNativeWorld("gm_pause", {}), /paused/);
   assert.equal(validateNativeWorld("roll_table", { table: "x", mode: "mj" }).mode, "gm");
+  // Scenes, tiles and "show players": Scene#activate / pullUsers, Tile creation, Journal.show / showImage.
+  assert.deepEqual(validateNativeWorld("gm_scene", { action: "activate", scene: "Atlas" }), { action: "scene", operation: "activate", scene: "Atlas", darkness: undefined });
+  assert.throws(() => validateNativeWorld("gm_scene", { action: "darkness", darkness: 2 }), /darkness/);
+  assert.equal(validateNativeWorld("gm_tile", { image: "a.webp", x: 2 }).operation, "tile");
+  assert.throws(() => validateNativeWorld("gm_tile", { image: "a.webp", width: 0 }), /width/);
+  assert.equal(validateNativeWorld("gm_show", { journal: "Lettre", users: ["A"] }).action, "show");
+  assert.throws(() => validateNativeWorld("gm_show", {}), /Specify/);
+  assert.throws(() => validateNativeWorld("gm_show", { image: "a", preview: true }), /preview/);
+  const { isNativeWorldCall } = await import("../src/native-actions.mjs");
+  assert.equal(isNativeWorldCall("gm_show", { image: "a" }), true);
+  assert.equal(isNativeWorldCall("gm_show", { image: "a", preview: true }), false);
+  assert.equal(isNativeWorldCall("gm_permissions", {}), false);
 });
 
 test("create_documents Actor : pas d'avertissement « aucune activité » pour l'acteur lui-même", async () => {
