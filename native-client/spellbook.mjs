@@ -113,7 +113,10 @@ async function planClass(actor, identifier, cls, choices) {
   const owned=new Map();
   for(const s of ordinaryClassSpells) if(ident(s)&&!owned.has(ident(s))) owned.set(ident(s),s);
   const states = CONFIG.DND5E.spellPreparationStates;
-  const accessible = [...candidates.values()].filter(e => e.system?.level >= 1 && e.system.level <= maxLevel);
+  // Spells the actor already has always prepared (subclass or feature grants, e.g. Light Domain's Daylight) are
+  // neither added again unprepared nor offered as a preparation: dnd5e already counts them as prepared for free.
+  const alwaysPrepared = new Set(actor.itemTypes.spell.filter(s => s.system.prepared === states.always?.value).map(ident).filter(Boolean));
+  const accessible = [...candidates.values()].filter(e => e.system?.level >= 1 && e.system.level <= maxLevel && !alwaysPrepared.has(ident(e)));
   const addIds = new Set();
 
   if (FULL_LIST.has(identifier)) {
