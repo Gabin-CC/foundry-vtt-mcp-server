@@ -18,8 +18,9 @@
 
 | Limitation | Why | Way out |
 | --- | --- | --- |
-| Combat management (`gm_combat`), roll tables, cards and playlists still use the MCP's own implementation | Not character mechanics; not migrated yet | `Combat`, `RollTable`, `Cards`, `Playlist` in the native client |
-| `add_from_compendium` still adds the spells of "Cast" activities itself (`cast.mjs`) | Documents written outside a client skip dnd5e's cached Cast spells | Import through the native client |
+| `add_from_compendium` refuses classes, subclasses, species, backgrounds and features with advancements on an actor | dnd5e applies them through its advancement manager | `build_actor`, `progress_actor`, `complete_actor` |
+| A new `gm_combat start` becomes the active combat (as when the GM creates an encounter in Foundry) | Native Foundry behaviour | Reactivate the previous combat in Foundry if needed |
+| Scenes, tokens, tiles, journal display and generic document tools still write documents directly | Plain document edits without system mechanics | Native client calls if a hook matters |
 | Summon and teleport activities, token transformations, and bastion orders that need more than a size and cost confirmation | They need the canvas or a choice window without a headless answer: refused explicitly | Typed decisions for their choices, the way enchant, transform and order decisions are returned |
 | Area templates are not placed by native `use_item` | Template placement needs the canvas | Targets are listed explicitly |
 | Native `use_item`: a target's saving throw is rolled only when the caller owns the target | As on dnd5e's chat card, the target's owner rolls it | The GM's own call rolls every target's save |
