@@ -99,11 +99,11 @@ AI client ──MCP──▶ MCP server (Node)                      Foundry serv
   | `gm_token` | `Actor#getTokenDocument`, `TokenDocument` updates and deletes |
   | `gm_scene`, `gm_tile` | `Scene#activate`, `Scene#pullUsers`, `Scene` update (darkness), `Tile` creation on the scene |
   | `gm_show` | `Journal.showImage`, `Journal.show`, `Scene#pullUsers` (the preview only reads) |
-  | `add_from_compendium`, `give_loot` (`compendium_items`) | `fromCompendium`, `Item5e.createWithContents`, `createScrollFromSpell`, `EnchantActivity#applyEnchantment`, dnd5e's Cast activity spells |
+  | `add_from_compendium`, `give_loot` | `fromCompendium`, `Item5e.createWithContents`, `createScrollFromSpell`, `EnchantActivity#applyEnchantment`, dnd5e's Cast activity spells; currency as an `Actor` update and descriptive items as `Item` creation |
   | `create_documents`, `update_documents`, `delete_documents` | `Document.createDocuments/updateDocuments/deleteDocuments` (system `_preCreate`/`_preUpdate` hooks) |
 
   Still written directly by the MCP, because they carry no system mechanics: chat messages (`send_chat`, loot
-  messages), `give_loot` currency and descriptive items, and the GM maintenance tools that repair data (`gm_sync_items`,
+  messages), and the GM maintenance tools that repair data (`gm_sync_items`,
   `gm_patch_items`, `gm_check_ids`, `localize_actor`).
 - **Permissions only.** What may run is decided by Foundry (the caller's session, document permissions, roles) and by
   dnd5e's validators. There is no source catalogue, certification or qualification gate.
