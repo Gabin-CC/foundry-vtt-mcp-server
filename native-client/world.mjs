@@ -184,6 +184,35 @@ async function pause(request) {
   return { status: "done", paused: Boolean(request.paused) };
 }
 
-export const WORLD_ACTIONS = { combat, table, cards, music, pause };
+// ------------------------------------------------------------------ tokens
+// Placement uses Actor#getTokenDocument (prototype token, random image, unlinked actor data, system hooks).
+async function token(request, context) {
+  const scene = request.scene ? pick(game.scenes, request.scene, "scene", context) : game.scenes.active ?? game.scenes.viewed;
+  if (!scene) context.fail("No active scene: specify 'scene'");
+  const grid = scene.grid?.size || 100;
+  const at = value => Number.isFinite(value) ? Math.round(value * grid) : undefined;
+  const view = t => ({ id: t.id, name: t.name, x: Math.round(t.x / grid), y: Math.round(t.y / grid), hidden: t.hidden, actor: t.actorId });
+  if (request.operation === "list") return { scene: scene.name, tokens: scene.tokens.map(view) };
+  if (request.operation === "place") {
+    const actor = pick(game.actors, request.actor, "actor", context);
+    if (!actor) context.fail("Specify 'actor'");
+    const doc = await actor.getTokenDocument({ x: at(request.x) ?? 0, y: at(request.y) ?? 0, hidden: Boolean(request.hidden) }, { parent: scene });
+    const [made] = await scene.createEmbeddedDocuments("Token", [doc.toObject()]);
+    if (!made) context.fail("Foundry did not create the token");
+    return { status: "placed", scene: scene.name, token: view(made) };
+  }
+  const t = pick(scene.tokens, request.token, "token", context);
+  if (!t) context.fail("Specify 'token'");
+  switch (request.operation) {
+    case "remove": await t.delete(); return { status: "removed", scene: scene.name, token: t.name };
+    case "move": await t.update({ ...(at(request.x) !== undefined ? { x: at(request.x) } : {}), ...(at(request.y) !== undefined ? { y: at(request.y) } : {}) }); break;
+    case "hide": await t.update({ hidden: true }); break;
+    case "show": await t.update({ hidden: false }); break;
+    default: context.fail(`Unknown token operation: ${request.operation}`);
+  }
+  return { status: "done", scene: scene.name, token: view(scene.tokens.get(t.id)) };
+}
+
+export const WORLD_ACTIONS = { combat, table, cards, music, pause, token };
 // Operations that only read (no write journal).
-export const WORLD_READS = { combat: ["status"], table: ["show"], cards: ["list"], music: ["list"] };
+export const WORLD_READS = { combat: ["status"], table: ["show"], cards: ["list"], music: ["list"], token: ["list"] };

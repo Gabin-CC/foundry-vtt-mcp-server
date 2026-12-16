@@ -399,6 +399,12 @@ export function validateNativeWorld(tool, a = {}) {
       if (a.action === "volume" && (typeof a.volume !== "number" || a.volume < 0 || a.volume > 1)) throw new Error("volume must be a number from 0 to 1");
       return { action: "music", operation: choice(a.action, "action", ["list", "play", "stop", "stop_all", "volume"]),
         playlist: ref(a.playlist, "playlist"), sound: ref(a.sound, "sound"), volume: a.volume };
+    case "gm_token": {
+      only(a, ["action", "scene", "actor", "token", "x", "y", "hidden"], tool); boolean(a, "hidden");
+      for (const key of ["x", "y"]) if (a[key] !== undefined && (typeof a[key] !== "number" || !Number.isFinite(a[key]) || Math.abs(a[key]) > 10000)) throw new Error(`${key} must be a grid coordinate`);
+      return { action: "token", operation: choice(a.action, "action", ["list", "place", "move", "remove", "hide", "show"]),
+        scene: ref(a.scene, "scene"), actor: ref(a.actor, "actor"), token: ref(a.token, "token"), x: a.x, y: a.y, hidden: a.hidden };
+    }
     case "gm_pause":
       only(a, ["paused"], tool);
       if (typeof a.paused !== "boolean") throw new Error("paused must be a boolean");
@@ -406,7 +412,7 @@ export function validateNativeWorld(tool, a = {}) {
     default: throw new Error(`Not a native world tool: ${tool}`);
   }
 }
-export const NATIVE_WORLD_TOOLS = new Set(["gm_combat", "roll_table", "cards", "gm_music", "gm_pause"]);
+export const NATIVE_WORLD_TOOLS = new Set(["gm_combat", "roll_table", "cards", "gm_music", "gm_pause", "gm_token"]);
 
 export async function nativeWorld(session, tool, a) {
   const request = validateNativeWorld(tool, a);

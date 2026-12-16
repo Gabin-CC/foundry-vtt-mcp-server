@@ -7,7 +7,7 @@ export function nativeRequestMayWrite(request) {
   if (request.kind !== "action") return true; // unknown contract: fail closed
   if (request.action === "sheet") return false;
   // World actions that only read (native-client/world.mjs).
-  const reads = { combat: ["status"], table: ["show"], cards: ["list"], music: ["list"] }[request.action];
+  const reads = { combat: ["status"], table: ["show"], cards: ["list"], music: ["list"], token: ["list"] }[request.action];
   if (reads?.includes(request.operation)) return false;
   if (["edit", "rest"].includes(request.action)) return request.apply !== false;
   return true; // rolls/checks also write chat or combat state
