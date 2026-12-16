@@ -405,6 +405,21 @@ export function validateNativeWorld(tool, a = {}) {
       return { action: "token", operation: choice(a.action, "action", ["list", "place", "move", "remove", "hide", "show"]),
         scene: ref(a.scene, "scene"), actor: ref(a.actor, "actor"), token: ref(a.token, "token"), x: a.x, y: a.y, hidden: a.hidden };
     }
+    case "gm_scene":
+      only(a, ["action", "scene", "darkness"], tool);
+      if (a.action === "darkness" && (typeof a.darkness !== "number" || a.darkness < 0 || a.darkness > 1)) throw new Error("darkness must be a number from 0 to 1");
+      return { action: "scene", operation: choice(a.action, "action", ["list", "activate", "pull", "darkness"]), scene: ref(a.scene, "scene"), darkness: a.darkness };
+    case "gm_tile": {
+      only(a, ["image", "scene", "x", "y", "width", "height", "hidden"], tool); boolean(a, "hidden");
+      for (const key of ["x", "y"]) if (a[key] !== undefined && (typeof a[key] !== "number" || !Number.isFinite(a[key]) || Math.abs(a[key]) > 10000)) throw new Error(`${key} must be a grid coordinate`);
+      for (const key of ["width", "height"]) if (a[key] !== undefined && (typeof a[key] !== "number" || !(a[key] > 0) || a[key] > 1000)) throw new Error(`${key} must be a positive number of grid squares`);
+      return { action: "scene", operation: "tile", image: text(a.image, "image", 1000), scene: ref(a.scene, "scene"), x: a.x, y: a.y, width: a.width, height: a.height, hidden: a.hidden };
+    }
+    case "gm_show":
+      only(a, ["image", "title", "journal", "scene", "users", "force"], tool); boolean(a, "force");
+      if (a.image === undefined && a.journal === undefined && a.scene === undefined) throw new Error("Specify 'image', 'journal', or 'scene'");
+      return { action: "show", image: a.image === undefined ? undefined : text(a.image, "image", 1000), title: a.title === undefined ? undefined : text(a.title, "title", 300),
+        journal: ref(a.journal, "journal"), scene: ref(a.scene, "scene"), users: refs(a.users, "users"), force: a.force };
     case "gm_pause":
       only(a, ["paused"], tool);
       if (typeof a.paused !== "boolean") throw new Error("paused must be a boolean");
@@ -412,7 +427,9 @@ export function validateNativeWorld(tool, a = {}) {
     default: throw new Error(`Not a native world tool: ${tool}`);
   }
 }
-export const NATIVE_WORLD_TOOLS = new Set(["gm_combat", "roll_table", "cards", "gm_music", "gm_pause", "gm_token"]);
+export const NATIVE_WORLD_TOOLS = new Set(["gm_combat", "roll_table", "cards", "gm_music", "gm_pause", "gm_token", "gm_scene", "gm_tile", "gm_show"]);
+// gm_show with preview=true only reads (access and content) and stays in src/gm.mjs.
+export const isNativeWorldCall = (tool, a = {}) => NATIVE_WORLD_TOOLS.has(tool) && !(tool === "gm_show" && a?.preview === true);
 
 export async function nativeWorld(session, tool, a) {
   const request = validateNativeWorld(tool, a);

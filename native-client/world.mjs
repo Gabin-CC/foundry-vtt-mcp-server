@@ -1,6 +1,7 @@
 // World actions run by Foundry's own client code in the headless client, as the calling user: combat turns
 // (Combat#startCombat / nextTurn / rollInitiative), roll tables (RollTable#draw), cards (Cards#draw / deal / pass),
-// playlists (Playlist#playAll / playSound) and pause (Game#togglePause). Foundry decides permissions and runs every
+// playlists (Playlist#playAll / playSound), pause (Game#togglePause), scenes (Scene#activate / pullUsers), tiles and
+// "Show Players" (Journal.show / showImage). Foundry decides permissions and runs every
 // hook (dnd5e's combat recovery, chat cards); this module only resolves references and reports the result.
 
 const norm = value => String(value ?? "").trim().toLowerCase();
@@ -215,6 +216,75 @@ async function token(request, context) {
   return { status: "done", scene: scene.name, token: view(scene.tokens.get(t.id)) };
 }
 
-export const WORLD_ACTIONS = { combat, table, cards, music, pause, token };
+// ------------------------------------------------------------------ scenes and tiles
+// Scene#activate (the scene directory's "Activate"), Scene#pullUsers (navigation "Pull users"), a Scene update for
+// darkness and a Tile created on the scene, as the Foundry client does.
+const sceneOf = (ref, context) => {
+  const scene = ref ? pick(game.scenes, ref, "scene", context) : game.scenes.active;
+  if (!scene) context.fail("No active scene: specify 'scene'");
+  return scene;
+};
+const recipients = (refs, context) => (refs ?? []).map(r => pick(game.users, r, "user", context));
+const otherUsers = () => game.users.filter(u => u.id !== game.user.id);
+
+async function scene(request, context) {
+  const { operation } = request;
+  if (operation === "list") {
+    return { active: game.scenes.active?.name ?? null,
+      scenes: game.scenes.map(s => ({ id: s.id, name: s.name, active: s.active, navigation: s.navigation })) };
+  }
+  const target = sceneOf(request.scene, context);
+  switch (operation) {
+    case "activate": await target.activate(); return { status: "done", active: game.scenes.active?.name ?? null };
+    case "pull": {
+      const users = request.users?.length ? recipients(request.users, context) : otherUsers();
+      target.pullUsers(users);
+      return { status: "done", scene: target.name, pulled: users.filter(u => u.active).map(u => u.name) };
+    }
+    case "darkness": {
+      const darknessLevel = Math.max(0, Math.min(1, Number(request.darkness)));
+      if (!Number.isFinite(darknessLevel)) context.fail("darkness must be between 0 and 1");
+      await target.update({ "environment.darknessLevel": darknessLevel });
+      return { status: "done", scene: target.name, darkness: game.scenes.get(target.id).environment.darknessLevel };
+    }
+    case "tile": {
+      const grid = target.grid?.size || 100;
+      const width = (request.width ?? 4) * grid, height = (request.height ?? request.width ?? 4) * grid;
+      const x = request.x !== undefined ? Math.round(request.x * grid) : Math.round(target.width / 2 - width / 2);
+      const y = request.y !== undefined ? Math.round(request.y * grid) : Math.round(target.height / 2 - height / 2);
+      const [tile] = await target.createEmbeddedDocuments("Tile", [{ texture: { src: request.image }, x, y, width, height, hidden: Boolean(request.hidden) }]);
+      if (!tile) context.fail("Foundry did not create the tile");
+      return { status: "placed", scene: target.name, tile: tile.id };
+    }
+    default: context.fail(`Unknown scene operation: ${operation}`);
+  }
+}
+
+// ------------------------------------------------------------------ show to players
+// Journal.showImage / Journal.show (the "Show Players" buttons) and Scene#pullUsers.
+async function show(request, context) {
+  const users = recipients(request.users, context);
+  const ids = users.map(u => u.id);
+  const shown = [];
+  if (request.image) {
+    foundry.documents.collections.Journal.showImage(request.image, { users: ids, title: request.title ?? "", showTitle: Boolean(request.title) });
+    shown.push(`image ${request.image}`);
+  }
+  if (request.journal) {
+    const doc = /^JournalEntry\./.test(request.journal) ? await fromUuid(request.journal) : pick(game.journal, request.journal, "journal", context);
+    if (!doc || !["JournalEntry", "JournalEntryPage"].includes(doc.documentName)) context.fail(`Unknown journal: ${request.journal}`);
+    await foundry.documents.collections.Journal.show(doc, { force: request.force !== false, users: ids });
+    shown.push(`journal ${doc.name}`);
+  }
+  if (request.scene) {
+    const target = pick(game.scenes, request.scene, "scene", context);
+    target.pullUsers(users.length ? users : otherUsers());
+    shown.push(`scene ${target.name}`);
+  }
+  if (!shown.length) context.fail("Specify 'image', 'journal', or 'scene'");
+  return { status: "shown", shown, recipients: users.length ? users.map(u => u.name) : "all connected players" };
+}
+
+export const WORLD_ACTIONS = { combat, table, cards, music, pause, token, scene, show };
 // Operations that only read (no write journal).
-export const WORLD_READS = { combat: ["status"], table: ["show"], cards: ["list"], music: ["list"], token: ["list"] };
+export const WORLD_READS = { combat: ["status"], table: ["show"], cards: ["list"], music: ["list"], token: ["list"], scene: ["list"] };

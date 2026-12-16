@@ -79,14 +79,6 @@ export class FoundrySession {
     return s;
   }
   get alive() { return this.socket?.connected; }
-  /** Événement socket relayé par le serveur Foundry aux autres clients (shareImage, showEntry, pause, pullToScene…). */
-  broadcast(ev, ...args) {
-    return withMutationTransport(this, "broadcast:" + ev, () => new Promise((resolve, reject) => {
-      const t = setTimeout(() => hasWorldTransaction() ? reject(new Error("Foundry broadcast acknowledgement lost")) : resolve(null), 3000);
-      try { this.socket.emit(ev, ...args, r => { clearTimeout(t); resolve(r ?? true); }); }
-      catch (error) { clearTimeout(t); reject(error); }
-    }));
-  }
   close() {
     if (this._chatSocket) {
       this._chatSocket.off("modifyDocument", this._chatOnChange);

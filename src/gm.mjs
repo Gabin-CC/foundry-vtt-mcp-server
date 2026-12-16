@@ -1,7 +1,7 @@
 /**
  * Outils de MJ (comptes MJ et assistant MJ uniquement) : scènes, musique, images, journaux, jetons, combat, pause.
- * Tout passe par les documents Foundry (modifyDocument) ou par les événements socket que le serveur Foundry relaie
- * aux joueurs connectés (shareImage, showEntry, pullToScene, pause) — les mêmes que ceux du client Foundry.
+ * Les actions de jeu (scènes, tuiles, montrer aux joueurs, musique, jetons, combat, pause) passent par le code client de
+ * Foundry (native-client/world.mjs) ; ce fichier garde les schémas, les lectures (droits, aperçu de gm_show) et la maintenance.
  */
 import { scanAndRepair } from "./repair.mjs";
 import { syncItems } from "./sync.mjs";
@@ -75,14 +75,7 @@ function byRef(list, ref, what) {
   if (!d) throw new Error(message(`${englishWhat} not found: ${ref}`, `${what} introuvable : ${ref}`));
   return d;
 }
-async function sceneOf(fs, ref) {
-  const scenes = await fs.doc("get", "Scene", { query: {} });
-  const s = ref ? byRef(scenes, ref, "Scène") : scenes.find(x => x.active);
-  if (!s) throw new Error(message("No active scene: specify 'scene'", "Aucune scène active : préciser 'scene'"));
-  return s;
-}
 const grid = s => Number(s.grid?.size) || 100;
-const now = () => Date.now();
 
 // ---------- droits de lecture ----------
 const LEVELS = { "-1": "hérité", 0: "aucun", 1: "limité", 2: "observateur", 3: "propriétaire" };
@@ -133,11 +126,6 @@ async function permissionsOf(fs, uuid, userRef) {
   return res;
 }
 
-/**
- * Nom affiché d'un combattant, comme le suivi de combat de Foundry : nom du combattant, sinon nom du jeton
- * (scène du combattant ou du combat), sinon nom de l'acteur ; _id d'acteur en dernier recours.
- */
-
 export async function handleGm(fs, name, a) {
   switch (name) {
     case "gm_check_ids": return scanAndRepair(fs, { apply: !!a.apply, packs: a.packs !== false, items: a.items !== false, actors: a.actors !== false });
@@ -157,73 +145,38 @@ export async function handleGm(fs, name, a) {
       const actor = byRef(await fs.doc("get", "Actor", { query: {} }), a.actor, "Acteur");
       return patchActor(fs, actor, { item: a.item, apply: !!a.apply });
     }
-    case "gm_scene": {
-      const scenes = await fs.doc("get", "Scene", { query: {} });
-      if (a.action === "list") return { active: scenes.find(s => s.active)?.name || null, scenes: scenes.map(s => ({ _id: s._id, nom: s.name, active: !!s.active, navigation: !!s.navigation })) };
-      const s = a.scene ? byRef(scenes, a.scene, "Scène") : scenes.find(x => x.active);
-      if (!s) throw new Error(message("Specify 'scene'", "Préciser 'scene'"));
-      if (a.action === "activate") { await fs.doc("update", "Scene", { updates: [{ _id: s._id, active: true }], modifiedTime: now() }); return message(`Active scene: ${s.name}`, `Scène active : ${s.name}`); }
-      if (a.action === "pull") {
-        const users = await fs.doc("get", "User", { query: {} });
-        for (const u of users) if (u._id !== fs.userId) await fs.broadcast("pullToScene", s._id, u._id, {});
-        return message(`Connected players moved to: ${s.name}`, `Joueurs connectés amenés sur : ${s.name}`);
-      }
-      if (a.action === "darkness") {
-        const v = Math.max(0, Math.min(1, Number(a.darkness)));
-        await fs.doc("update", "Scene", { updates: [{ _id: s._id, "environment.darknessLevel": v }], modifiedTime: now() });
-        return message(`Darkness for ${s.name}: ${v}`, `Obscurité de ${s.name} : ${v}`);
-      }
-      break;
-    }
     case "gm_show": {
-      const done = [], preview = {};
+      // Only the preview reads here; showing is done by Foundry's client code (native-client/world.mjs).
+      if (!a.preview) throw new Error(message("gm_show runs through the native Foundry client", "gm_show passe par le client Foundry natif"));
+      const preview = {};
       const users = await fs.doc("get", "User", { query: {} });
       const players = users.filter(u => u._id !== fs.userId);
       const dest = a.users?.length ? a.users.map(r => byRef(users, r, "Utilisateur")) : [];
       const destIds = dest.map(u => u._id);
       const destLabel = dest.length ? dest.map(u => u.name).join(", ") : message("all connected players", "tous les joueurs connectés");
-      if (a.image) {
-        if (a.preview) preview.image = { image: a.image, titre: a.title || null };
-        else { await fs.broadcast("shareImage", { image: a.image, title: a.title || "", users: destIds, showTitle: !!a.title }); done.push(`image ${a.image}`); }
-      }
+      if (a.image) preview.image = { image: a.image, titre: a.title || null };
       if (a.journal) {
         let uuid = a.journal;
         if (!uuid.includes(".")) { const j = byRef(await fs.doc("get", "JournalEntry", { query: {} }), a.journal, "Journal"); uuid = `JournalEntry.${j._id}`; }
-        if (a.preview) {
-          const p = await permissionsOf(fs, uuid, null);
-          const who = (dest.length ? dest : players);
-          preview.journal = { uuid, nom: p.nom, type: p.type, apercu: p.apercu, pages: p.pages?.map(x => x.nom),
-            destinataires: who.map(u => { const r = p.utilisateurs.find(x => x._id === u._id); return { nom: u.name, peut_deja_lire: r?.contenu_lisible, verra: a.force !== false ? message("all (forced)", "tout (force)") : r?.contenu_lisible ? message("all", "tout") : r?.titre_visible ? message("title only", "titre seulement") : message("nothing", "rien") }; }) };
-        } else { await fs.broadcast("showEntry", uuid, { force: a.force !== false, users: destIds }); done.push(`journal ${uuid}`); }
+        const p = await permissionsOf(fs, uuid, null);
+        const who = (dest.length ? dest : players);
+        preview.journal = { uuid, nom: p.nom, type: p.type, apercu: p.apercu, pages: p.pages?.map(x => x.nom),
+          destinataires: who.map(u => { const r = p.utilisateurs.find(x => x._id === u._id); return { nom: u.name, peut_deja_lire: r?.contenu_lisible, verra: a.force !== false ? message("all (forced)", "tout (force)") : r?.contenu_lisible ? message("all", "tout") : r?.titre_visible ? message("title only", "titre seulement") : message("nothing", "rien") }; }) };
       }
       if (a.scene) {
         const scenes = await fs.doc("get", "Scene", { query: {} });
         const sc = byRef(scenes, a.scene, "Scène");
-        if (a.preview) {
-          const tokens = await fs.doc("get", "Token", { parentUuid: `Scene.${sc._id}`, query: {} });
-          const p = await permissionsOf(fs, `Scene.${sc._id}`, null);
-          preview.scene = { _id: sc._id, nom: sc.name, active: !!sc.active, navigation: !!sc.navigation, image: sceneImage(sc), vignette: sc.thumb || null,
-            dimensions: `${sc.width}×${sc.height} px, case ${grid(sc)} px`, jetons_visibles: tokens.filter(t => !t.hidden).map(t => t.name), jetons_caches: tokens.filter(t => t.hidden).map(t => t.name),
-            notes: (sc.notes || []).length, obscurite: sc.environment?.darknessLevel ?? null,
-            droits: p.utilisateurs.filter(u => !dest.length || destIds.includes(u._id)).map(u => ({ nom: u.nom, niveau: u.niveau })) };
-        } else {
-          for (const u of (dest.length ? dest : players)) await fs.broadcast("pullToScene", sc._id, u._id, {});
-          done.push(`${message("scene", "scène")} ${sc.name}`);
-        }
+        const tokens = await fs.doc("get", "Token", { parentUuid: `Scene.${sc._id}`, query: {} });
+        const p = await permissionsOf(fs, `Scene.${sc._id}`, null);
+        preview.scene = { _id: sc._id, nom: sc.name, active: !!sc.active, navigation: !!sc.navigation, image: sceneImage(sc), vignette: sc.thumb || null,
+          dimensions: `${sc.width}×${sc.height} px, case ${grid(sc)} px`, jetons_visibles: tokens.filter(t => !t.hidden).map(t => t.name), jetons_caches: tokens.filter(t => t.hidden).map(t => t.name),
+          notes: (sc.notes || []).length, obscurite: sc.environment?.darknessLevel ?? null,
+          droits: p.utilisateurs.filter(u => !dest.length || destIds.includes(u._id)).map(u => ({ nom: u.nom, niveau: u.niveau })) };
       }
-      if (a.preview) { if (!Object.keys(preview).length) throw new Error(message("Specify 'image', 'journal', or 'scene'", "Préciser 'image', 'journal' ou 'scene'")); return { apercu: preview, destinataires: destLabel, note: message("Nothing was shared (preview).", "Rien n'a été montré (preview).") }; }
-      if (!done.length) throw new Error(message("Specify 'image', 'journal', or 'scene'", "Préciser 'image', 'journal' ou 'scene'"));
-      return message(`Shown to ${destLabel}: ${done.join(", ")}`, `Montré à ${destLabel} : ${done.join(", ")}`);
+      if (!Object.keys(preview).length) throw new Error(message("Specify 'image', 'journal', or 'scene'", "Préciser 'image', 'journal' ou 'scene'"));
+      return { apercu: preview, destinataires: destLabel, note: message("Nothing was shared (preview).", "Rien n'a été montré (preview).") };
     }
     case "gm_permissions": return permissionsOf(fs, a.uuid, a.user);
-    case "gm_tile": {
-      const s = await sceneOf(fs, a.scene); const g = grid(s);
-      const w = (Number(a.width) || 4) * g, h = (Number(a.height) || Number(a.width) || 4) * g;
-      const x = a.x != null ? Number(a.x) * g : Math.round((Number(s.width) || 4000) / 2 - w / 2);
-      const y = a.y != null ? Number(a.y) * g : Math.round((Number(s.height) || 3000) / 2 - h / 2);
-      const [t] = await fs.doc("create", "Tile", { parentUuid: `Scene.${s._id}`, data: [{ texture: { src: a.image }, x, y, width: w, height: h, hidden: !!a.hidden }], modifiedTime: now() });
-      return message(`Tile placed on ${s.name} (${t?._id})`, `Tuile posée sur ${s.name} (${t?._id})`);
-    }
   }
   throw new Error(message(`Unsupported action: ${a.action}`, `Action non prise en charge : ${a.action}`));
 }
