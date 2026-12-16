@@ -50,7 +50,8 @@ async function acquire(request, context) {
     if (entry.scroll) {
       const spell = await fromUuid(entry.scroll);
       if (spell?.type !== "spell") context.fail(`Not a spell: ${entry.scroll}`);
-      item = await Item5e.createScrollFromSpell(spell);
+      // As dnd5e's "Create Scroll" with its defaults (spell level, reference text), without the dialog.
+      item = await Item5e.createScrollFromSpell(spell, {}, { dialog: false });
       if (!item) context.fail(`dnd5e did not make a scroll from ${spell.name}`);
     } else {
       item = await sourceItem(entry, context);
