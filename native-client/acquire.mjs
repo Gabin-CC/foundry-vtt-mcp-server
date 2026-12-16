@@ -77,6 +77,8 @@ async function acquire(request, context) {
         const patched = applyPatches(own).doc ?? own;
         if (entry.quantity != null) setPath(patched, "system.quantity", entry.quantity);
         if (entry.equipped != null) setPath(patched, "system.equipped", entry.equipped);
+        // Some imported items are stored attuned; attuning is the player's action, so acquisitions can reset it.
+        if (entry.attuned != null && patched.system && "attuned" in patched.system) setPath(patched, "system.attuned", entry.attuned);
         for (const [path, value] of Object.entries(entry.overrides ?? {})) setPath(patched, path, value);
         return patched;
       } });

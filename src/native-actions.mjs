@@ -445,9 +445,10 @@ export async function nativeAcquire(session, { actorId, entries, folder }) {
     if (!!e.uuid === !!e.scroll) throw new Error("Each entry needs exactly one of uuid or scroll");
     if (e.quantity !== undefined && (!Number.isInteger(e.quantity) || e.quantity < 0 || e.quantity > 100000)) throw new Error("quantity must be a non-negative integer");
     if (e.equipped !== undefined && typeof e.equipped !== "boolean") throw new Error("equipped must be a boolean");
+    if (e.attuned !== undefined && typeof e.attuned !== "boolean") throw new Error("attuned must be a boolean");
     if (e.overrides !== undefined && !isObject(e.overrides)) throw new Error("overrides must be an object of dotted paths");
     if (e.enchant !== undefined && (!isObject(e.enchant) || typeof e.enchant.uuid !== "string")) throw new Error("enchant needs {uuid, effect}");
-    return { uuid: text(e.uuid, "uuid", 300), scroll: text(e.scroll, "scroll", 300), quantity: e.quantity, equipped: e.equipped,
+    return { uuid: text(e.uuid, "uuid", 300), scroll: text(e.scroll, "scroll", 300), quantity: e.quantity, equipped: e.equipped, attuned: e.attuned,
       overrides: e.overrides, enchant: e.enchant && { uuid: e.enchant.uuid, effect: e.enchant.effect } };
   });
   assertNativeEnabled(session);
