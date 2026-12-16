@@ -5,6 +5,8 @@ import { itemWarnings, scanAndRepair } from "../src/repair.mjs";
 import { itemDiff, syncItems } from "../src/sync.mjs";
 import { patchItems } from "../src/patchrun.mjs";
 import { handleGm } from "../src/gm.mjs";
+import { useSimulatedNativeDocuments } from "./native-documents-stub.mjs";
+useSimulatedNativeDocuments();
 
 process.env.NO_LISTEN = "1";
 const { handleTool } = await import("../src/server.mjs");

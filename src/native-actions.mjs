@@ -436,3 +436,15 @@ export async function nativeAcquire(session, { actorId, entries, folder }) {
   assertNativeEnabled(session);
   return nativeOperation(session, { action: "acquire", actorId, entries: clean, folder: text(folder, "folder", 64) });
 }
+
+/** create_documents / update_documents / delete_documents: Foundry's Document API in the headless client, as the caller. */
+// Offline tests replace the transport with a simulated native client (never used as a production fallback).
+let documentsTransport = null;
+export function setNativeDocumentsTransportForTests(transport) { documentsTransport = transport; }
+export async function nativeDocuments(session, request) {
+  if (!["create", "update", "delete"].includes(request.operation)) throw new Error("Unknown documents operation");
+  if (typeof request.type !== "string" || !/^[A-Za-z]+$/.test(request.type)) throw new Error("Invalid document type");
+  if (documentsTransport) return documentsTransport(session, request);
+  assertNativeEnabled(session);
+  return nativeOperation(session, { action: "documents", ...request });
+}

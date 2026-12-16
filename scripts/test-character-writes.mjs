@@ -6,6 +6,8 @@ import { test, after } from "node:test";
 import { mkdtemp, rm, readFile, readdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { useSimulatedNativeDocuments } from "./native-documents-stub.mjs";
+useSimulatedNativeDocuments();
 
 process.env.NO_LISTEN = "1";
 process.env.SNAPSHOT_DIR = await mkdtemp(path.join(os.tmpdir(), "foundry-character-writes-"));

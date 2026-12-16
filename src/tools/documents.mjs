@@ -1,4 +1,5 @@
 import { readDocument } from "../document-read.mjs";
+import { nativeDocuments } from "../native-actions.mjs";
 import { chatTimestamp, compareChatMessages } from "../chat-history.mjs";
 import { GM_ROLE } from "../gm.mjs";
 import { sanitizeItemData, itemWarnings, planKeepIds } from "../repair.mjs";
@@ -87,7 +88,8 @@ export async function runDocuments({ fs, session, params, a, rulesAudience, runT
       const askedIds = a.data.map(d => d?._id).filter(id => typeof id === "string" && /^[A-Za-z0-9]{16}$/.test(id));
       const taken = askedIds.length ? (await currentDocs(fs, { type: a.type, pack: a.pack, parent: a.parent }, askedIds)).map(d => d._id) : [];
       const ids = planKeepIds(a.data, taken);
-      const r = await fs.doc("create", a.type, { data: a.data, ...(ids.keepId ? { keepId: true } : {}), modifiedTime: Date.now(), render: true, renderSheet: false, ...parentOpt(a.parent, a.pack) });
+      // Created by Foundry in the headless client, as the caller (system _preCreate hooks run).
+      const r = (await nativeDocuments(session, { operation: "create", type: a.type, data: a.data, keepId: ids.keepId, parent: a.parent, pack: a.pack })).documents;
       // objets créés sans activité ni effet (typiquement écrits à la main) : proposer une source de compendium
       const warns = [];
       if (a.type === "Item" || a.type === "Actor") {
@@ -127,7 +129,7 @@ export async function runDocuments({ fs, session, params, a, rulesAudience, runT
       const snap = await saveSnapshot(fs, "update_documents", `${a.type} : ${diff.entries.map(e => e.nom || e._id).slice(0, 5).join(", ")}${diff.entries.length > 5 ? "…" : ""}`, [{ action: "update", ...o, entries: diff.entries }]);
       if (!snap) throw new Error(message("Document update aborted: no recovery snapshot was created",
         "Mise à jour des documents interrompue : aucun instantané de restauration créé"));
-      const r = await fs.doc("update", a.type, { updates: a.updates, diff: true, recursive: true, modifiedTime: Date.now(), render: true, ...parentOpt(a.parent, a.pack) });
+      const r = (await nativeDocuments(session, { operation: "update", type: a.type, updates: a.updates, parent: a.parent, pack: a.pack })).documents;
       return out({ modifies: r.length, instantane: snap, resultat: r });
     }
     case "delete_documents": {
@@ -140,7 +142,7 @@ export async function runDocuments({ fs, session, params, a, rulesAudience, runT
       const snap = await saveSnapshot(fs, "delete_documents", `suppression ${a.type} : ${docs.map(d => d.name || d._id).slice(0, 5).join(", ")}`, [{ action: "delete", ...o, docs }]);
       if (!snap) throw new Error(message("Document deletion aborted: no recovery snapshot was created",
         "Suppression des documents interrompue : aucun instantané de restauration créé"));
-      const r = await fs.doc("delete", a.type, { ids: a.ids, modifiedTime: Date.now(), render: true, ...parentOpt(a.parent, a.pack) });
+      const r = (await nativeDocuments(session, { operation: "delete", type: a.type, ids: a.ids, parent: a.parent, pack: a.pack })).ids;
       return out({ supprimes: r, instantane: snap });
     }
     default: throw new Error("Unregistered tool in documents handler");
