@@ -85,6 +85,25 @@ AI client ──MCP──▶ MCP server (Node)                      Foundry serv
   and archives it. Loading the client and previews are not writes and never create it. `operation_id` makes a call
   idempotent (an ID already used is never replayed). Online restore is disabled: `snapshots restore` is advisory
   (`dry_run: true`).
+- **What runs natively.** Every tool that changes game state calls Foundry's or dnd5e's own client code in the worker:
+
+  | Tools | Foundry / dnd5e code |
+  | --- | --- |
+  | `build_actor`, `progress_actor`, `complete_actor`, `advance`, `edit_actor` | `AdvancementManager`, advancement flows, spellcasting model, item documents |
+  | `actor_sheet`, `validate_actor`, `compare_actors` | prepared actor data |
+  | `roll`, `check`, `use_item`, `apply_damage`, `rest` | `Roll`, `Actor5e#roll*`, `Activity#use`, `Actor5e#applyDamage`, `Actor5e#shortRest/longRest` |
+  | `gm_combat` | `Combat` creation, `startCombat`, `nextTurn`/`previousTurn`, `nextRound`/`previousRound`, `rollAll`/`rollNPC`/`rollInitiative` |
+  | `roll_table` | `RollTable#drawMany`, `roll` + `toMessage` (compendium tables), `resetResults` |
+  | `cards` | `Cards#draw`, `deal`, `pass`, `shuffle`, `recall` |
+  | `gm_music`, `gm_pause` | `Playlist#playAll/playSound/stopAll/stopSound`, `Game#togglePause` |
+  | `gm_token` | `Actor#getTokenDocument`, `TokenDocument` updates and deletes |
+  | `add_from_compendium`, `give_loot` (`compendium_items`) | `fromCompendium`, `Item5e.createWithContents`, `createScrollFromSpell`, `EnchantActivity#applyEnchantment`, dnd5e's Cast activity spells |
+  | `create_documents`, `update_documents`, `delete_documents` | `Document.createDocuments/updateDocuments/deleteDocuments` (system `_preCreate`/`_preUpdate` hooks) |
+
+  Still written directly by the MCP, because they carry no system mechanics: chat messages (`send_chat`, loot
+  messages), scene activation, darkness and pull (`gm_scene`, same update as `Scene#activate`), tiles, `gm_show`,
+  `give_loot` currency and descriptive items, and the GM maintenance tools that repair data (`gm_sync_items`,
+  `gm_patch_items`, `gm_check_ids`, `localize_actor`).
 - **Permissions only.** What may run is decided by Foundry (the caller's session, document permissions, roles) and by
   dnd5e's validators. There is no source catalogue, certification or qualification gate.
 
@@ -123,8 +142,9 @@ AI client ──MCP──▶ MCP server (Node)                      Foundry serv
    (audit U8); `edit_actor` writes through dnd5e's item documents.
 4. ~~Generated native subclasses and backgrounds for the remaining Plutonium content; starting equipment in the
    native build.~~ Done (correctifs module; `build_actor` `equipment:class` / `equipment:background`).
-5. Agent instructions: remove the rules the engine now owns, the removed tools and the `engine` argument.
-6. Remaining MCP implementations outside character mechanics: imports (`add_from_compendium`, `give_loot`), roll
-   tables, cards, combat and playlists (audit §7 items 7–11).
+5. ~~Agent instructions: remove the rules the engine now owns, the removed tools and the `engine` argument.~~ Done.
+6. ~~Remaining MCP implementations outside character mechanics: imports (`add_from_compendium`, `give_loot`), roll
+   tables, cards, combat and playlists (audit §7 items 7–11).~~ Done 2026-12-16 (#266–#271), plus tokens and the
+   generic document tools.
 
 See [NATIVE_FIRST_AUDIT.md](NATIVE_FIRST_AUDIT.md) §6–§8 for the open questions, the prioritized list and its status.
