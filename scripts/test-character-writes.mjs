@@ -168,7 +168,7 @@ test("exact inventory acquisition is GM-only, preview-first, exact-source and re
     const create=async entries=>({created:entries.map(e=>{
       const _id=id("native"+f.actor.items.length);
       f.actor.items.push({_id,name:source.name,type:source.type,_stats:{compendiumSource:e.uuid},
-        system:{...structuredClone(source.system),quantity:e.quantity,equipped:false,attuned:false}});
+        system:{...structuredClone(source.system),quantity:e.quantity,equipped:e.equipped??true,attuned:e.attuned??true}});
       return {id:_id};
     })});
     const applied=await acquireInventory(f.fs,f.actor,args.compendium_items,{apply:true,readActor:async()=>f.actor,create});

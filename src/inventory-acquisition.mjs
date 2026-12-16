@@ -64,7 +64,7 @@ export async function acquireInventory(fs,actor,entries,{apply=false,readActor,c
   let finalized=false;
   try{
     // Created by Foundry and dnd5e in the headless client (fromCompendium, createWithContents), as the caller.
-    const made=await create(plan.map(p=>({uuid:p.source,quantity:p.quantity,equipped:false})));
+    const made=await create(plan.map(p=>({uuid:p.source,quantity:p.quantity,equipped:false,attuned:false})));
     const ids=(made?.created??[]).map(c=>c.id);
     const fresh=await readActor(actor._id);
     for(const [n,p] of plan.entries()){
