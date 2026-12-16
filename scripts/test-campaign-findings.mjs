@@ -7,6 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { message } from "../src/i18n.mjs";
+import { useSimulatedNativeDocuments } from "./native-documents-stub.mjs";
+useSimulatedNativeDocuments();
 
 const temporary = fsys.mkdtempSync(path.join(os.tmpdir(), "foundry-campaign-findings-"));
 process.env.SNAPSHOT_DIR = path.join(temporary, "snapshots");

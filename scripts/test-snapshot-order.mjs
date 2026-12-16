@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { useSimulatedNativeDocuments } from "./native-documents-stub.mjs";
+useSimulatedNativeDocuments();
 
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "foundry-snapshot-order-"));
 process.env.SNAPSHOT_DIR = temporary;

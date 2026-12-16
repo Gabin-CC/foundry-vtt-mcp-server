@@ -1,6 +1,7 @@
 import { observeNativeRest } from "./rest-observation.mjs";
 import { WORLD_ACTIONS } from "./world.mjs";
 import { ACQUIRE_ACTIONS } from "./acquire.mjs";
+import { DOCUMENT_ACTIONS } from "./documents.mjs";
 import { readableDocument } from "./source-ref.mjs";
 // Game actions run by dnd5e inside the headless client, with the caller's own Foundry session: the prepared-data read
 // model, rolls and checks, rests, activity use, damage application and item state (equipment, quantities, spell
@@ -827,7 +828,7 @@ async function editItems({ actorId, equipment = {}, prepared = {}, quantities = 
 
 /* -------------------------------------------- */
 
-const ACTIONS = { sheet: readSheet, roll: rollFormula, check: rollCheck, rest, use: useActivity, damage: applyDamage, edit: editItems, ...WORLD_ACTIONS, ...ACQUIRE_ACTIONS };
+const ACTIONS = { sheet: readSheet, roll: rollFormula, check: rollCheck, rest, use: useActivity, damage: applyDamage, edit: editItems, ...WORLD_ACTIONS, ...ACQUIRE_ACTIONS, ...DOCUMENT_ACTIONS };
 
 export async function runAction(request) {
   const action = Object.hasOwn(ACTIONS, request.action) ? ACTIONS[request.action] : null;
