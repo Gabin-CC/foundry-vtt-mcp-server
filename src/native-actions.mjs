@@ -145,7 +145,7 @@ export function validateNativeApply(a) {
 
 /** edit_actor: item IDs mapped to the requested state; dnd5e's own documents are updated in the worker. */
 export function validateNativeEdit(a) {
-  only(a, ["actor", "equipment", "prepared_spells", "quantities", "apply"], "edit_actor");
+  only(a, ["actor", "equipment", "attunement", "prepared_spells", "quantities", "apply"], "edit_actor");
   boolean(a, "apply");
   const map = (key, check, what) => {
     const value = a[key] ?? {};
@@ -157,10 +157,11 @@ export function validateNativeEdit(a) {
     return value;
   };
   const equipment = map("equipment", v => typeof v === "boolean", "a boolean");
+  const attunement = map("attunement", v => typeof v === "boolean", "a boolean");
   const prepared = map("prepared_spells", v => typeof v === "boolean", "a boolean");
   const quantities = map("quantities", v => Number.isInteger(v) && v >= 1 && v <= 100000, "an integer from 1 to 100000");
-  if (![equipment, prepared, quantities].some(m => Object.keys(m).length)) throw new Error("Nothing to edit: give equipment, prepared_spells or quantities");
-  return { action: "edit", equipment, prepared, quantities, apply: a.apply === true };
+  if (![equipment, attunement, prepared, quantities].some(m => Object.keys(m).length)) throw new Error("Nothing to edit: give equipment, attunement, prepared_spells or quantities");
+  return { action: "edit", equipment, attunement, prepared, quantities, apply: a.apply === true };
 }
 
 export function validateNativeSheet(a) {
