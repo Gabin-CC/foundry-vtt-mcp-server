@@ -173,10 +173,11 @@ export const TOOL_DEFINITIONS = [
       hp: { type: "string", enum: ["avg", "max"], description: "Points de vie des étapes que la source (choices_from) n'a pas enregistrées" },
       apply: { type: "boolean", default: false, description: "Écrire uniquement une fois toutes les décisions données" }
     } } },
-  { name: "edit_actor", description: "Modifie l’équipement porté, les quantités d’inventaire et la préparation des sorts d'un personnage par les documents d'objet de dnd5e (client natif). Aperçu par défaut sur un clone en mémoire avec les décomptes de sorts préparés de dnd5e ; une préparation au-delà du maximum de dnd5e est refusée ; les sorts toujours préparés sont immuables ; seuls les MJ augmentent une quantité. apply=true écrit avec instantané.",
+  { name: "edit_actor", description: "Modifie l’équipement porté, l'harmonisation, les quantités d’inventaire et la préparation des sorts d'un personnage par les documents d'objet de dnd5e (client natif). Aperçu par défaut sur un clone en mémoire avec les décomptes de sorts préparés de dnd5e ; une préparation au-delà du maximum de dnd5e est refusée ; les sorts toujours préparés sont immuables ; seuls les MJ augmentent une quantité. apply=true écrit avec instantané.",
     inputSchema: { type: "object", required: ["actor"], properties: {
       actor: { type: "string", description: "Nom ou identifiant du personnage existant" },
       equipment: { type: "object", description: "Objet possédé par _id vers true=porter / false=retirer", additionalProperties: { type: "boolean" } },
+      attunement: { type: "object", description: "Objet magique possédé par _id vers true=s'harmoniser / false=rompre l'harmonisation (objets qui la requièrent ; limite de dnd5e respectée)", additionalProperties: { type: "boolean" } },
       prepared_spells: { type: "object", description: "Sort possédé par _id vers true=préparer / false=ne plus préparer (méthodes d'incantation qui préparent)", additionalProperties: { type: "boolean" } },
       quantities: { type: "object", description: "Quantité entière positive par identifiant d’objet possédé ; seuls les MJ peuvent augmenter le stock", additionalProperties: { type: "integer", minimum: 1 } },
       apply: { type: "boolean", default: false, description: "false par défaut : aperçu ; true : appliquer avec instantané" }

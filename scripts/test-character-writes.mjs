@@ -110,12 +110,14 @@ test("character and game-action tools fail explicitly without the native client,
 
 test("edit_actor arguments: owned item IDs, typed values, something to change", () => {
   assert.deepEqual(validateNativeEdit({ actor: "a", equipment: { [SHIELD]: false }, quantities: { [SWORD]: 2 }, apply: true }),
-    { action: "edit", equipment: { [SHIELD]: false }, prepared: {}, quantities: { [SWORD]: 2 }, apply: true });
+    { action: "edit", equipment: { [SHIELD]: false }, attunement: {}, prepared: {}, quantities: { [SWORD]: 2 }, apply: true });
+  assert.deepEqual(validateNativeEdit({ actor: "a", attunement: { [SWORD]: true } }).attunement, { [SWORD]: true });
   assert.equal(validateNativeEdit({ actor: "a", prepared_spells: { [BLESS]: true } }).apply, false);
   for (const [args, error] of [
     [{ actor: "a" }, /Nothing to edit/],
     [{ actor: "a", equipment: { "../x": true } }, /not an item ID/],
     [{ actor: "a", equipment: { [SHIELD]: "yes" } }, /must be a boolean/],
+    [{ actor: "a", attunement: { [SWORD]: 1 } }, /must be a boolean/],
     [{ actor: "a", prepared_spells: [BLESS] }, /must map/],
     [{ actor: "a", quantities: { [SWORD]: 0 } }, /integer from 1/],
     [{ actor: "a", quantities: { [SWORD]: 1.5 } }, /integer from 1/],

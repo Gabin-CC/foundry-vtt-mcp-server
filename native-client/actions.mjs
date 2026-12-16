@@ -773,7 +773,7 @@ export function assertNativeEditBasis({runtime,actor,principal,observed}) {
   }
 }
 
-async function editItems({ actorId, equipment = {}, prepared = {}, quantities = {}, apply = false }, { fail }) {
+async function editItems({ actorId, equipment = {}, attunement = {}, prepared = {}, quantities = {}, apply = false }, { fail }) {
   const actor = ownedActor(actorId);
   const principal={id:game.user.id,role:game.user.role,isGM:game.user.isGM};
   const updates = new Map(), changes = [], observed=[];
@@ -791,6 +791,13 @@ async function editItems({ actorId, equipment = {}, prepared = {}, quantities = 
     if (!("equipped" in (item.system ?? {}))) fail(`${item.name} cannot be equipped`);
     observe(item,"equipped");
     set(item, "equipped", Boolean(item.system.equipped), on);
+  }
+  // Attunement (the sheet's attune toggle): only items that require it; dnd5e's limit is checked on the clone below.
+  for (const [id, on] of Object.entries(attunement)) {
+    const item = get(id);
+    if (!("attuned" in (item.system ?? {})) || !item.system.attunement) fail(`${item.name} does not require attunement`);
+    observe(item,"attuned");
+    set(item, "attuned", Boolean(item.system.attuned), on);
   }
   for (const [id, quantity] of Object.entries(quantities)) {
     const item = get(id);
@@ -820,6 +827,8 @@ async function editItems({ actorId, equipment = {}, prepared = {}, quantities = 
   const before = preparationOf(actor), after = preparationOf(clone);
   const over = after.filter(c => c.max !== null && c.prepared > c.max && c.prepared > (before.find(b => b.class === c.class)?.prepared ?? 0));
   if (over.length) fail(`More spells prepared than dnd5e's maximum: ${over.map(c => `${c.class} ${c.prepared}/${c.max}`).join(", ")}`);
+  const tuned = clone.system.attributes?.attunement, tunedBefore = actor.system.attributes?.attunement?.value ?? 0;
+  if (tuned && Number.isFinite(tuned.max) && tuned.value > tuned.max && tuned.value > tunedBefore) fail(`More attuned items than dnd5e's maximum: ${tuned.value}/${tuned.max}`);
   if (!apply) return { status: "preview", changes, preparation: after };
   assertBasis();
   await actor.updateEmbeddedDocuments("Item", list);
