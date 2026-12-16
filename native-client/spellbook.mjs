@@ -6,7 +6,8 @@ import {nativeSpellClassFacts} from "./spell-classes.mjs";
 // spells) are returned as `decision_required`, never filled in.
 //
 // MCP inventory policy, not a rest rule: FULL_LIST imports the list unprepared.
-// Copies sharing an identifier are ranked (correctifs > world > other > dnd5e); equal rank stays ambiguous.
+// Copies sharing an identifier are ranked (correctifs > world > other > dnd5e); equal rank stays ambiguous. SRD-only
+// spells are left out of lists that have campaign copies (srdOnlyIdentifiers).
 import { installAdvancementDriver } from "./advancement-driver.mjs";
 import { spellbookRecoverySuggestion, recoverySource } from "./recovery.mjs";
 
@@ -50,13 +51,26 @@ export async function collectSpellSourceOptions(list,{runtime=globalThis.game}={
     admitted.push(source);
   }
   const {candidates,ambiguous}=indexVerifiedSpellOptions(admitted);
-  const unlinked=[...ids].filter(id=>!candidates.has(id)&&!ambiguous.has(id)).length;
-  return {candidates,ambiguous,unlinked,unresolved};
+  const srdOnly=srdOnlyIdentifiers(candidates);
+  for(const id of srdOnly)candidates.delete(id);
+  const unlinked=[...ids].filter(id=>!candidates.has(id)&&!ambiguous.has(id)&&!srdOnly.includes(id)).length;
+  return {candidates,ambiguous,unlinked,unresolved,srdOnly};
+}
+
+// dnd5e registers its SRD class lists in its own init hook and has no way to withdraw them; the correctifs module's
+// lists add the campaign's books (Plutonium imports). The SRD renamed some book spells (e.g. "Hideous Laughter" for
+// "Tasha's Hideous Laughter"), so the merged list holds both under different identifiers. When a list has campaign
+// copies, a spell found only in the system's SRD pack is left out: the campaign's book copy is already offered.
+export function srdOnlyIdentifiers(candidates){
+  const entries=[...candidates.entries()];
+  if(!entries.some(([,e])=>spellRank(e.uuid)<3))return [];
+  return entries.filter(([,e])=>spellRank(e.uuid)===3).map(([id])=>id);
 }
 
 // Discovery gaps are reported as notes; they never block the options that resolved.
-export function spellDiscoveryIssues({ambiguous,unlinked,unresolved}){
+export function spellDiscoveryIssues({ambiguous,unlinked,unresolved,srdOnly=[]}){
   const notes=[];
+  if(srdOnly.length)notes.push(`${srdOnly.length} spell(s) found only in dnd5e's SRD pack left out: the campaign list offers the book copies (${srdOnly.join(", ")})`);
   if(ambiguous.size)notes.push(`${ambiguous.size} spell identifier(s) have several different documents in the native list; left out`);
   if(unlinked)notes.push(`${unlinked} spell identifier(s) of the native list have no readable document`);
   if(unresolved)notes.push(`${unresolved} native list reference(s) could not be resolved for this user`);
