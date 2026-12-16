@@ -224,27 +224,6 @@ export async function handleGm(fs, name, a) {
       const [t] = await fs.doc("create", "Tile", { parentUuid: `Scene.${s._id}`, data: [{ texture: { src: a.image }, x, y, width: w, height: h, hidden: !!a.hidden }], modifiedTime: now() });
       return message(`Tile placed on ${s.name} (${t?._id})`, `Tuile posée sur ${s.name} (${t?._id})`);
     }
-    case "gm_token": {
-      const s = await sceneOf(fs, a.scene); const g = grid(s);
-      const tokens = await fs.doc("get", "Token", { parentUuid: `Scene.${s._id}`, query: {} });
-      if (a.action === "list") return tokens.map(t => ({ _id: t._id, nom: t.name, x: Math.round(t.x / g), y: Math.round(t.y / g), cache: !!t.hidden, actor: t.actorId }));
-      if (a.action === "place") {
-        const actors = await fs.doc("get", "Actor", { query: {} });
-        const act = byRef(actors, a.actor, "Acteur");
-        const pt = structuredClone(act.prototypeToken || {});
-        const data = { ...pt, actorId: act._id, name: pt.name || act.name, x: (Number(a.x) || 0) * g, y: (Number(a.y) || 0) * g, hidden: !!a.hidden };
-        const [t] = await fs.doc("create", "Token", { parentUuid: `Scene.${s._id}`, data: [data], modifiedTime: now() });
-        return message(`Token for ${act.name} placed on ${s.name} (${t?._id})`, `Jeton de ${act.name} posé sur ${s.name} (${t?._id})`);
-      }
-      const t = byRef(tokens, a.token, "Jeton");
-      if (a.action === "remove") { await fs.doc("delete", "Token", { parentUuid: `Scene.${s._id}`, ids: [t._id], modifiedTime: now() }); return message(`Token removed: ${t.name}`, `Jeton retiré : ${t.name}`); }
-      const upd = { _id: t._id };
-      if (a.action === "move") { if (a.x != null) upd.x = Number(a.x) * g; if (a.y != null) upd.y = Number(a.y) * g; }
-      if (a.action === "hide") upd.hidden = true;
-      if (a.action === "show") upd.hidden = false;
-      await fs.doc("update", "Token", { parentUuid: `Scene.${s._id}`, updates: [upd], modifiedTime: now() });
-      return message(`Token ${t.name}: ${a.action}`, `Jeton ${t.name} : ${a.action}`);
-    }
   }
   throw new Error(message(`Unsupported action: ${a.action}`, `Action non prise en charge : ${a.action}`));
 }
