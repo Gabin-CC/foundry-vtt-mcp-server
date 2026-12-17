@@ -171,7 +171,7 @@ const SPECIAL_FIELDS = {
   advance: { level: "With item: target class level, exactly the next level (2–20).",
     apply: "Default false: preview on an in-memory clone without writes. True: commit with a recovery snapshot." },
   complete_actor: { actor: "Existing character name or ID.",
-    choices: "Decisions spellbook:<class>:cantrips / :prepared / :spellbook (arrays of spell identifiers); they belong to the player.",
+    choices: "Decisions spellbook:<class>:cantrips / :prepared / :spellbook (arrays of spell identifiers); spellbook:wizard:copy = Wizard spells copied into the spellbook (found in play; 50 GP and 2 hours per level, reported, never debited). They belong to the player.",
     choices_from: "Distinct readable source actor; its spells of the same class answer spellbook decisions when they designate exactly the requested count.",
     apply: "Default false: preview only. True: apply with a recovery snapshot (no online restore)." },
   progress_actor: { actor: "Existing character name or ID.",

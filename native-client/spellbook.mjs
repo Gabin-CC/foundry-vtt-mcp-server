@@ -13,6 +13,7 @@ import { spellbookRecoverySuggestion, recoverySource } from "./recovery.mjs";
 
 const FULL_LIST = new Set(["cleric", "druid", "paladin", "ranger"]);
 const ident = entry => entry.system?.identifier;
+export const COPY_KEY = "spellbook:wizard:copy";
 const brief = entry => ({ identifier: ident(entry), name: entry.name, level: entry.system?.level, uuid: entry.uuid });
 
 const spellRank=uuid=>uuid.startsWith("Compendium.correctifs-dnd5e-2024.")?0:uuid.startsWith("Compendium.world.")?1:uuid.startsWith("Compendium.dnd5e.")?3:2;
@@ -96,6 +97,28 @@ export function exactSpellDecision(plan, decision, picked) {
   }
   return picked.map(id=>options.find(o=>o.identifier===id));
 }
+/**
+ * Wizard spells copied into the spellbook (PHB 2024, Wizard "Expanding and Replacing a Spellbook"): any Wizard spell of
+ * a level the Wizard can prepare, for 2 hours and 50 GP per spell level. Which spells were found in play is the
+ * player's decision; the cost is reported, never debited (the copy may be past history).
+ * accessible: class-list spells of levels 1..maxLevel; taken(id): already in the book, planned or always prepared.
+ */
+export function spellbookCopies(wanted, { accessible, taken, maxLevel }) {
+  if (!Array.isArray(wanted) || !wanted.length || wanted.some(x => typeof x !== "string" || !x) || new Set(wanted).size !== wanted.length)
+    return { copied: [], errors: [`${COPY_KEY}: a list of distinct spell identifiers`] };
+  const pool = new Map(accessible.map(e => [ident(e), e]));
+  const copied = [], errors = [];
+  for (const id of wanted) {
+    if (taken(id)) { errors.push(`${COPY_KEY}: ${id} is already in the spellbook or always prepared`); continue; }
+    const e = pool.get(id);
+    if (!e) { errors.push(`${COPY_KEY}: ${id} is not a Wizard spell of a level this Wizard can prepare (1-${maxLevel})`); continue; }
+    copied.push(brief(e));
+  }
+  const gp = copied.reduce((sum, s) => sum + 50 * s.level, 0), hours = copied.reduce((sum, s) => sum + 2 * s.level, 0);
+  return { copied, errors, note: `Copied into the spellbook (PHB 2024: 2 hours and 50 GP per spell level, not debited): `
+    + `${copied.map(s => `${s.name} (${s.level})`).join(", ")}; ${gp} GP, ${hours} hours.` };
+}
+
 async function planClass(actor, identifier, cls, choices) {
   // dnd5e's own view of the class's spellcasting (Item5e#spellcasting): the subclass's when the subclass casts
   // (Eldritch Knight, Arcane Trickster). Its spell list and cantrip scale are then the subclass's.
@@ -148,6 +171,13 @@ async function planClass(actor, identifier, cls, choices) {
       const selected = exactSpellDecision(plan,{key,kind:"spellbook",class:identifier,count:target-current,size:current,target,options},choices[key]);
       if (!selected) return plan;
       for (const e of selected) {plan.add.push(e);addIds.add(e.identifier);}
+    }
+    // Spells copied into the spellbook beyond the level-up ones (spellbookCopies).
+    if (choices[COPY_KEY] !== undefined) {
+      const { copied, errors, note } = spellbookCopies(choices[COPY_KEY], { accessible, taken: id => owned.has(id) || addIds.has(id) || alwaysPrepared.has(id), maxLevel });
+      if (errors.length) { plan.errors.push(...errors); return plan; }
+      for (const b of copied) { plan.add.push(b); addIds.add(b.identifier); }
+      plan.notes.push(note);
     }
   }
 
@@ -202,7 +232,7 @@ export async function spellbookFor(actor, choices = {}, apply = false, record = 
   if (actor.type !== "character") throw new Error("The native spellbook applies to characters");
   await installAdvancementDriver();   // waits for dnd5e's registries (spell lists) to be ready
   const known = new Set(Object.entries(actor.spellcastingClasses).map(([id]) => `spellbook:${id}:`));
-  const stray = Object.keys(choices).filter(k => ![...known].some(prefix => k.startsWith(prefix)) || !/:(cantrips|prepared|spellbook)$/.test(k));
+  const stray = Object.keys(choices).filter(k => ![...known].some(prefix => k.startsWith(prefix)) || !(/:(cantrips|prepared|spellbook)$/.test(k) || k === COPY_KEY));
   if (stray.length) return { status: "invalid_decision", errors: [`Unknown decision key(s): ${stray.join(", ")}`] };
 
   const planAll = async current => {
