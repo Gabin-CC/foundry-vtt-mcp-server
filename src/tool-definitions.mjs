@@ -189,7 +189,7 @@ export const TOOL_DEFINITIONS = [
   { name: "complete_actor", description: "Complète le grimoire de classe d'un personnage avec les données de dnd5e (moteur natif) : listes de sorts enregistrées, niveaux de sort accessibles, formule et décompte des sorts préparés, Magie de pacte, grimoire de Magicien ; Clerc, Druide, Paladin et Rôdeur reçoivent toute leur liste en non préparé. Les choix du joueur sont demandés (decision_required), jamais inventés. Aperçu par défaut ; apply=true écrit avec instantané.",
     inputSchema: { type: "object", required: ["actor"], properties: {
       actor: { type: "string", description: "Nom ou identifiant de la fiche" },
-      choices: { type: "object", description: "Décisions spellbook:<classe>:cantrips / :prepared / :spellbook (listes d'identifiants de sorts)" },
+      choices: { type: "object", description: "Décisions spellbook:<classe>:cantrips / :prepared / :spellbook (listes d'identifiants de sorts) ; spellbook:wizard:copy = sorts de Magicien copiés dans le grimoire (trouvés en jeu ; 50 po et 2 h par niveau, signalés, jamais débités)" },
       choices_from: { type: "string", description: "Acteur source lisible et distinct ; ses sorts de la même classe répondent aux décisions de grimoire lorsqu'ils en désignent exactement le nombre demandé." },
       apply: { type: "boolean", default: false, description: "false : aperçu ; true : appliquer avec instantané" }
     } } },

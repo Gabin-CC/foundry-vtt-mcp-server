@@ -334,3 +334,18 @@ test("a 2014 option is offered only when no 2024 option of the same type and nam
   assert.equal(sameNameKey("Tasha’s Hideous-Laughter"), sameNameKey("tashas hideous laughter"));
   assert.equal(sameNameKey("Élan"), "elan");
 });
+
+test("wizard spellbook copies: class-list spells of a preparable level, distinct, reported cost never debited", async () => {
+  const { spellbookCopies, COPY_KEY } = await import("../native-client/spellbook.mjs");
+  const spell = (identifier, level) => ({ uuid: `Compendium.world.sors.Item.${identifier}`, name: identifier, system: { identifier, level } });
+  const accessible = [spell("shadow-blade", 2), spell("scatter", 6), spell("fireball", 3)];
+  const taken = id => id === "fireball";
+  const ok = spellbookCopies(["shadow-blade", "scatter"], { accessible, taken, maxLevel: 6 });
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(ok.copied.map(s => s.uuid), ["Compendium.world.sors.Item.shadow-blade", "Compendium.world.sors.Item.scatter"]);
+  assert.match(ok.note, /400 GP, 16 hours/);
+  assert.match(spellbookCopies(["fireball"], { accessible, taken, maxLevel: 6 }).errors[0], /already in the spellbook/);
+  assert.match(spellbookCopies(["wish"], { accessible, taken, maxLevel: 6 }).errors[0], /not a Wizard spell of a level this Wizard can prepare \(1-6\)/);
+  for (const bad of [[], ["scatter", "scatter"], "scatter", [3]])
+    assert.match(spellbookCopies(bad, { accessible, taken, maxLevel: 6 }).errors[0], new RegExp(`${COPY_KEY}: a list of distinct`));
+});
