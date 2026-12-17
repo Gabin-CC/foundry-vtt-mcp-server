@@ -95,6 +95,9 @@ export async function bootFoundryClient({ url, session, userId, skipPackages = [
     babele?.close();
   }
   if (!userId || globalThis.game.user.id !== userId) throw new Error("Foundry client identity mismatch");
+  // A lost server connection ends this client: Foundry's own reconnection reuses a session the restarted server no
+  // longer knows, and the client then waits forever. The worker exits (onFatal) and the next request boots a new one.
+  globalThis.game.socket?.on?.("disconnect", reason => onFatal(new Error("Foundry connection lost: " + reason), "socket_disconnect"));
   metrics.ready = performance.now() - metrics.start;
   metrics.babele = Boolean(babele);
   metrics.loadedModules = [...new Set(loaded.flatMap(src => /^\/modules\/([^/]+)\//.exec(src)?.[1] ?? []))].sort();
