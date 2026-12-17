@@ -9,6 +9,7 @@ import {inspectNativeTrait,previewNativeTrait,installNativeTraitReplay} from "./
 //   check these, and some apply methods silently clamp: an invalid decision is refused, never adjusted.
 // - "dnd5e.preAdvancementManagerComplete" gives the exact native change set; returning false makes it a preview.
 
+import { withoutReplacedOlder } from "./same-name.mjs";
 import { replacementOptions, beginReplacement, finishReplacement, completeReplacement } from "./advancement-replacements.mjs";
 
 const sessions = new Set();
@@ -389,9 +390,11 @@ export function exactBrowserEntries(found) {
 // (the one that grants natively, then the corrected one): Plutonium's importer-only duplicates are not offered.
 // Spells found only in dnd5e's SRD pack are not offered next to campaign spells: the SRD renamed some book spells
 // (e.g. "Hideous Laughter" for "Tasha's Hideous Laughter"), whose book copy is already offered under its own identifier.
+// A 2014 entry is offered only when no 2024 entry of the same type and name is (PHB 2024 p. 5, see same-name.mjs).
 export async function offeredEntries(found, grants = grantsNatively) {
   const unique = [...new Map(found.filter(e=>typeof e.uuid==="string" && e.uuid).map(e=>[e.uuid,e])).values()];
-  const kept = (await preferredEntries(unique, grants)).kept;
+  const kept = withoutReplacedOlder((await preferredEntries(unique, grants)).kept,
+    { nameOf: e => e.system?.identifier || e.name }).kept;
   const srd = e => e.type === "spell" && e.uuid.startsWith("Compendium.dnd5e.");
   const campaignSpells = kept.some(e => e.type === "spell" && !srd(e));
   return (campaignSpells ? kept.filter(e => !srd(e)) : kept).map(entry);

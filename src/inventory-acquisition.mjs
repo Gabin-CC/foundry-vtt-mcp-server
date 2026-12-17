@@ -1,4 +1,6 @@
 import { book2024 } from "./book-sources.mjs";
+import { packsOf, packIndex } from "./pack-catalog.mjs";
+import { withoutReplacedOlder } from "../native-client/same-name.mjs";
 import { translateDoc } from "./dnd5e.mjs";
 import { sanitizeItemData } from "./repair.mjs";
 import { isStub, GM_ROLE } from "./access.mjs";
@@ -13,6 +15,21 @@ const plain=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 // No fallback to a different compendium, no arbitrary overrides, no
 // class/feat/spell grants. Metadata is book evidence, not a copyright or
 // content-integrity attestation. The GM still authorizes the acquisition.
+// A 2014 item is acquired only when no 2024 inventory item has the same name (PHB 2024 p. 5): the 2024
+// version replaces it. Every installed Item pack is searched by untranslated name; a hit is a refusal, never a swap.
+async function olderEvidence(fs,raw){
+  const candidates=[raw];
+  for(const p of (await packsOf(fs)).filter(p=>p.type==="Item"))
+    for(const e of await packIndex(fs,p))
+      if(GEAR.has(e.type)&&e.system?.source?.rules==="2024")candidates.push({...e,uuid:`Compendium.${p.id}.Item.${e._id}`});
+  const {replaced}=withoutReplacedOlder(candidates,{kindOf:()=>"gear"});
+  const by=replaced.find(r=>r.entry===raw)?.by;
+  if(by)return {ok:false,reason:`the 2024 item ${by.uuid} of the same name replaces this 2014 item (PHB 2024 p. 5)`};
+  const book=String(raw.system.source.book??"").trim();
+  if(!book)return {ok:false,reason:"the 2014 item names no source book"};
+  return {ok:true,book:`${book} (2014, no 2024 version)`};
+}
+
 export async function planInventoryAcquisition(fs,actor,entries) {
   if(Number(fs.user?.role)<GM_ROLE)throw new Error("Inventory acquisitions require a GM.");
   if(actor?.type!=="character")throw new Error("Inventory acquisition requires an existing character.");
@@ -29,10 +46,11 @@ export async function planInventoryAcquisition(fs,actor,entries) {
     const [,pack,id]=m;
     if(!packs.some(p=>p.id===pack&&p.type==="Item"))throw new Error("Exact source pack is unavailable.");
     const raw=(await fs.doc("get","Item",{pack,query:{_id:id}})).find(d=>d._id===id);
-    if(!raw||isStub(raw)||!GEAR.has(raw.type)||!plain(raw.system)||raw.system.source?.rules!=="2024")
-      throw new Error("Exact source is not an accessible D&D 2024 inventory item.");
-    const evidence=publisher(pack)?{ok:true,book:"2024 publisher pack"}:book2024(raw);
-    if(!evidence.ok)throw new Error("Source book is unverified: "+evidence.reason);
+    if(!raw||isStub(raw)||!GEAR.has(raw.type)||!plain(raw.system)||!["2014","2024"].includes(raw.system.source?.rules))
+      throw new Error("Exact source is not an accessible D&D inventory item declaring its rules edition.");
+    const evidence=raw.system.source.rules==="2014"?await olderEvidence(fs,raw)
+      :publisher(pack)?{ok:true,book:"2024 publisher pack"}:book2024(raw);
+    if(!evidence.ok)throw new Error("Source refused: "+evidence.reason);
     if(["container","backpack"].includes(raw.type)&&quantity!==1)
       throw new Error("Acquire containers individually.");
     if((raw.items||[]).length||Object.keys(raw.system.advancement||{}).length)

@@ -148,6 +148,29 @@ test("a native commit is wrapped in recovery evidence; online restore is refused
   assert.equal(preview.snapshot, undefined);
 });
 
+test("a 2014 inventory item is acquired only when no 2024 item of the same name replaces it (PHB 2024 p. 5)", async () => {
+  const f=fixture();
+  const {planInventoryAcquisition}=await import("../src/inventory-acquisition.mjs");
+  const amulet={_id:id("amulet2014"),name:"Amulet of the Devout +2",type:"equipment",system:{source:{rules:"2014",book:"TCE"},quantity:1}};
+  const ring={_id:id("ring2014"),name:"Ring of Protection",type:"equipment",system:{source:{rules:"2014",book:"DMG"},quantity:1}};
+  const ring24={_id:id("ring2024"),name:"Ring-of Protection",type:"equipment",system:{source:{rules:"2024"},quantity:1}};
+  const packs={"world.objets":[amulet,ring],"dnd5e.equipment24":[ring24]};
+  f.fs.worldData=async()=>({packs:Object.keys(packs).map(pid=>({id:pid,type:"Item"}))});
+  f.fs.doc=async(action,type,opts={})=>structuredClone((packs[opts.pack]||[]).filter(d=>opts.index||d._id===opts.query?._id));
+  const oldFetch=globalThis.fetch;
+  globalThis.fetch=async()=>({ok:false});
+  try {
+    const [planned]=await planInventoryAcquisition(f.fs,f.actor,[{uuid:`Compendium.world.objets.Item.${amulet._id}`}]);
+    assert.equal(planned.book,"TCE (2014, no 2024 version)");
+    await assert.rejects(planInventoryAcquisition(f.fs,f.actor,[{uuid:`Compendium.world.objets.Item.${ring._id}`}]),
+      new RegExp(`Compendium\\.dnd5e\\.equipment24\\.Item\\.${ring24._id} of the same name replaces this 2014 item`));
+    amulet.system.source.book="";
+    await assert.rejects(planInventoryAcquisition(f.fs,f.actor,[{uuid:`Compendium.world.objets.Item.${amulet._id}`}]),/names no source book/);
+    amulet.system.source.rules="";
+    await assert.rejects(planInventoryAcquisition(f.fs,f.actor,[{uuid:`Compendium.world.objets.Item.${amulet._id}`}]),/declaring its rules edition/);
+  } finally {globalThis.fetch=oldFetch;}
+});
+
 test("exact inventory acquisition is GM-only, preview-first, exact-source and reversible", async () => {
   const f=fixture(), pack="dnd5e.equipment24", sid=id("sourceSword"), uuid=`Compendium.${pack}.Item.${sid}`;
   const source={_id:sid,name:"Sword source",type:"weapon",system:{source:{rules:"2024"},quantity:1,equipped:true,attuned:true}};

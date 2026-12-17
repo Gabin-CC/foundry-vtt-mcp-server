@@ -318,3 +318,19 @@ test("advancement choices: SRD-only spells are not offered next to campaign spel
   const srdOnly = await offeredEntries([spell("bless", "Compendium.dnd5e.spells24.Item.c")], none);
   assert.equal(srdOnly.length, 1);
 });
+
+test("a 2014 option is offered only when no 2024 option of the same type and name is (PHB 2024 p. 5)", async () => {
+  const { offeredEntries } = await import("../native-client/advancement-driver.mjs");
+  const { sameNameKey } = await import("../native-client/same-name.mjs");
+  const doc = (type, identifier, rules, uuid) => ({ uuid, name: identifier, type, system: { identifier, source: { rules } } });
+  const none = async () => false;
+  const offered = await offeredEntries([
+    doc("feat", "war-caster", "2014", "Compendium.world.dons.Item.a"), doc("feat", "war-caster", "2024", "Compendium.world.dons.Item.b"),
+    doc("feat", "fey_touched", "2014", "Compendium.world.dons.Item.c"), doc("feat", "fey-touched", "2024", "Compendium.world.dons.Item.d"),
+    doc("feat", "elven-accuracy", "2014", "Compendium.world.dons.Item.e"),
+    doc("spell", "booming-blade", "2014", "Compendium.world.sors.Item.f"), doc("feat", "booming-blade", "2024", "Compendium.world.dons.Item.g")], none);
+  assert.deepEqual(offered.map(e => e.uuid).sort(), ["Compendium.world.dons.Item.b", "Compendium.world.dons.Item.d",
+    "Compendium.world.dons.Item.e", "Compendium.world.dons.Item.g", "Compendium.world.sors.Item.f"]);
+  assert.equal(sameNameKey("Tasha’s Hideous-Laughter"), sameNameKey("tashas hideous laughter"));
+  assert.equal(sameNameKey("Élan"), "elan");
+});
