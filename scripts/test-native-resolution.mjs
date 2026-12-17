@@ -349,3 +349,14 @@ test("wizard spellbook copies: class-list spells of a preparable level, distinct
   for (const bad of [[], ["scatter", "scatter"], "scatter", [3]])
     assert.match(spellbookCopies(bad, { accessible, taken, maxLevel: 6 }).errors[0], new RegExp(`${COPY_KEY}: a list of distinct`));
 });
+
+test("native documents follow dnd5e's own premium-module redirect to its SRD pack, nothing else", async () => {
+  const { nativeRedirectMatches } = await import("../native-client/source-ref.mjs");
+  const config = { compendium: { uuidRedirects: { "Compendium.dnd-players-handbook.spells": "Compendium.dnd5e.spells24", "Compendium.other.pack": "Compendium.world.sors" } } };
+  const link = "Compendium.dnd-players-handbook.spells.Item.phbsplPrestidigi";
+  assert.equal(nativeRedirectMatches(link, { uuid: "Compendium.dnd5e.spells24.Item.phbsplPrestidigi" }, config), true);
+  assert.equal(nativeRedirectMatches(link, { uuid: "Compendium.dnd5e.spells24.Item.phbsplMistyStep0" }, config), false);
+  assert.equal(nativeRedirectMatches(link, { uuid: "Compendium.dnd5e.spells24.Item.phbsplPrestidigi" }, { compendium: { uuidRedirects: {} } }), false);
+  assert.equal(nativeRedirectMatches("Compendium.other.pack.Item.abcdefghijklmnop", { uuid: "Compendium.world.sors.Item.abcdefghijklmnop" }, config), false);
+  assert.equal(nativeRedirectMatches(link, { uuid: link }, {}), true);
+});
