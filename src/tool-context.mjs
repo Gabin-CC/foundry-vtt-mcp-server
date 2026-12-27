@@ -6,7 +6,6 @@ import { setSafePath } from "./security.mjs";
 import { isStub, limitedError } from "./access.mjs";
 const ROLES = { 0: "aucun", 1: "joueur", 2: "joueur de confiance", 3: "MJ assistant", 4: "MJ" };
 // ---------- helpers ----------
-const num0 = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const getPath = (o, p) => p ? p.split(".").reduce((a, k) => a?.[k], o) : o;
 // Réponse d'un outil : la mise en forme (et le découpage en pages si elle est trop grosse) se fait dans handleTool.
 const OUT = Symbol("out");
@@ -65,16 +64,6 @@ async function whisperFor(fs, mode) {
   if(mode==="mj")return {whisper:[...new Set([...gms,...(fs.userId?[fs.userId]:[])])]};
   return {whisper:gms,blind:true};
 }
-async function postChat(fs, { actor, flavor, content, rolls = [], mode, extra = {} }) {
-  const data = {
-    author: fs.userId, content: content ?? (rolls.length === 1 ? String(rolls[0].total) : ""),
-    speaker: actor ? { actor: actor._id, alias: actor.name, scene: null, token: null } : { alias: fs.user.name },
-    flavor, rolls: rolls.map(r => JSON.stringify(r.roll)), sound: rolls.length ? "sounds/dice.wav" : null,
-    ...(await whisperFor(fs, mode)), ...extra,
-  };
-  const [m] = await fs.doc("create", "ChatMessage", { data: [data], modifiedTime: Date.now() });
-  return m?._id;
-}
 const esc = t => String(t ?? "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 /** Surcharges (notation pointée) ; le nom du jeton suit le nom final de l'acteur s'il valait l'ancien nom. */
 function applyOverrides(d, overrides) {
@@ -107,4 +96,4 @@ const sharedRulesOnly = (fs, audience) => audience === "player" && (Number(fs.us
 const rulesOnlyTool = name => ["rules_list_sources", "rules_search", "rules_read_page", "next_page"].includes(name);
 const pageOwner = (fs, audience) => JSON.stringify([fs.world?.id ?? null, fs.userId, Number(fs.user?.role) || 0, audience === "player" ? "player" : "default"]);
 
-export { ROLES, num0, getPath, OUT, out, pick, matches, parentOpt, findActor, findItem, whisperFor, postChat, esc, applyOverrides, lootWeight, randomId, norm, setPath, sharedRulesOnly, rulesOnlyTool, pageOwner };
+export { ROLES, getPath, OUT, out, pick, matches, parentOpt, findActor, findItem, whisperFor, esc, applyOverrides, lootWeight, randomId, norm, setPath, sharedRulesOnly, rulesOnlyTool, pageOwner };

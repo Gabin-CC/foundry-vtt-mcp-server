@@ -1,3 +1,4 @@
+import { runLoot } from "./tools/loot.mjs";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { GM_ROLE, handleGm } from "./gm.mjs";
@@ -59,7 +60,7 @@ const handlers = new Map([
   ["get_compendium_entry", runCompendium],
   ["localize_actor", runCompendium],
   ["add_from_compendium", runCompendium],
-  ["give_loot", runWorldMisc],
+  ["give_loot", runLoot],
   ["upload_file", runWorldMisc],
   ["send_chat", runWorldMisc],
   ["edit_actor", runCharacterProgress],
@@ -146,30 +147,29 @@ async function handleToolLocked(fs, params, context) {
 }
 
 async function runTool(session, params, { rulesAudience, profile = DEFAULT_TOOL_PROFILE, bridgeReplies = false } = {}) {
-  // comptes non MJ : lectures filtrées selon les droits Foundry (voir access.mjs) ; `session` (non filtrée) ne sert
-  // qu'au calcul des cibles de use_item / apply_damage (CA, sauvegardes), qui ne renvoie pas les fiches des cibles.
+  // Filtered reads enforce document access. Native actions use the caller's own session.
   if (sharedRulesOnly(session, rulesAudience) && !rulesOnlyTool(params.name)) return { isError: true, content: [{ type: "text", text: "Player requests with shared GM credentials are restricted to rules lookup; use the player’s own Foundry credentials for world operations." }] };
   const fs = restrictedSession(session);
   if (!params.name.startsWith("rules_")) {
     try { await refreshUnits(fs); } catch { /* pas bloquant */ }
   }
-    const a = params.arguments || {};
-    try {
-      const handler = handlers.get(params.name);
-      if (NATIVE_TOOLS.has(params.name)) assertNativeEnabled(session);
-      if (handler) return await handler({fs,session,params,a,rulesAudience,runTool,profile,bridgeReplies});
-          if (params.name.startsWith("gm_")) {
-            if ((Number(fs.user?.role) || 0) < GM_ROLE) return out(message("This tool is restricted to Gamemaster or Assistant Gamemaster accounts.", "Outil réservé aux comptes MJ ou assistant MJ."));
-            // Combat, music, pause, tokens, scenes, tiles and "show players": Foundry's own client code.
-            if (isNativeWorldCall(params.name, a)) {
-              const { preview, ...rest } = a;
-              return out(await nativeWorld(session, params.name, params.name === "gm_show" ? rest : a));
-            }
-            return out(await handleGm(fs, params.name, a));
-          }
-          return out(message(`Unknown tool: ${params.name}`, `Outil inconnu : ${params.name}`));
-    } catch (e) {
-      return { isError: true, content: [{ type: "text", text: message(`Foundry error: ${e.message}`, `Erreur Foundry : ${e.message}`) }] };
+  const a = params.arguments || {};
+  try {
+    const handler = handlers.get(params.name);
+    if (NATIVE_TOOLS.has(params.name)) assertNativeEnabled(session);
+    if (handler) return await handler({fs,session,params,a,rulesAudience,runTool,profile,bridgeReplies});
+    if (params.name.startsWith("gm_")) {
+      if ((Number(fs.user?.role) || 0) < GM_ROLE) return out(message("This tool is restricted to Gamemaster or Assistant Gamemaster accounts.", "Outil réservé aux comptes MJ ou assistant MJ."));
+      // Combat, music, pause, tokens, scenes, tiles and "show players": Foundry's own client code.
+      if (isNativeWorldCall(params.name, a)) {
+        const { preview, ...rest } = a;
+        return out(await nativeWorld(session, params.name, params.name === "gm_show" ? rest : a));
+      }
+      return out(await handleGm(fs, params.name, a));
     }
+    return out(message(`Unknown tool: ${params.name}`, `Outil inconnu : ${params.name}`));
+  } catch (e) {
+    return { isError: true, content: [{ type: "text", text: message(`Foundry error: ${e.message}`, `Erreur Foundry : ${e.message}`) }] };
+  }
 }
 

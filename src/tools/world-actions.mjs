@@ -7,9 +7,9 @@ import { resolveTarget } from "../targets.mjs";
 import { nativeApplyDamage, nativeWorld } from "../native-actions.mjs";
 import { listSnapshots, showSnapshot, restoreSnapshot } from "../snapshots.mjs";
 import { packsOf, packIndex } from "../pack-catalog.mjs";
-import { out, postChat } from "../tool-context.mjs";
+import { out } from "../tool-context.mjs";
 
-export async function runWorldActions({ fs, session, params, a, rulesAudience, runTool, profile = "legacy", bridgeReplies = false }) {
+export async function runWorldActions({ fs, session, params, a, profile = "legacy", bridgeReplies = false }) {
   switch (params.name) {
     case "apply_damage": {
       // dnd5e's damage and effect trays (Actor5e#applyDamage) in the headless client; Foundry decides who may update each target.

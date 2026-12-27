@@ -47,15 +47,22 @@ test("unknown tool and unknown compendium responses keep their MCP content shape
   assert.equal(entry.content[0].text, message("Unknown compendium: world.missing", "Compendium inconnu : world.missing"));
 });
 
-test("loot chat is bilingual and escapes actor names without changing response keys", async () => {
+test("native loot chat is bilingual, escapes names and respects private recipients", async t => {
+  const { grantLoot } = await import("../native-client/loot.mjs");
   let chat;
-  const fs = { userId: "tester", user: { name: "GM", role: 4 }, doc: async (action, type, options) => {
-    if (action === "get" && type === "Actor") return [actor()];
-    if (action === "create" && type === "ChatMessage") { chat = options.data[0]; return [{ _id: actorId }]; }
-    return [];
-  } };
-  const result = await handleTool(fs, { name: "give_loot", arguments: { actor: actorId } });
-  assert.ok(result.content[0].text.includes("recu"));
+  const target = { ...actor(), isOwner:true, createEmbeddedDocuments: async () => [{ id:"g", name:"Gem <rare>", type:"loot", system:{quantity:1} }] };
+  const globals = { game:{ user:{isGM:true}, actors:new Map([[actorId,target]]), users:new Map([["gm",{}]]) },
+    CONFIG:{ ChatMessage:{ documentClass:{ getSpeaker: () => ({}), create: async data => { chat=data; return {id:"m"}; } } } } };
+  for (const [key,value] of Object.entries(globals)) {
+    const old=Object.getOwnPropertyDescriptor(globalThis,key);
+    t.after(()=>old ? Object.defineProperty(globalThis,key,old) : delete globalThis[key]);
+    globalThis[key]=value;
+  }
+  const result = await grantLoot({ actorId, items:[{system:{quantity:1}}], currency:{}, delivery:{whisper:["gm"]},
+    flavor:message("Loot","Butin"),verb:message("receives:","reçoit :") }, {fail:assert.fail});
+  assert.equal(result.status,"committed");
+  assert.deepEqual(chat.whisper,["gm"]);
+  assert.ok(chat.content.includes("Gem &lt;rare&gt;"));
   assert.equal(chat.flavor, message("Loot", "Butin"));
   assert.ok(chat.content.includes(message("receives:", "reçoit :")));
   assert.ok(chat.content.includes("Hero &lt;test&gt;"));

@@ -4,7 +4,7 @@ import { chatTimestamp, compareChatMessages } from "../chat-history.mjs";
 import { GM_ROLE } from "../gm.mjs";
 import { sanitizeItemData, itemWarnings, planKeepIds } from "../repair.mjs";
 import { message } from "../i18n.mjs";
-import { render, nextPage, scopeForCursor, MAX_OUT } from "../paging.mjs";
+import { nextPage, scopeForCursor, MAX_OUT } from "../paging.mjs";
 import { diffUpdates, saveSnapshot, currentDocs } from "../snapshots.mjs";
 import { currentRulesCursorScope } from "../rules-api.mjs";
 import { ROLES, out, pick, matches, parentOpt, norm, pageOwner } from "../tool-context.mjs";

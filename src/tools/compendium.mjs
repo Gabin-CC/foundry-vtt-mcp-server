@@ -3,15 +3,14 @@ import { assertCharacterWriteBoundary } from "../character-write-boundary.mjs";
 import { assertBridgeReplyBoundary } from "../chat-privacy.mjs";
 import { readDocument } from "../document-read.mjs";
 import { resolveImportEntry } from "../edition.mjs";
-import { nativeAcquire } from "../native-actions.mjs";
+import { nativeAcquire, nativeDocuments } from "../native-actions.mjs";
 import { message } from "../i18n.mjs";
-import { render } from "../paging.mjs";
 import { diffUpdates, saveSnapshot } from "../snapshots.mjs";
-import { translations, translateDoc, refreshUnits, localizeItem, actorTranslationContext, actorMetricUpdates } from "../dnd5e.mjs";
+import { translations, refreshUnits, localizeItem, actorTranslationContext, actorMetricUpdates } from "../dnd5e.mjs";
 import { packsOf, packIndex } from "../pack-catalog.mjs";
-import { out, findActor, norm } from "../tool-context.mjs";
+import { out, findActor } from "../tool-context.mjs";
 
-export async function runCompendium({ fs, session, params, a, rulesAudience, runTool, profile = "legacy", bridgeReplies = false }) {
+export async function runCompendium({ fs, session, params, a, profile = "legacy", bridgeReplies = false }) {
   switch (params.name) {
     case "list_packs": {
       const packs = (await packsOf(fs)).filter(p => !a.type || p.type === a.type);
@@ -34,7 +33,10 @@ export async function runCompendium({ fs, session, params, a, rulesAudience, run
       for (const it of items) {
         const fromActor = actorCtx?.forItem(it);
         const up = await localizeItem(it, fs, fromActor ? { entry: fromActor.entry, sourceEffects: fromActor.sourceEffects } : {});
-        if (up.__effects) { effUps.push([it._id, up.__effects]); noms.push(`${up.name || it.name} : ${up.__effects.length} effet(s)`); }
+        if (up.__effects) {
+          effUps.push([it._id, up.__effects]);
+          noms.push(`${up.name || it.name} : ${up.__effects.length} effet(s)`);
+        }
         if (Object.keys(up).length) { updates.push({ _id: it._id, ...up }); noms.push(up.name ? `${it.name} → ${up.name}` : `${it.name} (${up["system.description.value"] ? "description" : up["system.materials.value"] ? "composantes" : "unités"})`); }
       }
       const aup = actorMetricUpdates(act);
@@ -44,18 +46,16 @@ export async function runCompendium({ fs, session, params, a, rulesAudience, run
       const effDiffs = effUps.map(([iid, eu]) => [iid, diffUpdates(items.find(i => i._id === iid)?.effects || [], eu)]);
       if (a.dry_run) return out({ acteur: act.name, simulation: true, objets: itemDiff.preview, acteur_modifie: actorDiff.preview,
         effets: effDiffs.flatMap(([iid, d]) => d.preview.map(p => ({ objet: iid, ...p }))) });
-      let snap = null;
-      if (!a.dry_run) {
-        snap = await saveSnapshot(fs, "localize_actor", `traduction/unités de ${act.name}`, [
-          { action: "update", type: "Item", parent: `Actor.${act._id}`, entries: itemDiff.entries },
-          { action: "update", type: "Actor", entries: actorDiff.entries },
-          ...effDiffs.map(([iid, d]) => ({ action: "update", type: "ActiveEffect", parent: `Actor.${act._id}.Item.${iid}`, entries: d.entries }))]);
-        for (let i = 0; i < updates.length; i += 50) await fs.doc("update", "Item", { parentUuid: `Actor.${act._id}`, updates: updates.slice(i, i + 50), diff: true, recursive: true, modifiedTime: Date.now(), render: true });
-        if (Object.keys(aup).length) await fs.doc("update", "Actor", { updates: [{ _id: act._id, ...aup }], diff: true, recursive: true, modifiedTime: Date.now(), render: true });
-        for (const [iid, eu] of effUps)
-          await fs.doc("update", "ActiveEffect", { parentUuid: `Actor.${act._id}.Item.${iid}`, updates: eu, diff: true, recursive: true, modifiedTime: Date.now(), render: true });
-      }
-      return out({ acteur: act.name, objets_modifies: updates.length, effets_modifies: effUps.reduce((n, [, e]) => n + e.length, 0), acteur_modifie: Object.keys(aup), detail: noms, simulation: !!a.dry_run, instantane: snap || undefined });
+      const snap = await saveSnapshot(fs, "localize_actor", `traduction/unités de ${act.name}`, [
+        { action: "update", type: "Item", parent: `Actor.${act._id}`, entries: itemDiff.entries },
+        { action: "update", type: "Actor", entries: actorDiff.entries },
+        ...effDiffs.map(([iid, d]) => ({ action: "update", type: "ActiveEffect", parent: `Actor.${act._id}.Item.${iid}`, entries: d.entries }))]);
+      const update = (type, rows, parent) => nativeDocuments(session, { operation: "update", type, parent, updates: rows });
+      for (let i = 0; i < updates.length; i += 50)
+        await update("Item", updates.slice(i, i + 50), `Actor.${act._id}`);
+      if (Object.keys(aup).length) await update("Actor", [{ _id: act._id, ...aup }]);
+      for (const [iid, eu] of effUps) await update("ActiveEffect", eu, `Actor.${act._id}.Item.${iid}`);
+      return out({ acteur: act.name, objets_modifies: updates.length, effets_modifies: effUps.reduce((n, [, e]) => n + e.length, 0), acteur_modifie: Object.keys(aup), detail: noms, simulation: false, instantane: snap || undefined });
     }
     case "add_from_compendium": {
       // The MCP only resolves each entry to an exact document; Foundry and dnd5e create it in the headless client

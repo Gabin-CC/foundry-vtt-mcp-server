@@ -41,6 +41,7 @@ Claude (CLI / Desktop) ──HTTPS + Basic auth──▶ foundry-vtt-mcp-server 
 | `edit_actor` | Équipement porté, quantités et sorts préparés par les documents d'objet de dnd5e : simulation sur un clone, instantané de récupération |
 | `build_actor` | Construit une nouvelle fiche par le gestionnaire d'avancement de dnd5e (espèce, historique, classe, niveaux, grimoire) ; **simulation par défaut** ; `choices_from` reprend les choix d'une autre fiche |
 | `compare_actors` | Compare les données préparées par dnd5e de deux fiches (lecture seule) |
+| `give_loot` | Aperçu par défaut, pièces et objets simples compris. Seul `apply: true` applique le butin. |
 | `roll` | Jet de dés lancé par Foundry/dnd5e et posté dans le chat (`2d20kh1+5`, `8d6`, `4d6kh3`…) |
 | `check` | Test de caractéristique, sauvegarde, compétence, outil ou initiative lancé par dnd5e |
 | `use_item` | Utilise une activité avec `Activity#use` de dnd5e (consommation, emplacements, concentration, carte de chat, jets de l'activité). Avec `targets` (UUID de jetons `Scene.x.Token.y`, nom de jeton de la scène active ou `Actor.x`) : résultat par cible donné par dnd5e → **proposition** à valider |
@@ -49,7 +50,6 @@ Claude (CLI / Desktop) ──HTTPS + Basic auth──▶ foundry-vtt-mcp-server 
 | `list_packs` / `search_compendium` / `get_compendium_entry` | Compendiums, recherche en **français ou anglais** |
 | `add_from_compendium` | Ajoute sorts, objets, classe (avec niveaux et PV), espèce, historique… à un acteur, ou importe dans le monde |
 | `localize_actor` | Traduit les objets d'un acteur d'après leur compendium d'origine (comme la traduction d'acteur de Babele) et convertit pieds/livres en mètres/kg si l'option métrique de dnd5e est active |
-| `give_loot` | Pièces et objets créés à la volée |
 | `upload_file` | Envoie une image / un son (base64 ou URL HTTPS explicitement autorisée via `UPLOAD_ALLOWED_ORIGINS`) |
 | `send_chat` | Message dans le chat, au nom d'un personnage, chuchotements |
 
@@ -102,7 +102,9 @@ le client natif est désactivé** (`FOUNDRY_NATIVE_ADVANCEMENT=1` requis).
   grimoire ; aperçu sur clones en mémoire, `apply: true` crée la fiche et rejoue les mêmes décisions.
 - `complete_actor` : grimoire de classe d'après dnd5e (listes de sorts enregistrées, niveaux accessibles, formule et
   décompte des sorts préparés, Magie de pacte, grimoire de Magicien) ; Clerc, Druide, Paladin et Rôdeur reçoivent
-  toute leur liste en non préparé (règle de table du MCP).
+  toute leur liste en non préparé (politique d’inventaire). Sans échelle native `spellbook-size`,
+  le magicien confirme ses ajouts au grimoire ou indique `[]` pour aucun ajout. L’audit signale
+  que le total reste à vérifier. Le serveur ne calcule aucun coût de copie.
 - `choices_from` (sur `build_actor`, `progress_actor`, `advance`, `complete_actor`) : les choix enregistrés d'une autre
   fiche lisible répondent aux étapes qu'ils désignent, après les mêmes contrôles qu'une décision ; le reste est
   demandé. C'est la reconstruction d'une fiche (ex-`rebuild_actor`), à vérifier ensuite avec `compare_actors`.
@@ -119,19 +121,18 @@ Outils et options retirés avec l'ancien moteur : `multiclass_actor` (→ `progr
 `rebuild_actor`, `advancement_blueprint` et `replay_from` (→ `choices_from`), `migration_blueprint_2024` et
 `diagnose_2024_sources` (les choix 2014 → 2024 appartiennent au joueur ; les listes de sorts sont des données lues par
 dnd5e), `spells: "all"/"selected"` et `class_spell_list` (→ `complete_actor`), `auto_equip` et
-`skip_starting_equipment` (l'équipement de départ n'est pas encore appliqué par le moteur natif : `give_loot` puis
-`edit_actor`). Détails : [NATIVE_FIRST_MIGRATION.md](NATIVE_FIRST_MIGRATION.md).
+`skip_starting_equipment` (voir les options de départ `equipment:class` et `equipment:background`, puis `edit_actor`). Détails : [NATIVE_FIRST_MIGRATION.md](NATIVE_FIRST_MIGRATION.md).
 
 ## Limites
 
-- Les outils de personnage et les actions de jeu exigent le client natif (`FOUNDRY_NATIVE_ADVANCEMENT=1`) : sans lui, ils échouent explicitement, sans repli. Le premier appel démarre le client (≈ 15–18 s), les suivants répondent en moins d'une seconde.
+- Les outils de personnage et les actions de jeu exigent le client natif (`FOUNDRY_NATIVE_ADVANCEMENT=1`) : sans lui, ils échouent explicitement, sans repli. Le premier appel démarre le client. Le délai varie selon les modules et les compendiums.
 - Les contenus **Plutonium** sans avancements dnd5e (classes, certaines sous-classes et historiques) ne sont plus reconstruits par le MCP : ils sont refusés et se corrigent dans les données (module de correctifs). Limites détaillées : [NATIVE_FIRST_LIMITATIONS.md](NATIVE_FIRST_LIMITATIONS.md).
 - Le serveur utilise le protocole interne de Foundry (comme un navigateur), pas une API officielle : une mise à jour majeure de Foundry peut nécessiter une adaptation.
 - Les comptes Foundry **sans mot de passe** sont refusés.
 
 ## Installation
 
-Sur la machine qui héberge Foundry (Node.js ≥ 20) :
+Pour Foundry 14.371, utiliser Node.js 26.14.0 pour le serveur MCP.
 
 ```bash
 sudo useradd -r -m -d /opt/foundry-vtt-mcp-server -s /usr/sbin/nologin foundrymcp

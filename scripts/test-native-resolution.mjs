@@ -146,7 +146,13 @@ test("starting equipment selects native groups, exact quantities, wealth and nat
   await assert.rejects(prepareEquipmentDocuments(plan,{...nativeOptions,createWithContents:async([doc],{transformAll})=>{await transformAll(doc);return [{_id:"unchecked"},{_id:"unvisited"}];}}),/preparation failed/);
   const actor={items:new Map(),system:{currency:{gp:0}},canUserModify:()=>true,
     async createEmbeddedDocuments(type,rows,opt){assert.equal(type,"Item");assert.equal(opt.keepId,true);return rows.map(r=>{const i={id:r._id};this.items.set(i.id,i);return i;});},
-    async update(u){this.system.currency.gp=u["system.currency.gp"];}};
+  };
+  nativeOptions.Award = { async awardCurrency(amount, [target], { results }) {
+    assert.equal(target,actor);
+    assert.deepEqual(amount,{gp:5});
+    target.system.currency.gp=5;
+    results.set(target,{currency:{gp:5}});
+  }};
   assert.equal((await acquireStartingEquipment(actor,plan,nativeOptions)).status,"acquired");
   assert.equal(actor.system.currency.gp,5);assert.equal(actor.items.size,5);
 });
@@ -335,7 +341,7 @@ test("a 2014 option is offered only when no 2024 option of the same type and nam
   assert.equal(sameNameKey("Élan"), "elan");
 });
 
-test("wizard spellbook copies: class-list spells of a preparable level, distinct, reported cost never debited", async () => {
+test("wizard spellbook copies: class-list spells of a preparable level, distinct, no local cost calculation", async () => {
   const { spellbookCopies, COPY_KEY } = await import("../native-client/spellbook.mjs");
   const spell = (identifier, level) => ({ uuid: `Compendium.world.sors.Item.${identifier}`, name: identifier, system: { identifier, level } });
   const accessible = [spell("shadow-blade", 2), spell("scatter", 6), spell("fireball", 3)];
@@ -343,7 +349,8 @@ test("wizard spellbook copies: class-list spells of a preparable level, distinct
   const ok = spellbookCopies(["shadow-blade", "scatter"], { accessible, taken, maxLevel: 6 });
   assert.deepEqual(ok.errors, []);
   assert.deepEqual(ok.copied.map(s => s.uuid), ["Compendium.world.sors.Item.shadow-blade", "Compendium.world.sors.Item.scatter"]);
-  assert.match(ok.note, /400 GP, 16 hours/);
+  assert.match(ok.note, /No charge applied/);
+  assert.doesNotMatch(ok.note, /[0-9]/);
   assert.match(spellbookCopies(["fireball"], { accessible, taken, maxLevel: 6 }).errors[0], /already in the spellbook/);
   assert.match(spellbookCopies(["wish"], { accessible, taken, maxLevel: 6 }).errors[0], /not a Wizard spell of a level this Wizard can prepare \(1-6\)/);
   for (const bad of [[], ["scatter", "scatter"], "scatter", [3]])
@@ -359,4 +366,42 @@ test("native documents follow dnd5e's own premium-module redirect to its SRD pac
   assert.equal(nativeRedirectMatches(link, { uuid: "Compendium.dnd5e.spells24.Item.phbsplPrestidigi" }, { compendium: { uuidRedirects: {} } }), false);
   assert.equal(nativeRedirectMatches("Compendium.other.pack.Item.abcdefghijklmnop", { uuid: "Compendium.world.sors.Item.abcdefghijklmnop" }, config), false);
   assert.equal(nativeRedirectMatches(link, { uuid: link }, {}), true);
+});
+
+test("wizard book uses only a native scale or explicitly confirmed additions", async () => {
+  const { wizardBookDecision } = await import("../native-client/spellbook.mjs");
+  const plan = () => ({notes:[], required:[], errors:[], incomplete:[]});
+  const options = [{identifier:"a"}, {identifier:"b"}];
+  const base = {current: 1, options};
+  const unknown = plan();
+  assert.equal(wizardBookDecision(unknown,base), null);
+  assert.equal(unknown.required[0].count, null);
+  assert.equal(unknown.required[0].unverified, true);
+  assert.deepEqual(wizardBookDecision(plan(),{...base,picked:[]}),[]);
+  assert.deepEqual(wizardBookDecision(plan(),{...base,picked:["a"]}),[options[0]]);
+  for (const picked of [["a","a"],["c"],false]) {
+    const invalid=plan();
+    assert.equal(wizardBookDecision(invalid,{...base,picked}),null);
+    assert.ok(invalid.errors.length);
+  }
+  const native=plan(), scale={"spellbook-size":{value:3}};
+  assert.equal(wizardBookDecision(native,{...base,scale}),null);
+  assert.equal(native.required[0].count,2);
+  assert.deepEqual(wizardBookDecision(plan(),{...base,scale,picked:["a","b"]}),options);
+});
+
+test("dnd5e owns awards, capped deductions and their acknowledgement",async()=>{
+  const { awardCurrency }=await import("../native-client/currency.mjs");
+  const actor={system:{currency:{gp:3}}}, request={gp:-8};
+  const Award={async awardCurrency(input,[target],{results}){
+    assert.equal(target,actor);
+    assert.deepEqual(input,request);
+    input.gp=0;
+    target.system.currency.gp=0;
+    results.set(target,{currency:{gp:-3}});
+  }};
+  assert.deepEqual(await awardCurrency(actor,request,Award),{balances:{gp:0},applied:{gp:-3}});
+  assert.equal(request.gp,-8);
+  await assert.rejects(awardCurrency(actor,request,{}),/unavailable/);
+  await assert.rejects(awardCurrency(actor,request,{async awardCurrency(){}}),/verify/);
 });

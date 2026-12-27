@@ -131,16 +131,16 @@ export const TOOL_DEFINITIONS = [
         enchant: { type: "object", description: "Applique un enchantement (activité « Enchanter » de dnd5e, ex. objets magiques 2024 « Armure +1, +2 ou +3 » sur une Cuirasse) : {uuid: objet source de l'enchantement, effect: nom ou _id de l'enchantement (ex. \"Armure +2\" ou \"+2\")}",
           properties: { uuid: { type: "string" }, effect: { type: "string" } } } } } },
       folder: { type: "string", description: "Dossier (_id) pour un import dans le monde" } } } },
-  { name: "give_loot", description: "Acquisition exacte de matériel 2024 (ou 2014 sans objet 2024 du même nom) via compendium_items (MJ, simulation par défaut, apply=true avec instantané), ou ajoute du butin à un acteur : pièces (pp, po, pe, pa, pc) et/ou objets créés à la volée (nom, type, description, valeur, quantité). Poids : unité du monde (kg si l'option métrique de dnd5e est active, sinon lb) sauf weight_unit ; une valeur en lb est convertie en kg comme le module dnd5e_fr-FR (÷ 2), et inversement.",
-    inputSchema: { type: "object", required: ["actor"], properties: {
+  { name: "give_loot", description: "Simulation par défaut pour tout butin. Acquisition exacte de matériel 2024 (ou 2014 sans objet 2024 du même nom) via compendium_items (MJ, simulation par défaut, apply=true avec instantané), ou ajoute du butin à un acteur : pièces (pp, po, pe, pa, pc) et/ou objets créés à la volée (nom, type, description, valeur, quantité). Poids : unité du monde (kg si l'option métrique de dnd5e est active, sinon lb) sauf weight_unit ; une valeur en lb est convertie en kg comme le module dnd5e_fr-FR (÷ 2), et inversement.",
+    inputSchema: { type: "object", $comment: "foundry:loot-preview-v1", required: ["actor"], properties: {
       actor: { type: "string" },
       mode: { type: "string", enum: ["public", "mj", "aveugle", "prive"], default: "public" },
       weight_unit: { type: "string", enum: ["kg", "lb"], description: "Unité des poids fournis (défaut : unité du monde)" },
       currency: { type: "object", description: "Ex. {\"gp\":50,\"sp\":20} (pp platine, gp or, ep électrum, sp argent, cp cuivre). Valeurs négatives pour retirer." },
-      apply: { type: "boolean", default: false, description: "Appliquer uniquement l’acquisition exacte après simulation." },
+      apply: { type: "boolean", default: false, description: "Appliquer le butin après simulation. Sinon aucune écriture." },
       compendium_items: { type: "array", minItems: 1, maxItems: 50, description: "Acquisition exacte de matériel par UUID (2024, ou 2014 sans objet 2024 du même nom) ; exclut currency et items.", items: { type: "object", required: ["uuid"], additionalProperties: false, properties: { uuid: { type: "string" }, quantity: { type: "integer", minimum: 1, maximum: 10000 } } } },
       items: { type: "array", items: { type: "object", required: ["name"], properties: {
-        name: { type: "string" }, type: { type: "string", default: "loot" }, quantity: { type: "number" },
+        name: { type: "string" }, type: { type: "string", enum: ["loot"], default: "loot" }, quantity: { type: "integer", minimum: 1 },
         description: { type: "string" }, price_gp: { type: "number" }, weight: { type: "number" }, img: { type: "string" },
         rarity: { type: "string", enum: ["", "common", "uncommon", "rare", "veryRare", "legendary", "artifact"] } } } } } } },
   { name: "upload_file", description: "Upload media from base64 or an explicitly allowed HTTPS origin (UPLOAD_ALLOWED_ORIGINS). Supported: PNG, JPEG, WebP, GIF, MP3, OGG, WAV, WebM, MP4, PDF; max 20 MiB. SVG and private-network URLs are blocked. Returns the Foundry file path.",
@@ -189,7 +189,7 @@ export const TOOL_DEFINITIONS = [
   { name: "complete_actor", description: "Complète le grimoire de classe d'un personnage avec les données de dnd5e (moteur natif) : listes de sorts enregistrées, niveaux de sort accessibles, formule et décompte des sorts préparés, Magie de pacte, grimoire de Magicien ; Clerc, Druide, Paladin et Rôdeur reçoivent toute leur liste en non préparé. Les choix du joueur sont demandés (decision_required), jamais inventés. Aperçu par défaut ; apply=true écrit avec instantané.",
     inputSchema: { type: "object", required: ["actor"], properties: {
       actor: { type: "string", description: "Nom ou identifiant de la fiche" },
-      choices: { type: "object", description: "Décisions spellbook:<classe>:cantrips / :prepared / :spellbook (listes d'identifiants de sorts) ; spellbook:wizard:copy = sorts de Magicien copiés dans le grimoire (trouvés en jeu ; 50 po et 2 h par niveau, signalés, jamais débités)" },
+      choices: { type: "object", description: "Décisions spellbook:<classe>:cantrips / :prepared / :spellbook (listes d'identifiants de sorts) ; spellbook:wizard:copy = sorts de Magicien copiés dans le grimoire (aucun débit automatique). Sans total natif, confirmer les ajouts explicitement, y compris [] si aucun." },
       choices_from: { type: "string", description: "Acteur source lisible et distinct ; ses sorts de la même classe répondent aux décisions de grimoire lorsqu'ils en désignent exactement le nombre demandé." },
       apply: { type: "boolean", default: false, description: "false : aperçu ; true : appliquer avec instantané" }
     } } },

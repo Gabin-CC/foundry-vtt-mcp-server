@@ -1,18 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { rollFormula } from "../src/dnd5e.mjs";
 import { resolveImportEntry } from "../src/edition.mjs";
-import { currentLocale, message } from "../src/i18n.mjs";
+import { message } from "../src/i18n.mjs";
 
-test("dice arithmetic respects precedence, unary signs, and division rounding", () => {
-  assert.equal(rollFormula("2+3*4").total, 14);
-  assert.equal(rollFormula("2*-3").total, -6);
-  assert.equal(rollFormula("9/2").total, 4);
-  assert.equal(rollFormula("2+8/2").total, 6);
-  assert.equal(rollFormula("2d1+3*2").total, 8);
-  const english = currentLocale() === "en";
-  assert.throws(() => rollFormula("3/0"), { message: english ? "Division by zero in dice formula" : "Division par zéro dans la formule de dés" });
-  assert.throws(() => rollFormula("3*"), { message: english ? "Incomplete dice formula: 3*" : "Formule incomplète : 3*" });
+test("the server has no secondary dice interpreter", async () => {
+  const helpers = await import("../src/dnd5e.mjs");
+  assert.equal(Object.hasOwn(helpers, "rollFormula"), false);
 });
 
 const OLD_ID = "bbbbbbbbbbbbbbbb";

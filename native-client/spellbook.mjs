@@ -97,12 +97,8 @@ export function exactSpellDecision(plan, decision, picked) {
   }
   return picked.map(id=>options.find(o=>o.identifier===id));
 }
-/**
- * Wizard spells copied into the spellbook (PHB 2024, Wizard "Expanding and Replacing a Spellbook"): any Wizard spell of
- * a level the Wizard can prepare, for 2 hours and 50 GP per spell level. Which spells were found in play is the
- * player's decision; the cost is reported, never debited (the copy may be past history).
- * accessible: class-list spells of levels 1..maxLevel; taken(id): already in the book, planned or always prepared.
- */
+// Only the registered, accessible spells are offered. Copying time and costs
+// depend on play and features that this system does not report.
 export function spellbookCopies(wanted, { accessible, taken, maxLevel }) {
   if (!Array.isArray(wanted) || !wanted.length || wanted.some(x => typeof x !== "string" || !x) || new Set(wanted).size !== wanted.length)
     return { copied: [], errors: [`${COPY_KEY}: a list of distinct spell identifiers`] };
@@ -114,9 +110,30 @@ export function spellbookCopies(wanted, { accessible, taken, maxLevel }) {
     if (!e) { errors.push(`${COPY_KEY}: ${id} is not a Wizard spell of a level this Wizard can prepare (1-${maxLevel})`); continue; }
     copied.push(brief(e));
   }
-  const gp = copied.reduce((sum, s) => sum + 50 * s.level, 0), hours = copied.reduce((sum, s) => sum + 2 * s.level, 0);
-  return { copied, errors, note: `Copied into the spellbook (PHB 2024: 2 hours and 50 GP per spell level, not debited): `
-    + `${copied.map(s => `${s.name} (${s.level})`).join(", ")}; ${gp} GP, ${hours} hours.` };
+  return { copied, errors, note: "Copying time and cost require table confirmation. No charge applied." };
+}
+
+// A ScaleValue belongs to the class content. Absent scale is unknown, never
+// a reason to synthesize an entitlement from a final level or copied spells.
+export function wizardBookDecision(plan, { scale, current, options, picked }) {
+  const key = "spellbook:wizard:spellbook";
+  const target = scale?.["spellbook-size"]?.value;
+  const known = Number.isSafeInteger(target) && target >= 0;
+  const count = known ? Math.max(0, target - current) : null;
+  if (count === 0 && picked === undefined) return [];
+  const decision = { key, kind: "spellbook", class: "wizard", count, size: current, options };
+  if (known) return exactSpellDecision(plan, { ...decision, target }, picked);
+  const note = "No spellbook-size scale. Confirm the additions with the player and GM, or use [] to confirm none.";
+  plan.notes.push(note);
+  if (picked === undefined) {
+    plan.required.push({ ...decision, unverified: true, note });
+    return null;
+  }
+  if (!Array.isArray(picked)) {
+    plan.errors.push(key + ": expected an explicit list of spell identifiers");
+    return null;
+  }
+  return exactSpellDecision(plan, { ...decision, count: picked.length }, picked);
 }
 
 async function planClass(actor, identifier, cls, choices) {
@@ -147,7 +164,8 @@ async function planClass(actor, identifier, cls, choices) {
   }
 
   // Cantrips: the "cantrips-known" scale value of the item that casts (the class, or its casting subclass).
-  const rawCantrips=actor.getRollData().scale?.[listId]?.["cantrips-known"]?.value;
+  const scale = actor.getRollData().scale?.[listId];
+  const rawCantrips = scale?.["cantrips-known"]?.value;
   const cantripsTarget=Number.isInteger(rawCantrips)?rawCantrips:0;
   if(rawCantrips===undefined)plan.notes.push("Native cantrip scale absent; entitlement not verified.");
   const cantripsOwned = new Set(ordinaryClassSpells.filter(s => s.system.level === 0).map(s=>s.system.identifier)).size;
@@ -159,19 +177,12 @@ async function planClass(actor, identifier, cls, choices) {
     for (const e of selected ?? []) {plan.add.push(e);addIds.add(e.identifier);}
   }
 
-  // Wizard: spellbook entries are player choices. Its size (six spells at level 1, two more per Wizard level) is a
-  // PHB rule that dnd5e does not track: MCP rule, documented. Spells to prepare come from the spellbook.
   if (identifier === "wizard") {
-    const target = 6 + 2 * (Number(cls.system.levels) - 1);
-    // Spellbook entries are the class's own spells; spells granted by a subclass or a feat do not count.
-    const current = new Set(ordinaryClassSpells.filter(s => s.system.level >= 1).map(s=>s.system.identifier)).size;
-    if (target > current) {
-      const key = "spellbook:wizard:spellbook";
-      const options = accessible.filter(e => !owned.has(ident(e))).map(brief);
-      const selected = exactSpellDecision(plan,{key,kind:"spellbook",class:identifier,count:target-current,size:current,target,options},choices[key]);
-      if (!selected) return plan;
-      for (const e of selected) {plan.add.push(e);addIds.add(e.identifier);}
-    }
+    const current = new Set(ordinaryClassSpells.filter(s => s.system.level >= 1).map(ident)).size;
+    const options = accessible.filter(e => !owned.has(ident(e))).map(brief);
+    const selected = wizardBookDecision(plan, { scale, current, options, picked: choices["spellbook:wizard:spellbook"] });
+    if (!selected) return plan;
+    for (const e of selected) { plan.add.push(e); addIds.add(e.identifier); }
     // Spells copied into the spellbook beyond the level-up ones (spellbookCopies).
     if (choices[COPY_KEY] !== undefined) {
       const { copied, errors, note } = spellbookCopies(choices[COPY_KEY], { accessible, taken: id => owned.has(id) || addIds.has(id) || alwaysPrepared.has(id), maxLevel });

@@ -4,7 +4,7 @@ Thank you for helping improve this community project.
 
 ## Development setup
 
-- Use Node.js 20 or newer.
+- Use Node.js 20.19+ or 22.12+ for compatibility checks. Use Node.js 26.14.0 to exercise the Foundry 14 native runtime.
 - Install dependencies with `npm ci`.
 - Run `npm run check` before opening a pull request. The test suite runs with mocked Foundry sessions and does not require credentials or a live game world.
 - Keep tool schemas, tests, and user-facing documentation in English when adding new features. Existing French interfaces are being migrated in a separate, versioned effort to avoid breaking clients.

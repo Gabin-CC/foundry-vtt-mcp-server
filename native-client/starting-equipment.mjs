@@ -1,3 +1,4 @@
+import { awardCurrency } from "./currency.mjs";
 // A class template may link the publisher PHB equipment pack. dnd5e 6.1.0 redirects those links to its own
 // equipment24 pack when that module is inactive (CONFIG.compendium.uuidRedirects): follow only that redirect.
 export function nativeEquipmentLinkMatches(link,doc){
@@ -199,12 +200,8 @@ export async function acquireStartingEquipment(actor, plan, options = {}) {
   const created = data.length ? await actor.createEmbeddedDocuments("Item",data,{keepId:true}) : [];
   if (created.length !== data.length || data.some(row => !actor.items.has(row._id)))
     error("Native equipment write incomplete; inspect before retrying");
-  const update = {};
-  for (const [key, count] of Object.entries(plan.currency)) {
-    const current = actor.system.currency?.[key];
-    if (!Number.isSafeInteger(current) || !Number.isSafeInteger(current+count)) error("Native currency unavailable");
-    update["system.currency."+key] = current+count;
-  }
-  if (Object.keys(update).length) await actor.update(update);
+  const { applied } = await awardCurrency(actor, plan.currency, options.Award);
+  if (Object.entries(plan.currency).some(([key, n]) => applied[key] !== n))
+    error("Starting currency grant incomplete");
   return {status:"acquired",items:created.map(i=>i.id),currency:plan.currency};
 }
