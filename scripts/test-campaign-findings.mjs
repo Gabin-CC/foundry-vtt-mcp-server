@@ -431,8 +431,13 @@ test("legacy player cannot grant loot to their own character", async () => {
 
 test("give_loot : mode du message (MJ)", async () => {
   const { session, writes } = restWorld(4);
-  await call(session, "give_loot", { actor: "My Hero", currency: { gp: 5 }, mode: "mj" });
-  const chat = writes.find(w => w.type === "ChatMessage").op.data[0];
+  const { whisperFor } = await import("../src/tool-context.mjs");
+  const chat = await whisperFor(session, "mj");
+  for (const apply of [undefined, false]) {
+    const result = await call(session, "give_loot", { actor: "My Hero", currency: { gp: 5 }, mode: "mj", apply });
+    assert.match(result.text, /"preview"/);
+    assert.deepEqual(writes, []);
+  }
   assert.deepEqual(chat.whisper.sort(), [GM], "GM-only loot notification must not include the player");
 });
 
@@ -445,10 +450,10 @@ test("give_loot : poids en kg si l'option métrique est active (lb converties ÷
   const before = { ...dnd.UNITS };
   Object.assign(dnd.UNITS, { weight: true, at: Date.now() });
   try {
-    await call(session, "give_loot", { actor: "My Hero", weight_unit: "lb", items: [{ name: "Gem", weight: 1 }] });
+    const result = await call(session, "give_loot", { actor: "My Hero", weight_unit: "lb", items: [{ name: "Gem", weight: 1 }] });
+    assert.deepEqual(JSON.parse(result.text).articles[0].system.weight, { value: 0.5, units: "kg" });
+    assert.deepEqual(writes, []);
   } finally { Object.assign(dnd.UNITS, before); }
-  const item = writes.find(w => w.type === "Item" && w.action === "create").op.data[0];
-  assert.deepEqual(item.system.weight, { value: 0.5, units: "kg" });
 });
 
 // ------------------------------------------------------------------ 7. mineurs
@@ -547,5 +552,15 @@ test("confidentialité : révocation des droits de pack dans une session existan
   assert.equal((await query()).body.total,0);
   assert.equal((await call(session,"search_compendium",{query:"Visible Before"})).body.total,0);
   assert.ok(freshCalls>=5);
+  assert.deepEqual(writes,[]);
+});
+
+test("loot rejects ambiguous or invalid inputs before any write", async () => {
+  const { session, writes } = restWorld(4);
+  for (const input of [{currency:{gp:1,po:2}}, {currency:{po:2,gp:1}}, {items:[{name:"Gem",quantity:-1}]},
+    {items:[{name:"Gem",type:"feat"}]}, {currency:{gp:1},apply:"false"}, {currency:{gp:1},apply:null}, {}]) {
+    const result = await call(session, "give_loot", { actor:"My Hero", ...input });
+    assert.equal(result.error,true);
+  }
   assert.deepEqual(writes,[]);
 });

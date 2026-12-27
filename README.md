@@ -97,9 +97,13 @@ the native client is disabled**.
   identifiers). Cleric, Druid, Paladin and Ranger also receive their whole accessible list unprepared: this is MCP
   policy, not engine logic. When a list holds the same spell from several compendiums, the world's copy is
   preferred. Pact Magic uses dnd5e's Pact model (slot level, `pact` method). The Wizard chooses spellbook entries
-  (`spellbook:wizard:spellbook`), then prepares from the spellbook. The spellbook size (six spells at level 1, two
-  more per Wizard level) is a PHB rule that dnd5e does not track, so the MCP applies it; spells granted by a subclass
-  or a feat do not count.
+  (`spellbook:wizard:spellbook`), then prepares from the spellbook. A native class ScaleValue
+  `spellbook-size` supplies the count when available. Without it, `count: null` asks for the explicitly
+  confirmed list, including `[]` for no additions. The audit reports that count as unverified. Copying costs
+  and time are left to the table.
+- **`give_loot` (GM)** previews all forms by default. Write only with explicit `apply: true`.
+  Compendium acquisitions use their exact UUIDs. Descriptive loot uses embedded Item creation and
+  currency goes through dnd5e’s `Award.awardCurrency`. Do not mix currency aliases or item types.
 - **Rebuilding from another character (`choices_from`):** `build_actor`, `progress_actor`, `advance` and
   `complete_actor` accept `choices_from` (an actor the user may read). A step that dnd5e asks and the call does not
   decide is answered from that character when it designates offered options, then checked like any decision:
@@ -123,7 +127,7 @@ the native client is disabled**.
   prepare are refused, and only GMs may increase a quantity. `apply: true` writes with a snapshot.
 - **`validate_actor`:** read-only audit on dnd5e's prepared data: dnd5e's preparation warnings, prepared spells above
   the class maximum, and what the class spellbook is missing (`missing_entitlement`: cantrips, prepared spells, Wizard
-  spellbook, the whole class list for Cleric, Druid, Paladin and Ranger), from the native spellbook preview.
+  spellbook when a scale is available, the whole class list for Cleric, Druid, Paladin and Ranger), from the native spellbook preview.
   `complete_actor` fixes a missing entitlement. Features, choices and hit points are applied by dnd5e's advancement
   manager when a level is gained; they are not re-audited from the final sheet.
 - **`compare_actors`:** structural comparison of two actors' prepared data (level, classes, max HP, AC, abilities,
@@ -237,7 +241,7 @@ Area templates are not placed (no canvas): list the affected tokens in `targets`
 
 ## Requirements
 
-- Node.js **20 or newer**.
+- Node.js **26.14.0** for the Foundry 14.371 native runtime. Older versions in CI cover protocol compatibility.
 - Foundry VTT v13/v14 with an active world; D&D 5e for the system-specific tools.
 - A Foundry user account with a **non-empty password** for each person connecting.
 - HTTPS termination at a reverse proxy for remote access.
@@ -430,7 +434,7 @@ npm ci
 npm run check
 ```
 
-CI runs syntax, schema, security, OAuth, document-integrity, snapshot, native-argument and HTTP tests on Node.js 20 and 22, in both locales (`MCP_LOCALE=en`). Most tests use mocks; the native engine itself needs a live world (see the Native First test matrix), and mocks do not prove compatibility with one.
+CI runs syntax, schema, security, OAuth, document-integrity, snapshot, native-argument and HTTP tests on Node.js 20, 22, 24 and 26, in both locales (`MCP_LOCALE=en`). Most tests use mocks; the native engine itself needs a live world (see the Native First test matrix), and mocks do not prove compatibility with one.
 
 For **Foundry v14 integration tests against a disposable dnd5e world**, see
 [the guarded integration harness](docs/integration-foundry-v14.md). It runs

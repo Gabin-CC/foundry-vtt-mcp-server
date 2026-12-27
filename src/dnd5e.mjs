@@ -1,85 +1,8 @@
-// dnd5e helpers on the MCP side: the dice of roll tables, labels, units and French compendium translations.
-// Game mechanics (derived data, item use, rests, damage) run in the headless client (native-client/).
-import crypto from "node:crypto";
+// Labels, unit presentation and compendium translations. Foundry owns dice evaluation.
 import { FOUNDRY } from "./foundry.mjs";
-import { message } from "./i18n.mjs";
-
-// ====================== DÉS ======================
-// Formules : 2d6+3, 1d20+5, 2d20kh1+4 (avantage), 2d20kl1 (désavantage), 4d6kh3, d8, 3d6-1, 1d4+1d6+2
-export function rollFormula(formula, { flavor } = {}) {
-  // les étiquettes de dégâts entre crochets (« 1d6[radiant] », « 2d8[on hit] ») ne font pas partie du jet
-  const src = String(formula).replace(/\[[^\]]*\]/g, "").replace(/\s+/g, "");
-  if (src.length > 4096) throw new Error(message("Dice formula is too long", "Formule de dés trop longue"));
-  if (!/^[0-9dDkhl+\-*/.]+$/.test(src)) throw new Error(message(`Unsupported dice formula: ${formula}`, `Formule non supportée : ${formula}`));
-  const tokens = src.match(/[+\-*/]|[^+\-*/]+/g) || [];
-  const terms = [];
-  const values = [], operators = [];
-  const precedence = { "+": 1, "-": 1, "*": 2, "/": 2 };
-  const evaluate = () => {
-    const right = values.pop(), left = values.pop(), operator = operators.pop();
-    if (left == null || right == null) throw new Error(message(`Incomplete dice formula: ${formula}`, `Formule incomplète : ${formula}`));
-    if (operator === "/" && right === 0) throw new Error(message("Division by zero in dice formula", "Division par zéro dans la formule de dés"));
-    const result = operator === "+" ? left + right : operator === "-" ? left - right
-      : operator === "*" ? left * right : Math.floor(left / right);
-    if (!Number.isFinite(result)) throw new Error(message("Numeric result is out of range", "Résultat numérique hors limites"));
-    values.push(result);
-  };
-  let expectingValue = true, unarySign = 1;
-  const dice = [];
-  for (const t of tokens) {
-    if (Object.hasOwn(precedence, t)) {
-      if (expectingValue) {
-        if (t === "+" || t === "-") { if (t === "-") unarySign *= -1; continue; }
-        throw new Error(message(`Unexpected operator: ${t}`, `Opérateur inattendu : ${t}`));
-      }
-      while (operators.length && precedence[operators.at(-1)] >= precedence[t]) evaluate();
-      operators.push(t);
-      terms.push({ class: "OperatorTerm", options: {}, evaluated: true, operator: t });
-      expectingValue = true;
-      continue;
-    }
-    if (!expectingValue) throw new Error(message(`Missing operator in dice formula: ${formula}`, `Opérateur manquant : ${formula}`));
-    let val;
-    const m = /^(\d*)[dD](\d+)(?:(kh|kl)(\d*))?$/.exec(t);
-    if (m) {
-      const number = Number(m[1] || 1), faces = Number(m[2]);
-      if (number > 100 || faces > 1000 || faces < 1) throw new Error(message(`Dice limits exceeded: ${t}`, `Dés hors limites : ${t}`));
-      const results = Array.from({ length: number }, () => ({ result: crypto.randomInt(1, faces + 1), active: true }));
-      const modifiers = [];
-      if (m[3]) {
-        const keep = Number(m[4] || 1);
-        modifiers.push(m[3] + (m[4] || ""));
-        const order = results.map((r, i) => [r.result, i]).sort((a, b) => m[3] === "kh" ? b[0] - a[0] : a[0] - b[0]);
-        order.slice(keep).forEach(([, i]) => { results[i].active = false; results[i].discarded = true; });
-      }
-      val = results.filter(r => r.active).reduce((s, r) => s + r.result, 0);
-      const die = { class: "Die", options: {}, evaluated: true, number, faces, modifiers, results };
-      // Unary minus is a real arithmetic term, not just a change to the final total.
-      // The serialized terms shown in Foundry chat must produce the same result.
-      if (unarySign < 0) {
-        terms.push({ class: "NumericTerm", options: {}, evaluated: true, number: -1 });
-        terms.push({ class: "OperatorTerm", options: {}, evaluated: true, operator: "*" });
-      }
-      terms.push(die); dice.push({ formula: t, results: results.map(r => r.active ? r.result : `(${r.result})`) , faces });
-    } else if (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(t)) {
-      val = Number(t);
-      if (!Number.isFinite(val)) throw new Error(message(`Numeric term is out of range: ${t}`, `Terme numérique hors limites : ${t}`));
-      terms.push({ class: "NumericTerm", options: {}, evaluated: true, number: unarySign * val });
-    } else throw new Error(message(`Unsupported dice term: ${t}`, `Terme non supporté : ${t}`));
-    values.push(unarySign * val);
-    unarySign = 1;
-    expectingValue = false;
-  }
-  if (expectingValue && tokens.length) throw new Error(message(`Incomplete dice formula: ${formula}`, `Formule incomplète : ${formula}`));
-  while (operators.length) evaluate();
-  const total = values[0] ?? 0;
-  const roll = { class: "Roll", options: flavor ? { flavor } : {}, dice: [], formula: src.replace(/([+\-*/])/g, " $1 ").trim(), terms, total, evaluated: true };
-  return { roll, total, dice, formula: roll.formula };
-}
 
 // ====================== LABELS ======================
 export const ABIL = { str: "FOR", dex: "DEX", con: "CON", int: "INT", wis: "SAG", cha: "CHA" };
-export const ABIL_EN = { str: "STR", dex: "DEX", con: "CON", int: "INT", wis: "WIS", cha: "CHA" };
 export const SKILLS = { acr: ["dex", "Acrobaties"], ani: ["wis", "Dressage"], arc: ["int", "Arcanes"], ath: ["str", "Athlétisme"],
   dec: ["cha", "Tromperie"], his: ["int", "Histoire"], ins: ["wis", "Perspicacité"], itm: ["cha", "Intimidation"],
   inv: ["int", "Investigation"], med: ["wis", "Médecine"], nat: ["int", "Nature"], prc: ["wis", "Perception"],

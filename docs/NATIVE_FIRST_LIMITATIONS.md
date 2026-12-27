@@ -22,7 +22,7 @@
 | --- | --- | --- |
 | `add_from_compendium` refuses classes, subclasses, species, backgrounds and features with advancements on an actor | dnd5e applies them through its advancement manager | `build_actor`, `progress_actor`, `complete_actor` |
 | A new `gm_combat start` becomes the active combat (as when the GM creates an encounter in Foundry) | Native Foundry behaviour | Reactivate the previous combat in Foundry if needed |
-| Scenes, tokens, tiles, journal display and generic document tools still write documents directly | Plain document edits without system mechanics | Native client calls if a hook matters |
+| Maintenance tools for pack repair and synchronization still perform low-level writes | Operator-only data maintenance | Keep them out of the focused gameplay profile |
 | Summon and teleport activities, token transformations, and bastion orders that need more than a size and cost confirmation | They need the canvas or a choice window without a headless answer: refused explicitly | Typed decisions for their choices, the way enchant, transform and order decisions are returned |
 | Area templates are not placed by native `use_item` | Template placement needs the canvas | Targets are listed explicitly |
 | Native `use_item`: a target's saving throw is rolled only when the caller owns the target | As on dnd5e's chat card, the target's owner rolls it | The GM's own call rolls every target's save |
@@ -39,7 +39,7 @@
 | Rule | Why it stays in the MCP |
 | --- | --- |
 | Cleric, Druid, Paladin and Ranger receive their whole accessible class list, unprepared | Table policy (complete sheets); dnd5e has no such notion |
-| Wizard spellbook size: 6 at level 1, +2 per Wizard level | PHB rule that dnd5e does not track |
+| Wizard spellbook selection | Read the native spellbook-size scale if present. Otherwise ask for confirmation, report an unverified count, and leave copy costs to the table. |
 | Content resolution: correctifs first; then dnd5e for classes and subclasses; Plutonium for feats, spells and items | Choosing between several copies of the same content is a policy; it is driven by data (`flags.vecna.custom.remplace`, identifiers) and reported |
 | Snapshots before native commits | Recovery is an MCP feature |
 | `edit_actor` refuses a preparation change that raises a class above dnd5e's prepared maximum, and quantity increases by non-GMs | Guard rails of the tool, on dnd5e's own count; dnd5e only displays the count |

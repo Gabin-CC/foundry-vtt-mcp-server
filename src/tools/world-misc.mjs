@@ -1,46 +1,13 @@
-import { nativeAcquire } from "../native-actions.mjs";
-import { acquireInventory } from "../inventory-acquisition.mjs";
-import { resolveWhisperRecipients } from "../chat-privacy.mjs";
 import { message } from "../i18n.mjs";
+import { nativeDocuments } from "../native-actions.mjs";
+import { resolveWhisperRecipients } from "../chat-privacy.mjs";
 import { decodeUploadBase64, downloadPublicFile, validateUploadContent, validateUploadDestination } from "../upload.mjs";
-import { num0, out, findActor, postChat, esc, lootWeight } from "../tool-context.mjs";
+import { out, findActor } from "../tool-context.mjs";
 
 const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/+$/, ""); // ex. https://foundry.example.com
 
-export async function runWorldMisc({ fs, session, params, a, rulesAudience, runTool }) {
+export async function runWorldMisc({ fs, session, params, a }) {
   switch (params.name) {
-    case "give_loot": {
-      const actor = await findActor(fs, a.actor);
-      if (a.compendium_items !== undefined) {
-        if (a.currency !== undefined || a.items !== undefined)
-          throw new Error("Exact-source acquisitions must be submitted separately from currency and descriptive loot.");
-        return out(await acquireInventory(fs, actor, a.compendium_items, {
-          apply: a.apply ?? false, readActor: id => findActor(fs,id),
-          create: entries => nativeAcquire(session, { actorId: actor._id, entries })
-        }));
-      }
-      const lines = [];
-      if (a.currency) {
-        const cur = { ...(actor.system.currency || {}) }, upd = {};
-        for (const [k, v] of Object.entries(a.currency)) {
-          const key = { po: "gp", pa: "sp", pc: "cp", pe: "ep", pp: "pp" }[k] || k;
-          upd[`system.currency.${key}`] = Math.max(0, num0(cur[key]) + num0(v));
-          lines.push(`${v >= 0 ? "+" : ""}${v} ${key}`);
-        }
-        await fs.doc("update", "Actor", { updates: [{ _id: actor._id, ...upd }], diff: true, modifiedTime: Date.now() });
-      }
-      if (a.items?.length) {
-        const data = a.items.map(i => ({ name: i.name, type: i.type || "loot", img: i.img || undefined,
-          system: { quantity: i.quantity ?? 1, description: { value: i.description ? `<p>${esc(i.description)}</p>` : "" },
-            price: { value: i.price_gp ?? 0, denomination: "gp" }, weight: lootWeight(i.weight, a.weight_unit), rarity: i.rarity || "" } }));
-        const r = await fs.doc("create", "Item", { parentUuid: `Actor.${actor._id}`, data, modifiedTime: Date.now() });
-        lines.push(...r.map(x => `${x.name}${x.system?.quantity > 1 ? " ×" + x.system.quantity : ""}`));
-      }
-      await postChat(fs, { actor, flavor: message("Loot", "Butin"),
-        content: message(`<p><b>${esc(actor.name)}</b> receives:</p>`, `<p><b>${esc(actor.name)}</b> reçoit :</p>`)
-          + `<ul>${lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul>`, mode: a.mode });
-      return out({ a: actor.name, recu: lines });
-    }
     case "upload_file": {
       const { filename, folder, mime } = validateUploadDestination(a.filename, a.folder);
       if (!!a.url === !!a.base64) throw new Error(message("Provide exactly one of 'url' or 'base64'",
@@ -57,7 +24,11 @@ export async function runWorldMisc({ fs, session, params, a, rulesAudience, runT
         const users = await fs.doc("get", "User", { query: {} });
         extra.whisper = resolveWhisperRecipients(users,a.whisper_to);
       }
-      const id = await postChat(fs, { actor, content: a.content, extra });
+      const speaker = actor ? { actor: actor._id, alias: actor.name, scene: null, token: null } : { alias: fs.user.name };
+      const { documents } = await nativeDocuments(session, { operation: "create", type: "ChatMessage",
+        data: [{ author: fs.userId, content: a.content, speaker, ...extra }] });
+      const id = documents[0]?._id;
+      if (!id) throw Error("Missing native chat acknowledgement");
       return out({ message: id });
     }
 

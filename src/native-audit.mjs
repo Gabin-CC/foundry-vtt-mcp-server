@@ -34,6 +34,10 @@ export function auditFromNative(sheet, spellbook) {
       check("unverified", "missing_entitlement_unchecked", `The class spellbook could not be checked: ${spellbook.message}`);
     } else if (spellbook) {
       for (const d of spellbook.decisions ?? []) {
+        if (d.unverified || d.count === null) {
+          check("unverified", "missing_entitlement_unchecked", d.note ?? "No native count available.", { class:d.class, kind:d.kind });
+          continue;
+        }
         check("warning", "missing_entitlement", `${d.class}: ${d.count} ${d.kind} owed and not chosen. Run complete_actor to choose them.`,
           { class: d.class, kind: d.kind, count: d.count });
       }

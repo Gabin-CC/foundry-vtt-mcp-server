@@ -99,7 +99,7 @@ AI client ──MCP──▶ MCP server (Node)                      Foundry serv
   | `gm_token` | `Actor#getTokenDocument`, `TokenDocument` updates and deletes |
   | `gm_scene`, `gm_tile` | `Scene#activate`, `Scene#pullUsers`, `Scene` update (darkness), `Tile` creation on the scene |
   | `gm_show` | `Journal.showImage`, `Journal.show`, `Scene#pullUsers` (the preview only reads) |
-  | `add_from_compendium`, `give_loot` | `fromCompendium`, `Item5e.createWithContents`, `createScrollFromSpell`, `EnchantActivity#applyEnchantment`, dnd5e's Cast activity spells; currency as an `Actor` update and descriptive items as `Item` creation |
+  | `add_from_compendium`, `give_loot` | `fromCompendium`, `Item5e.createWithContents`, `createScrollFromSpell`, `EnchantActivity#applyEnchantment`, dnd5e's Cast activity spells; dnd5e `Award.awardCurrency` for currency (including starting wealth), embedded Item creation and private-aware chat for descriptive loot |
   | `create_documents`, `update_documents`, `delete_documents` | `Document.createDocuments/updateDocuments/deleteDocuments` (system `_preCreate`/`_preUpdate` hooks) |
 
   Still written directly by the MCP, because they carry no system mechanics: chat messages (`send_chat`, loot

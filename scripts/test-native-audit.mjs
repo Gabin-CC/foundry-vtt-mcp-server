@@ -57,3 +57,10 @@ test("validate and compare refuse options and need the native client", async () 
 });
 
 // Included in the existing explicit npm check test list without editing shared package scripts.
+
+test("an unknown native book size is unverified, never a calculated shortfall", () => {
+  const audit = auditFromNative(sheet(), { status:"decision_required",
+    decisions:[{class:"wizard",kind:"spellbook",count:null,unverified:true}] });
+  assert.equal(audit.status,"incomplete");
+  assert.deepEqual(audit.diagnostics.map(d=>d.code),["missing_entitlement_unchecked"]);
+});

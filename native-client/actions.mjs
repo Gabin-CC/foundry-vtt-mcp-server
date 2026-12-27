@@ -1,3 +1,4 @@
+import { grantLoot } from "./loot.mjs";
 import { observeNativeRest } from "./rest-observation.mjs";
 import { WORLD_ACTIONS } from "./world.mjs";
 import { ACQUIRE_ACTIONS } from "./acquire.mjs";
@@ -837,7 +838,7 @@ async function editItems({ actorId, equipment = {}, attunement = {}, prepared = 
 
 /* -------------------------------------------- */
 
-const ACTIONS = { sheet: readSheet, roll: rollFormula, check: rollCheck, rest, use: useActivity, damage: applyDamage, edit: editItems, ...WORLD_ACTIONS, ...ACQUIRE_ACTIONS, ...DOCUMENT_ACTIONS };
+const ACTIONS = { loot: grantLoot, sheet: readSheet, roll: rollFormula, check: rollCheck, rest, use: useActivity, damage: applyDamage, edit: editItems, ...WORLD_ACTIONS, ...ACQUIRE_ACTIONS, ...DOCUMENT_ACTIONS };
 
 export async function runAction(request) {
   const action = Object.hasOwn(ACTIONS, request.action) ? ACTIONS[request.action] : null;
