@@ -56,7 +56,36 @@ test("validate and compare refuse options and need the native client", async () 
   await assert.rejects(nativeCompare(session, { source: "x", target: "y" }, actor, actor), /disabled/);
 });
 
-// Included in the existing explicit npm check test list without editing shared package scripts.
+test("Foundry's invalid embedded items prevent a clean audit or equality claim", async t => {
+  const { readSheet } = await import("../native-client/actions.mjs");
+  const { formatNativeSheet } = await import("../src/native-actions.mjs");
+  const items = Object.assign([], { invalidDocumentIds: new Set(["private-item-id"]) });
+  const actor = { id: "a", type: "character", system: {}, itemTypes: {}, items, statuses: [],
+    testUserPermission: (_user, level) => level === "OBSERVER" };
+  const previous = globalThis.game;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.game;
+    else globalThis.game = previous;
+  });
+  globalThis.game = { actors: new Map([[actor.id, actor]]), user: {} };
+  const partial = readSheet({ actorId: actor.id });
+  assert.equal(partial.invalidItems, 1);
+  assert.ok(!JSON.stringify(partial).includes("private-item-id"));
+  const view = formatNativeSheet(partial);
+  assert.equal(view.incomplete, true);
+  assert.equal(view.invalid_items, 1);
+  const report = auditFromNative(partial, new Error("unavailable"));
+  assert.equal(report.status, "issues");
+  assert.deepEqual(report.diagnostics.map(d => d.code), ["invalid_embedded_items"]);
+  assert.equal(report.diagnostics[0].count, 1);
+  assert.equal(compareNativeSheets(partial, partial).identical, null);
+  assert.deepEqual(compareNativeSheets(sheet(), partial).invalid_items, { source: 0, target: 1 });
+  assert.equal(compareNativeSheets(partial, sheet()).status, "incomplete");
+  items.invalidDocumentIds.clear();
+  const valid = readSheet({ actorId: actor.id });
+  assert.equal(formatNativeSheet(valid).incomplete, undefined);
+  assert.equal(compareNativeSheets(valid, valid).identical, true);
+});
 
 test("an unknown native book size is unverified, never a calculated shortfall", () => {
   const audit = auditFromNative(sheet(), { status:"decision_required",

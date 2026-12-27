@@ -22,6 +22,9 @@ const LIMITS = [
 export function auditFromNative(sheet, spellbook) {
   const diagnostics = [];
   const check = (severity, code, message, extra = {}) => diagnostics.push({ severity, code, message, ...extra });
+  if (sheet.invalidItems) check("error", "invalid_embedded_items",
+    "Foundry could not load some items. The sheet is incomplete. Ask the GM to inspect the actor before using these values.",
+    { count: sheet.invalidItems });
   for (const warning of sheet.warnings ?? []) check("warning", "dnd5e_warning", warning);
   for (const c of sheet.spellcasting?.classes ?? []) {
     const p = c.prepared;
@@ -29,7 +32,7 @@ export function auditFromNative(sheet, spellbook) {
       check("error", "prepared_over_maximum", `${c.class}: ${p.value} spells prepared, dnd5e's maximum is ${p.max}.`, { class: c.identifier });
     }
   }
-  if (sheet.type === "character") {
+  if (sheet.type === "character" && !sheet.invalidItems) {
     if (spellbook instanceof Error) {
       check("unverified", "missing_entitlement_unchecked", `The class spellbook could not be checked: ${spellbook.message}`);
     } else if (spellbook) {
@@ -67,7 +70,7 @@ export async function nativeValidate(session, a, actor) {
   only(a, ["actor"], "validate_actor");
   const sheet = await nativeSheetData(session, actor);
   let spellbook = null;
-  if (sheet.type === "character") {
+  if (sheet.type === "character" && !sheet.invalidItems) {
     try { spellbook = await nativeSpellbook(session, { actor: actor._id }, actor); }
     catch (error) { spellbook = error; }
   }
@@ -111,6 +114,11 @@ export function comparableSheet(s) {
 }
 
 export function compareNativeSheets(source, target) {
+  if (source.invalidItems || target.invalidItems) return {
+    engine: "native", status: "incomplete", identical: null,
+    invalid_items: { source: source.invalidItems ?? 0, target: target.invalidItems ?? 0 },
+    note: "Foundry could not load every item. Resolve the invalid documents before comparing these actors."
+  };
   const a = comparableSheet(source), b = comparableSheet(target);
   const values = {};
   for (const key of Object.keys(a.values)) {

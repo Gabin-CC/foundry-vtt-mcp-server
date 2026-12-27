@@ -338,6 +338,7 @@ export function formatNativeSheet(s) {
     concentration: s.concentration?.length ? s.concentration : null,
     etats: s.statuses?.length ? s.statuses : null,
     monnaie: s.currency, xp: s.xp,
+    ...(s.invalidItems ? { incomplete: true, invalid_items: s.invalidItems } : {}),
     ...(s.warnings?.length ? { avertissements: s.warnings } : {})
   };
 }

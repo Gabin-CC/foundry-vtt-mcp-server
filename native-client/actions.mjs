@@ -170,6 +170,9 @@ export function readSheet({ actorId }) {
     concentration: [...(actor.concentration?.effects ?? [])].map(e => e.name),
     statuses: [...actor.statuses],
     currency: s.currency ?? null, xp: s.details?.xp?.value ?? null,
+    // Foundry excludes invalid embedded Items from the prepared collection.
+    // Expose only the count to observers, never the rejected source data.
+    invalidItems: actor.items.invalidDocumentIds?.size ?? 0,
     warnings: (actor._preparationWarnings ?? []).map(w => w.message ?? String(w))
   };
 }

@@ -90,7 +90,7 @@ AI client ──MCP──▶ MCP server (Node)                      Foundry serv
   | Tools | Foundry / dnd5e code |
   | --- | --- |
   | `build_actor`, `progress_actor`, `complete_actor`, `advance`, `edit_actor` | `AdvancementManager`, advancement flows, spellcasting model, item documents |
-  | `actor_sheet`, `validate_actor`, `compare_actors` | prepared actor data |
+  | `actor_sheet`, `validate_actor`, `compare_actors` | prepared actor data and Foundry's count of invalid embedded items. A partial sheet reports `incomplete`, fails validation and returns `identical: null` on comparison. |
   | `roll`, `check`, `use_item`, `apply_damage`, `rest` | `Roll`, `Actor5e#roll*`, `Activity#use`, `Actor5e#applyDamage`, `Actor5e#shortRest/longRest` |
   | `gm_combat` | `Combat` creation, `startCombat`, `nextTurn`/`previousTurn`, `nextRound`/`previousRound`, `rollAll`/`rollNPC`/`rollInitiative` |
   | `roll_table` | `RollTable#drawMany`, `roll` + `toMessage` (compendium tables), `resetResults` |
