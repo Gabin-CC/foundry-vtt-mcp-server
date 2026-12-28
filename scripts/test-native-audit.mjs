@@ -93,3 +93,47 @@ test("an unknown native book size is unverified, never a calculated shortfall", 
   assert.equal(audit.status,"incomplete");
   assert.deepEqual(audit.diagnostics.map(d=>d.code),["missing_entitlement_unchecked"]);
 });
+
+test("an incomplete native choice cannot pass validation or be inferred from a missing book", () => {
+  const gap = { class: "cleric", key: "spellbook:cleric:prepared", required: 2, available: 1,
+    reason: "native_spell_options_missing" };
+  const report = auditFromNative(sheet(), { status: "incomplete", incomplete: [gap],
+    plan: [{ class: "cleric", add: 0, incomplete: [gap] }] });
+  assert.equal(report.status, "incomplete");
+  assert.deepEqual(report.summary, { errors: 0, warnings: 0, unverified: 1 });
+  assert.equal(report.diagnostics[0].reason, gap.reason);
+  assert.equal(report.diagnostics[0].key, gap.key);
+  assert.equal(report.diagnostics[0].available, 1);
+  assert.equal(auditFromNative(sheet(), { status: "incomplete" }).status, "incomplete");
+});
+
+test("compare observes spell preparation, equipment and attunement even with equal totals", () => {
+  const a = sheet({ spells: [{ name: "Bless", level: 1, prepared: 1 }, { name: "Command", level: 1, prepared: 0 }],
+    inventory: [{ name: "Ring", quantity: 1, equipped: true, attuned: false }] });
+  const b = structuredClone(a);
+  b.spells.reverse();
+  assert.equal(compareNativeSheets(a, b).identical, true);
+  b.spells[0].prepared = 1;
+  b.spells[1].prepared = 0;
+  b.inventory[0].equipped = false;
+  b.inventory[0].attuned = true;
+  const diff = compareNativeSheets(a, b);
+  assert.equal(diff.identical, false);
+  assert.equal(diff.content_differences.spells, undefined);
+  assert.equal(diff.content_differences.inventory, undefined);
+  assert.deepEqual(diff.content_differences.equipped, { missing: ["Ring"], extra: [] });
+  assert.deepEqual(diff.content_differences.attuned, { missing: [], extra: ["Ring"] });
+  assert.deepEqual(diff.content_differences.prepared_spells.missing, ["Bless (1) [1]"]);
+  assert.deepEqual(diff.content_differences.prepared_spells.extra, ["Command (1) [1]"]);
+  b.spells[0].prepared = 2;
+  assert.notDeepEqual(compareNativeSheets(a, b).content_differences.prepared_spells, diff.content_differences.prepared_spells);
+});
+
+test("class order and object key order are not mechanical differences", () => {
+  const a = sheet();
+  a.spellcasting.classes.push({ class: "Wizard", identifier: "wizard", dc: 13, attack: 5 });
+  const b = structuredClone(a);
+  b.spellcasting.classes.reverse();
+  b.abilities = Object.fromEntries(Object.entries(b.abilities).reverse());
+  assert.equal(compareNativeSheets(a, b).identical, true);
+});

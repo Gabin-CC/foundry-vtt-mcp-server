@@ -1,6 +1,7 @@
 // Read-only audit tools on the native read model: validate_actor and compare_actors read dnd5e's prepared actor data
 // (native-client/actions.mjs readSheet) and the native spellbook preview (native-client/spellbook.mjs). Nothing is
 // recomputed by the MCP: levels, HP, AC, slots, preparation counts and spell lists all come from dnd5e.
+import { isDeepStrictEqual } from "node:util";
 import { nativeSheetData } from "./native-actions.mjs";
 import { nativeSpellbook } from "./native-advancement.mjs";
 
@@ -36,6 +37,16 @@ export function auditFromNative(sheet, spellbook) {
     if (spellbook instanceof Error) {
       check("unverified", "missing_entitlement_unchecked", `The class spellbook could not be checked: ${spellbook.message}`);
     } else if (spellbook) {
+      // The top-level gaps already include the class plans' incomplete choices.
+      // Missing or ambiguous options cannot prove that the character owes a spell.
+      if (spellbook.status === "incomplete") {
+        const gaps = spellbook.incomplete ?? [];
+        for (const { class: cls, key, reason, required, available } of gaps) {
+          check("unverified", "missing_entitlement_unchecked", "Native spell options could not be verified.",
+            { class: cls, key, reason, required, available });
+        }
+        if (!gaps.length) check("unverified", "missing_entitlement_unchecked", "Native spellbook preview incomplete.");
+      }
       for (const d of spellbook.decisions ?? []) {
         if (d.unverified || d.count === null) {
           check("unverified", "missing_entitlement_unchecked", d.note ?? "No native count available.", { class:d.class, kind:d.kind });
@@ -101,13 +112,17 @@ export function comparableSheet(s) {
       saving_throws: Object.fromEntries(Object.entries(s.abilities ?? {}).map(([k, v]) => [k, v.save])),
       skills: Object.fromEntries(Object.entries(s.skills ?? {}).filter(([, v]) => v.proficient > 0).map(([k, v]) => [k, v.proficient])),
       spell_slots: Object.fromEntries((s.slots ?? []).map(x => [x.key, x.max])),
-      spellcasting: (s.spellcasting?.classes ?? []).map(c => ({ class: c.identifier, dc: c.dc, attack: c.attack, prepared_max: c.prepared?.max ?? null })),
+      spellcasting: (s.spellcasting?.classes ?? []).map(c => ({ class: c.identifier, dc: c.dc, attack: c.attack, prepared_max: c.prepared?.max ?? null }))
+        .sort((a, b) => String(a.class).localeCompare(String(b.class))),
       resources: Object.fromEntries((s.resources ?? []).map(r => [r.label, r.max])),
       weapon_masteries: [...(s.weapon_proficiencies?.mastery ?? [])].sort()
     },
     contents: {
       features: (s.features ?? []).map(f => f.name),
       spells: (s.spells ?? []).map(x => `${x.name} (${x.level})`),
+      prepared_spells: (s.spells ?? []).filter(x => x.prepared).map(x => `${x.name} (${x.level}) [${x.prepared}]`),
+      equipped: (s.inventory ?? []).filter(i => i.equipped).map(i => i.name),
+      attuned: (s.inventory ?? []).filter(i => i.attuned).map(i => i.name),
       inventory: (s.inventory ?? []).flatMap(i => Array(Math.max(1, Number(i.quantity) || 1)).fill(i.name))
     }
   };
@@ -122,7 +137,7 @@ export function compareNativeSheets(source, target) {
   const a = comparableSheet(source), b = comparableSheet(target);
   const values = {};
   for (const key of Object.keys(a.values)) {
-    if (JSON.stringify(a.values[key]) !== JSON.stringify(b.values[key])) values[key] = { source: a.values[key], target: b.values[key] };
+    if (!isDeepStrictEqual(a.values[key], b.values[key])) values[key] = { source: a.values[key], target: b.values[key] };
   }
   const contents = {};
   for (const key of Object.keys(a.contents)) {
