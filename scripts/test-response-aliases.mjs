@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { currentLocale } from "../src/i18n.mjs";
 import { responseAliases } from "../src/response-aliases.mjs";
-import { split, render, nextPage } from "../src/paging.mjs";
+import { split, render, nextPage, MAX_OUT } from "../src/paging.mjs";
 
 process.env.NO_LISTEN = "1";
 const { handleTool } = await import("../src/server.mjs");
@@ -154,6 +154,31 @@ test("large bilingual arrays stay aligned on each valid JSON pagination chunk", 
     seen += page.results.length;
   }
   assert.equal(seen, entries.length);
+});
+
+test("re-rendering each compendium page keeps one cursor chain and returns each Item once", () => {
+  const rows = Array.from({ length: 3129 }, (_, i) => ({
+    _id: String(i).padStart(16, "0"), pack: "world.items",
+    uuid: "Compendium.world.items.Item." + String(i).padStart(16, "0"),
+    type: "equipment", nom: "Nouveau bouclier", nom_en: "New shield", rarete: "rare", rules: "2024"
+  }));
+  for (const locale of ["fr", "en"]) {
+    const owner = "paged-catalog-" + locale;
+    const response = responseAliases("search_compendium", { total: rows.length, resultats: rows }, locale);
+    let wire = render(response, owner);
+    const seen = [];
+    for (let i = 1; i <= rows.length; i++) {
+      assert.ok(wire.length <= MAX_OUT);
+      const { page, pages, contenu, curseur_suivant: cursor } = JSON.parse(wire);
+      assert.equal(page, i);
+      assert.equal(contenu.total, rows.length);
+      if (locale === "en") assert.deepEqual(contenu.results, contenu.resultats);
+      seen.push(...contenu.resultats.map(r => r._id));
+      if (!cursor) { assert.equal(i, pages); break; }
+      wire = render(nextPage(cursor, owner), owner);
+    }
+    assert.deepEqual(seen, rows.map(row => row._id));
+  }
 });
 
 test("next_page cursors keep both aliases together after real rendering", () => {

@@ -11,8 +11,10 @@ const TTL = 30 * 60 * 1000;
 const MAX_STORED = 100;
 const store = new Map();   // id -> { owner, pages, at }
 
-const json = v => JSON.stringify(v, null, 1) ?? "";
-const size = v => typeof v === "string" ? v.length + 2 : json(v).length;
+// Indentation depends on nesting depth. Budget and emit the same compact wire
+// format so wrapping a page cannot force next_page to paginate it a second time.
+const json = v => JSON.stringify(v) ?? "";
+const size = v => json(v).length;
 
 function splitString(s, budget) {
   const parts = [];
