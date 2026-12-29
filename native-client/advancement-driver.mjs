@@ -119,8 +119,9 @@ export function stepKey(step, keys) {
 // Compare only the actual intercepted native decision transcript. Recovered
 // choices become explicit choices during build replay.
 export function advancementTranscript(applied) {
-  return nativeValueDigest(applied.map(({ key, type, level, source, value, native_trait }) => ({
+  return nativeValueDigest(applied.map(({ key, type, level, source, value, native_trait, native_fixed }) => ({
     key, type, level, source: source === "recovered" ? "decision" : source, value,
+    ...(native_fixed ? { native_fixed } : {}),
     ...(native_trait?{native_trait}:{})
   })));
 }
@@ -160,6 +161,20 @@ export class AdvancementSession {
   async #evaluate(manager, step) {
     const flow = step.flow;
     const key = stepKey(step, this.keys);
+    // The automatic channel skips the V2 form's initial application.
+    // Let dnd5e apply fixed increases on the manager clone before describing
+    // the remaining choices. Never add those points to the user's answer.
+    const adv = flow.advancement;
+    let fixed;
+    if (adv.constructor.typeName === "AbilityScoreImprovement" &&
+        Object.values(adv.configuration.fixed ?? {}).some(Boolean)) {
+      if (!manager.clone || adv.actor !== manager.clone || adv.actor === manager.actor ||
+          flow.retainedData || step.error || Object.values(adv.value.assignments ?? {}).some(Boolean)) {
+        throw new Error("Fixed ability increases require a fresh native advancement clone");
+      }
+      await adv.apply(flow.level, {}, { initial: true });
+      fixed = adv.toObject().value.assignments ?? {};
+    }
     const hasDecision = this.decisions.has(key);
     let value, recoveryHistory, traitPreview, source = hasDecision ? "decision" : "dnd5e-automatic";
     if (hasDecision) {
@@ -266,7 +281,8 @@ export class AdvancementSession {
     }
     flow.getAutomaticApplicationValue = async () => value;   // this flow instance only
     this.applied.push({ key, type: flow.advancement.constructor.typeName, level: flow.level,
-      item: flow.item?.name, source, value, ...(recoveryHistory?{history:recoveryHistory}:{}), ...(nativeTrait?{native_trait:nativeTrait}:{}) });
+      item: flow.item?.name, source, value, ...(fixed ? { native_fixed: fixed } : {}),
+      ...(recoveryHistory?{history:recoveryHistory}:{}), ...(nativeTrait?{native_trait:nativeTrait}:{}) });
     this.allowed.add(step);
     manager.render(true);
   }
@@ -571,7 +587,8 @@ export async function validateDecision(step, value, d) {
         } catch (e) { errors.push(`${item?.name ?? uuid}: ${e.message}`); }
       }
       if (d.spell_abilities.length > 1 && !value.ability) errors.push("spellcasting ability required");
-      if (value.ability !== undefined && !d.spell_abilities.includes(value.ability)) errors.push(`ability must be one of ${d.spell_abilities.join(", ")}`);
+      if (value.ability !== undefined && !d.spell_abilities.includes(value.ability))
+        errors.push(d.spell_abilities.length ? `ability must be one of ${d.spell_abilities.join(", ")}` : "Omit ability for this choice");
       break;
     }
     case "ItemGrant": {

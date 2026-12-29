@@ -1,7 +1,37 @@
 // Native option resolution: replaced entries and duplicate copies are resolved from data, and reported.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { preferredEntries } from "../native-client/advancement-driver.mjs";
+import { preferredEntries, AdvancementSession, advancementTranscript } from "../native-client/advancement-driver.mjs";
+
+test("the native manager initializes fixed increases on its clone before an ASI decision", async () => {
+  const actor = {}, clone = { system: { abilities: {}, _source: { abilities: {} } } };
+  const calls = [];
+  const adv = {
+    actor: clone, id: "bonus", constructor: { typeName: "AbilityScoreImprovement" },
+    configuration: { fixed: { str: 2, con: 1 }, points: 0 }, value: {},
+    toObject() { return { configuration: this.configuration, value: this.value }; },
+    async apply(level, data, options) {
+      calls.push({ level, data, options });
+      this.value.assignments = { str: 1, con: 1 }; // Native limits may change what actually applies.
+    }
+  };
+  const flow = { advancement: adv, level: 0, item: { id: "source", name: "Fixture", system: {} } };
+  const step = { flow, type: "forward" };
+  const answer = { type: "asi", assignments: {} };
+  const session = new AdvancementSession({ actor, decisions: { "bonus@0": answer } });
+  const manager = { actor, clone, step, render: () => session.resolve({ status: "resumed" }) };
+  assert.equal(session.onPreRender(manager), false);
+  assert.equal(session.onPreRender(manager), false);
+  const result = await session.done;
+  assert.equal(result.status, "resumed", JSON.stringify(result));
+  assert.deepEqual(calls, [{ level: 0, data: {}, options: { initial: true } }]);
+  assert.deepEqual(await flow.getAutomaticApplicationValue(), { type: "asi", assignments: {} });
+  assert.deepEqual(session.applied[0].native_fixed, { str: 1, con: 1 });
+  assert.notEqual(advancementTranscript(session.applied),
+    advancementTranscript([{ ...session.applied[0], native_fixed: { str: 2, con: 1 } }]));
+  assert.equal(session.onPreRender(manager), undefined);
+  assert.equal(calls.length, 1);
+});
 
 const sub = (uuid, identifier, extra = {}) => ({ uuid, name: identifier, type: "subclass",
   system: { identifier, classIdentifier: "cleric", source: { rules: "2024" } }, ...extra });
@@ -186,7 +216,6 @@ test("native pool and dropped choices enforce exact readability, prerequisites a
   assert.match((await validateNativeItemChoices(flow,["feat"],options,ctx)).join(),/unavailable/);
 });
 
-import { advancementTranscript } from "../native-client/advancement-driver.mjs";
 
 test("preview transcript accepts recovered-to-explicit replay but refuses changed native decisions", () => {
   const original = {key:"a@1",type:"Trait",level:1,source:"recovered",value:{chosen:["skills:acr"]}};
@@ -404,4 +433,22 @@ test("dnd5e owns awards, capped deductions and their acknowledgement",async()=>{
   assert.equal(request.gp,-8);
   await assert.rejects(awardCurrency(actor,request,{}),/unavailable/);
   await assert.rejects(awardCurrency(actor,request,{async awardCurrency(){}}),/verify/);
+});
+
+test("fixed increases are never initialized on a live actor or replayed over retained choices", async () => {
+  for (const live of [true, false]) {
+    const actor = {}, clone = {};
+    let applied = false;
+    const advancement = {
+      actor: live ? actor : clone, constructor: { typeName: "AbilityScoreImprovement" },
+      configuration: { fixed: { str: 1 } }, value: {}, apply() { applied = true; }
+    };
+    const flow = { advancement, level: 0, retainedData: live ? null : { type: "asi" } };
+    const session = new AdvancementSession({ actor });
+    session.onPreRender({ actor, clone, step: { type: "forward", flow } });
+    const result = await session.done;
+    assert.equal(result.status, "error");
+    assert.match(result.error, /fresh native advancement clone/);
+    assert.equal(applied, false);
+  }
 });
